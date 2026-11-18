@@ -1,0 +1,64 @@
+# KKIRI 히트곡 판별기 (Dual-Brain A&R Studio v4.0) 프로젝트 컨텍스트
+
+## 1. 현재 시스템 아키텍처 (v1.0 검증 스코어링 + 동적 15모듈 AI Sound Doctor 적용 완료)
+- **Backend (`backend/main.py`):** FastAPI 기반 듀얼 브레인 AI 엔진 (`v1.0` 스코어링 + 업그레이드된 동적 Sound Doctor)
+  - **좌뇌 (CatBoost ML, 가중치 80%):** `best_catboost_regressor.cbm` + `model_columns.pkl` (73,975곡 정예 DB, 19개 피처: librosa 13개 오디오 스펙 + 장르 + 파생변수 5종, 정밀도 71.3% / 장르 상위 15% 정확도 78.0%).
+  - **우뇌 (LAION-CLAP DL, 가중치 20%):** `laion/clap-htsat-unfused` 사전학습 오디오 딥러닝 모델이 하이라이트 45초(48kHz) 파형을 직접 듣고 사운드 질감·보컬 선명도 및 6대 믹싱 결함 평가.
+  - **동적 AI Sound Doctor (신규 적용):** 1위 유사 히트곡(`similar_tracks[0]`)과 1:1 델타 비교 + **15종 결함 모듈 중 심각도 TOP 3 동적 선별** + **이원화 출력(상단 `ar_summary`: A&R 대중성·멜로디 각인·숏폼 바이럴 코멘트 / 하단 `pro_prescription`: 프로듀서 DAW 실전 수치)**.
+  - *(참고: `v2_workspace/`의 20만 곡 스태킹 실험은 Source Bias 검증 결과 데모곡 점수 인플레이션이 확인되어, 스코어링은 검증된 v1.0을 유지하고 Sound Doctor만 채택함)*
+- **Frontend (`frontend/src/`):** React (Vite) + Wavesurfer.js + html2canvas/jsPDF
+
+## 2. 절대 유지해야 하는 핵심 기능 (유실 금지)
+1. `SingleAnalyzer.jsx`의 원클릭 샘플 데모 버튼 2종 (`K-Pop 메가 히트곡 샘플`, `믹싱 보강 필요 데모 샘플`)
+2. `Wavesurfer.js` 파형 플레이어 + 15초 숏폼 바이럴 킬링파트(`viral_hook`) + 4구간 에너지 타임라인(`timeline`) 클릭 시 구간 점프 기능
+3. 표절 오해 방지 사운드 레퍼런스 매칭 UI (`스펙 부합 %` 및 `ref_specs` 표시)
+4. PRO 전용 보컬 톤 매칭(`vocal_match`) 및 AI Sound Doctor DAW 처방전(`pro_prescription`)
+5. `localStorage` 기반 최근 분석 기록(`anr_studio_history`) 및 탭 이동 시 상태 유지
+
+## 3. 2026-11-15 완료된 신기능 & Google Play 14일 비공개 테스트 중반 배포 대기 항목
+- **현재 배포 전략:** Google Play Console 14일 비공개 테스트 기간 중반에 **"테스터 피드백 반영 대규모 기능 업데이트"**로 배포하기 위해, 아래 신기능들은 **로컬 코드에만 반영 완료**하고 Netlify 프로덕션 배포는 보류해 둔 상태임. 사용자가 *"배포해 줘"*라고 지시하면 즉시 Netlify(`siteId: 3e3a73f6-6d78-4888-ba9e-c0ef5dcbab83`) 및 Hugging Face 백엔드에 반영할 것!
+- **반영 완료된 로컬 코드 내역:**
+  1. **상단 고정 Dual-Brain 80:20 배너 & 4탭 스위처 (`frontend/src/App.jsx`):**
+     - `🎧 1곡 정밀 분석 & 코칭` (`SingleAnalyzer.jsx`)
+     - `🏆 동시 비교 · 타이틀곡 선정` (`TitleSelector.jsx`) — 2~10곡 다중 드래그 앤 드롭, 1곡씩 순차 분석 큐(실시간 롤링 멘트 & 잠정 1위 선두 중계), 4가지 관점(종합 밸런스 / 숏폼 바이럴 / 글로벌 차트 / 사운드 완성도) 즉시 재선정, 6대 선정 근거, 수록곡 역할 배정 및 추천 트랙리스트 순서, 5곡 샘플 앨범 원클릭 체험.
+     - `📈 최신노래 동향분석` (`TrendAnalyzer.jsx`) — 장르×컨셉 작곡 시작 전 AI 설계도(Track Blueprint), 구상 스펙 시뮬레이터 & BPM 연동 DAW 세팅값(사이드체인 릴리즈/프리딜레이/점8분 딜레이 ms) 자동 계산기, 한국(KR)/글로벌(GLOBAL) 차트 TOP 히트곡 사운드 해부 및 원곡 듣기 연동.
+     - `🎨 AI 앨범 커버 (PRO)` (`AlbumCoverStudio.jsx`) — 유료 전용 BM2 탭. `anr_studio_history` / `anr_last_active_result` 오디오 DNA 자동 연동, `73,975곡 음원 스펙 × 15,824곡 차트 커버 빅데이터 AI` 배너, 독립 2분할 대형 선택 카드(`STEP 1 · 필수 선택`: 국내 K-차트(`kr`) vs 글로벌 21개국(`global`) 감성 기준 + 실시간 시그니처 컬러 도트 미리보기), KKIRI 아틀리에 라이브 페인팅 5단계 로딩 스테퍼, 시안 A/B/C 3종 동시 생성, 스포티파이/멜론 모바일 플레이어 목업, HTML5 Canvas 기반 유통사 등록용 1:1(3000×3000 PNG) 및 릴스·쇼츠용 9:16(1080×1920 PNG) 원클릭 다운로드.
+  2. **백엔드 보안, 월간 차트 & 15,824곡 앨범 커버 빅데이터 자동 갱신 (`backend/main.py`, `backend/build_cover_trends.py`, `backend/cover_trends.csv`, `frontend/vite.config.js`):**
+     - `vite.config.js`: `build.sourcemap: false` 적용 완료
+     - `backend/main.py`: `ALLOWED_ORIGINS` (`https://kkiri-ai.netlify.app`, `http://localhost:5173`, `http://127.0.0.1:5173`) CORS 제한, 매월(`YYYY-MM` 변경 시) 백그라운드 스레드에서 안전하게 `update_monthly_chart_db.py` 및 `build_cover_trends.refresh_cover_trends_delta()`(월 최대 180곡 신규 차트 자켓 증분 분석) 자동 실행(`ensure_monthly_chart_fresh()`), `GET /api/chart-trends`, `GET /api/cover-trends-stats`, `POST /api/generate-cover` 엔드포인트 추가.
+     - **15,824곡 차트 커버 빅데이터(`backend/cover_trends.csv`):** 21개국 9개 장르 차트 커버의 색상·명도·채도 실측 DB. 서버 시작 시 TF-IDF(상대 빈도 Lift Score)로 장르별 고유 시그니처 컬러 3종을 추출해 프롬프트와 프론트 팔레트에 반영.
+     - **이미지 생성 프로바이더 & 안전장치:** `IMAGE_API_PROVIDER`(`google` / `replicate` / `openai`) 및 `GEMINI_API_KEY`(기본 모델 `gemini-2.5-flash-image`) 연동 완료. 키 미설정 또는 API 오류 시 고해상도 SVG 샘플 3종(Mock) 자동 대체. 유료 API 남용 방지용 쿼터(`COVER_LIMIT_PER_IP_HOUR=5`, `COVER_LIMIT_PER_DAY=100`) 및 아티스트 실명/선정성 키워드 사전 치환 필터 내장.
+     - **로컬 개발용 파일 주의사항:** 로컬 테스트를 위해 `backend/dev_cover_server.py`(포트 7861 경량 테스트 서버)와 `frontend/.env.local`(`VITE_COVER_API_URL=http://localhost:7861`)이 생성되어 있음.
+  3. **Google Play 스토어 등록 에셋 (`store_assets/`):**
+     - `icon-512.png` (512×512), `feature-graphic-1024x500.png` (1024×500), `screenshots/screenshot_01~06.png` (1080×1920 6장), `store_listing_copy.md` (앱 이름 및 설명 문구), `KKIRI AI - Google Play package/KKIRI AI.aab` 준비 완료.
+
+## 4. 프로덕션 배포 시 필수 체크리스트 (다음에 "배포해 줘" 요청 시 순서대로 수행할 것)
+1. **Hugging Face Space 백엔드 업로드 (`kkiri722-kkiri722-hit-backend.hf.space`):**
+   - 반영 필수 파일: `backend/main.py`, `backend/requirements.txt`(`Pillow` 추가됨), `backend/best_catboost_regressor.cbm`, `backend/model_columns.pkl`, `backend/dual_score_benchmarks.json`, `backend/musicdata.csv`, `backend/update_monthly_chart_db.py`, `backend/monthly_chart_benchmark.json`, `backend/build_cover_trends.py`, `backend/cover_trends.csv`(15,824곡 DB).
+   - **절대 업로드 금지:** `backend/.env` (API 키 유출 방지 — `.gitignore` 및 `.dockerignore`로 차단됨).
+   - **Hugging Face Space Secrets 설정 안내:** Space Settings → Variables and secrets에 `IMAGE_API_PROVIDER=google`, `GEMINI_API_KEY=<새로 발급한 키>`(채팅에 노출된 기존 키는 폐기 후 재발급 권장), 필요 시 `COVER_LIMIT_PER_IP_HOUR`, `COVER_LIMIT_PER_DAY` 등록.
+2. **Netlify 프론트엔드 빌드 및 배포 (`siteId: 3e3a73f6-6d78-4888-ba9e-c0ef5dcbab83`):**
+   - **⚠️ 배포 빌드 전 필수 확인:** `frontend/.env.local`에 로컬 테스트용 `VITE_COVER_API_URL=http://localhost:7861`이 남아 있으면 프로덕션 빌드(`npm run build`) 시 `localhost:7861`이 번들에 포함되므로, **프로덕션 빌드 전에 반드시 `frontend/.env.local`을 삭제하거나 비활성화한 뒤 빌드**할 것!
+   - 정식 유료 잠금(Paywall)을 켤 때는 `frontend/.env`의 `VITE_ENABLE_PAYWALL=true`로 설정 후 빌드할 것.
+
+## 5. 산출물 & 백업 현황 (2026-11-18 기준)
+- **계산식 정리 문서:** `KKIRI_AI_앨범커버_계산식_정리.pdf`, `KKIRI_AI_계산식_정리.pdf`
+- **발표/포트폴리오 마스터 문서:** `PROJECT_EVOLUTION_MASTER.md` (초창기 모델링 실패·개선 스토리 ~ v3.2 다국어·네이티브 UX 상세)
+- **Google Drive 최신 백업:** `hitsong_backup_2026-11-18_v3.2.zip` (Drive ID: `1vezqJgw7N1vWvRDjx7p6nqOU4zo40zGA`, 폴더 `히트송판별기/백업` ID `1BLb3fCAtbpkN923PtPYh_yLmrG7HGsuq`, `.env`·`node_modules`·`.venv` 등 불필요 파일 제외)
+## 6. 2026-11-18 v3.0 2단 분리 엔진 & X-Ray 시각화 통합 완료 (`v3_workspace/` → 라이브 통합)
+- **핵심 아키텍처 전환 (서버 추가 부담 0%):** 무거운 외부 모델 추가 없이 기존 `librosa` + `LAION-CLAP(48kHz)`만 재사용하여 3초대 추론 속도를 유지하면서, **엔진 A(작곡·편곡 포텐셜)**와 **엔진 B(믹싱·사운드 완성도)**를 물리적으로 분리 평가.
+  - **엔진 A (`engine_a_score` · 75%):** `RMS=0.18` 볼륨 정규화 + 4kHz 이내 4-Band 스펙트럼 대역폭 채움률(엔트로피) + `liveness` 변동계수(CV) + 장르 표준 상업 음압 치환을 적용해, 볼륨·고역 손실에 흔들리지 않는 순수 구조 점수를 `best_catboost_regressor.cbm`($R^2=0.6868$, Spearman $\rho=0.8289$, Precision $85.7\%$) 스케일로 산출.
+  - **엔진 B (`engine_b_score` · 25%):** 원본 파형 그대로의 5-Band FFT, Crest Factor(99.9% 퍼센타일), Stereo Width, Loudness 및 LAION-CLAP(48kHz) 청취를 결합해 사운드 완성도 평가.
+  - **스마트 원석 게이트 & X-Ray 판정 (`xray_verdict`):** `엔진 A >= 75` & `엔진 B < 70`인 미마스터링/데모 트랙은 엔진 A 점수는 높게 유지하되 종합 점수(`genre_score`)는 `65~74.5점`대(`💎 다이아몬드 원석`)로 밸런싱.
+- **31곡(원본 vs `6kHz LPF + -6.5dB + 노이즈` 훼손본 = 62건) 블라인드 검증 통과:** 최신 메가히트 13곡 평균 A `80.0점`(훼손 오차 `-1.3점`, B 감점 `-24.9점`), 실제 데모/어쿠스틱(`40~69점대`) 정상 분리 확인.
+- **프론트엔드 UI 개편 (`SingleAnalyzer.jsx`):**
+  - 상단 카드 `🎼 엔진 A (작곡·편곡 포텐셜)` / `🎛️ 엔진 B (믹싱·사운드 완성도)` 라벨 개편 및 **🔬 X-Ray 진단 뱃지** 추가.
+  - **🔬 5-Band 주파수 X-Ray 비교 보드** 게이지 바 추가.
+  - 기존 JSON 응답 키(`dual_scores`, `dual_brain.left_brain_ml`, `dual_brain.right_brain_dl`, `extracted_features`, `feedback` 등) 100% 하위 호환 유지 (`npm run lint`, `npm run build`, `FastAPI TestClient` 검증 완료).
+## 7. 2026-11-18 v3.2 UI/UX 고도화 · 비음악 게이트 · 글로벌 한/영 로컬라이징 완료
+- **디자인 정리:** 4탭 전반의 불필요한 장식 이모지 제거(🐚, 등급 배지, 🏆만 유지) 및 다크 네온 타이포그래피 통일 (`SingleAnalyzer.jsx`, `TitleSelector.jsx`, `TrendAnalyzer.jsx`, `AlbumCoverStudio.jsx`).
+- **비음악 감지 게이트 (`backend/main.py`, `SingleAnalyzer.jsx`):** CLAP 대화/통화 프롬프트 + 물리 스펙 게이트(808 힙합/어쿠스틱 보호) 및 `/icon-192.png` 안내 카드 + 원클릭 재선택 연결.
+- **마이페이지/고객지원 3단 인모달 뷰 (`App.jsx`, `App.css`):** `[자주 묻는 질문]`(핵심 Q&A 5선 아코디언) + `[이용 가이드]`(4대 스튜디오 단계별 가이드 & 바로가기) + `[1:1 오픈카카오톡 문의하기]`(진단 정보 클립보드 자동 복사).
+- **모바일 네이티브(TWA) & 한/영 로컬라이징 (`App.jsx`, `frontend/src/utils/i18n.js`):** 768px 이하 하단 고정 네비게이션 바(`.mobile-bottom-nav`), `pushState`/`popstate` 뒤로가기 방어, `localStorage('kkiri_lang')`·`navigator.language` 기반 자동 한/영 설정 및 `[KR | EN]` 헤더 토글(전 탭 + 챗봇 + PNG 리포트 카드 영문 적용).
+- **배포 전 최종 검증 통과:** `npm --prefix frontend run lint` (0 errors) · `npm --prefix frontend run build` (`vite build` 311ms, 0 errors).
+- **작업 종료 규칙:** 의미 있는 기술적·아키텍처적·기능적 진전(신규 기능, 모델/알고리즘 개선, UX 구조 개편 등)이 있는 작업이 마무리될 때마다 종료 직전에 `PROJECT_EVOLUTION_MASTER.md`를 갱신할 것 (단순 재배포, 사소한 문구/스타일 수정 등 발전적 의의가 적은 작업은 생략).

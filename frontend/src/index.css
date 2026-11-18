@@ -1,0 +1,21 @@
+:root {
+  color-scheme: dark;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  background-color: #09090b;
+  color: #ffffff;
+  word-break: keep-all;
+}
+
+#root {
+  width: 100%;
+  min-height: 100vh;
+  text-align: left;
+  box-sizing: border-box;
+}

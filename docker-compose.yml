@@ -1,0 +1,16 @@
+services:
+  backend:
+    image: kkiri722/hitsong_backend:latest
+    container_name: hitsong_backend
+    ports:
+      - "8000:8000"
+    restart: always
+
+  frontend:
+    image: kkiri722/hitsong_frontend:latest
+    container_name: hitsong_frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+    restart: always

@@ -1,0 +1,1033 @@
+import React, { useState, useEffect, useRef } from 'react';
+import SingleAnalyzer from './components/SingleAnalyzer';
+import TitleSelector from './components/TitleSelector';
+import TrendAnalyzer from './components/TrendAnalyzer';
+import AlbumCoverStudio from './components/AlbumCoverStudio';
+import AuthModal from './components/AuthModal';
+import WhatsNewModal from './components/WhatsNewModal';
+import { supabase } from './supabaseClient';
+import { getInitialLang, setStoredLang } from './utils/i18n';
+import './App.css';
+
+const MASCOT_URL = "/icon-192.png";
+const KAKAO_OPENCHAT_URL = "https://open.kakao.com/me/kkiriai";
+
+const FAQ_ITEMS_KO = [
+  {
+    id: 'q1',
+    q: 'Q1. 업로드한 내 미발매 음원이 외부에 유출되거나 AI 학습에 쓰이지 않나요?',
+    a: '절대 안심하세요! 업로드된 오디오 파일은 서버 메모리에서 스펙 추출 및 청음 분석이 끝나는 즉시 영구 삭제되며, 별도 DB에 저장되거나 AI 재학습에 절대 사용되지 않습니다.',
+  },
+  {
+    id: 'q2',
+    q: 'Q2. 종합 점수는 어떤 기준으로 계산되나요? (75 : 25 듀얼 브레인)',
+    a: "아티스트 인지도나 마케팅 거품을 배제하고, 작곡·편곡 구조 경쟁력 75%(좌뇌 CatBoost · 73,975곡 차트 기준)와 48kHz 원본 파형 믹싱·마스터링 완성도 25%(우뇌 LAION-CLAP 딥러닝)를 결합해 산출합니다. 작곡 점수가 75점 이상인데 믹싱만 아쉬운 곡은 '💎 다이아몬드 원석'으로 특별 보호 판정됩니다.",
+  },
+  {
+    id: 'q3',
+    q: 'Q3. 음악 파일을 올렸는데 분석이 안 되거나 비음악 안내가 떠요.',
+    a: '쾌적한 분석을 위해 25MB 이하의 .mp3, .wav, .m4a, .flac 파일을 지원합니다. 고용량 WAV 파일은 MP3(320kbps)로 변환해 올려주시고, 악기 반주나 멜로디가 없는 통화 녹음·단순 음성 메모는 AI가 자동으로 필터링합니다. (AI 서버가 절전 상태에서 깨어나는 첫 분석에는 10~20초가 걸릴 수 있습니다.)',
+  },
+  {
+    id: 'q4',
+    q: 'Q4. 같은 곡인데 믹싱을 수정해서 다시 올리면 점수가 바뀌나요?',
+    a: "네! 보컬 밸런스, 저역(Bass) 뭉침, 음압(LUFS/dB)을 사운드 처방전에 맞춰 다듬은 뒤 재업로드하시면 '믹싱·사운드 완성도' 점수와 종합 점수가 실제로 상승하는 것을 확인하실 수 있습니다.",
+  },
+  {
+    id: 'q5',
+    q: 'Q5. 🐚 조개 토큰은 어떻게 모으고 어디에 사용하나요?',
+    a: '로그인 후 매일 접속할 때마다 일일 출석 보상으로 🐚 조개 1개가 자동 충전됩니다. 현재 베타/테스터 오픈 기간에는 단곡 분석·타이틀 선정·동향 분석을 무료로 이용하실 수 있으며, AI 앨범 커버 생성(1회 🐚 5개) 등 프리미엄 스튜디오 기능에 조개가 활용됩니다.',
+  },
+];
+
+const FAQ_ITEMS_EN = [
+  {
+    id: 'q1',
+    q: 'Q1. Could my unreleased demo leak or be used to train AI models?',
+    a: 'Never. Uploaded audio files are permanently deleted (os.remove) from server memory immediately after feature extraction and auditioning, and are never stored in a database or used for AI training.',
+  },
+  {
+    id: 'q2',
+    q: 'Q2. How is the Overall Hit Score calculated? (75 : 25 Dual-Brain)',
+    a: 'Stripping out marketing or fame bias, it combines Composition & Arrangement Structure (75%, Left-Brain CatBoost across 73,975 chart hits) with 48kHz Waveform Mixing & Mastering Quality (25%, Right-Brain LAION-CLAP Deep Learning). Tracks with 75+ composition scores that only need mix polish receive special "💎 Rough Diamond" protection.',
+  },
+  {
+    id: 'q3',
+    q: 'Q3. My audio file fails to analyze or triggers a Non-Music notice.',
+    a: 'We support .mp3, .wav, .m4a, and .flac files up to 25MB. Convert heavy WAV files to 320kbps MP3 before uploading. Non-musical recordings without instruments or melody (phone calls, voice memos) are automatically filtered out. (Cold-start server wakeups on the first run may take 10–20 seconds.)',
+  },
+  {
+    id: 'q4',
+    q: 'Q4. Will my score improve if I revise the mix and re-upload the same song?',
+    a: 'Yes! Once you refine vocal balance, low-end mud, and master loudness (LUFS/dB) following the AI Sound Doctor prescriptions and re-upload, both your Mixing & Sound Quality score and Overall Hit Score will reflect the upgrade.',
+  },
+  {
+    id: 'q5',
+    q: 'Q5. How do I earn and spend 🐚 Shell Tokens?',
+    a: 'Sign in to automatically earn +1 🐚 Shell Token every day as a daily check-in reward. Single Track Analysis, Title Picker, and Chart Trend Lab are currently free, while 🐚 Shell Tokens power premium features like AI Cover Studio (5 🐚 per 3-concept run).',
+  },
+];
+
+const GUIDE_STEPS_KO = [
+  {
+    id: 'single',
+    tab: 'single',
+    title: '🎧 STEP 1 · 1곡 정밀 분석 & 1:1 코칭',
+    bullets: [
+      '음원을 업로드하면 45초 핵심 하이라이트와 15초 숏폼(릴스/틱톡) 킬링파트를 자동 추적합니다.',
+      "결과 화면 하단의 'KKIRI 1:1 코칭 챗봇'에서 내가 쓰는 DAW(Logic, Cubase, FL Studio, Ableton 등)를 선택하면 실제 플러그인과 노브 조절 수치를 처방받을 수 있습니다.",
+      '우측 상단 [리포트 카드 저장 (PNG)] 버튼으로 인스타 스토리용 인증 카드를 즉시 소장하세요!',
+    ],
+  },
+  {
+    id: 'title',
+    tab: 'title',
+    title: 'STEP 2 · 다중 분석 / 타이틀곡 선정 (A&R 보드)',
+    bullets: [
+      '앨범 수록곡이나 여러 버전의 데모(2~10곡)를 한 번에 올려 비교해 보세요. 대중성·사운드 완성도·숏폼 후킹력을 종합 비교해 가장 승률이 높은 1위 타이틀곡을 선정해 드립니다.',
+    ],
+  },
+  {
+    id: 'trend',
+    tab: 'trend',
+    title: 'STEP 3 · 최신 노래 동향 분석 & BPM 계산기',
+    bullets: [
+      '내가 만드는 장르(K-Pop, Hip-Hop, R&B, Band 등)의 최신 차트 흥행 공식과 TOP 5 레퍼런스 사운드 해부, 그리고 내 곡 BPM에 딱 맞는 딜레이·사이드체인(ms) 자동 계산기를 활용하세요.',
+    ],
+  },
+  {
+    id: 'cover',
+    tab: 'cover',
+    title: 'STEP 4 · AI 앨범 커버 스튜디오',
+    bullets: [
+      '분석된 곡의 장르와 무드에 어울리는 고해상도 정방형 앨범 아트워크를 즉시 생성하고 유통사용(3000px) 및 숏폼용(9:16) PNG로 다운로드할 수 있습니다.',
+    ],
+  },
+];
+
+const GUIDE_STEPS_EN = [
+  {
+    id: 'single',
+    tab: 'single',
+    title: '🎧 STEP 1 · Single Track Analysis & 1:1 Coaching',
+    bullets: [
+      'Upload a track to automatically detect the 45s core highlight and 15s short-form (Reels/TikTok) viral hook.',
+      'Pick your DAW (Logic, Cubase, FL Studio, Ableton, Free Plugins) in the KKIRI 1:1 Coaching Room for exact plugin & knob prescriptions.',
+      'Click [Save A&R Report Card (PNG)] at the top right to export a shareable studio card!',
+    ],
+  },
+  {
+    id: 'title',
+    tab: 'title',
+    title: 'STEP 2 · Multi-Track Title Picker (A&R Board)',
+    bullets: [
+      'Drop 2 to 10 album demos or mix versions at once. AI compares commercial appeal, mix readiness, and short-form hook power to crown your #1 lead single.',
+    ],
+  },
+  {
+    id: 'trend',
+    tab: 'trend',
+    title: 'STEP 3 · Chart Trend Lab & BPM Calculator',
+    bullets: [
+      'Explore genre-specific chart blueprints, Top 5 hit sonic breakdowns, and an instant BPM-synced Sidechain Release, Pre-Delay & Delay (ms) calculator.',
+    ],
+  },
+  {
+    id: 'cover',
+    tab: 'cover',
+    title: 'STEP 4 · AI Cover Art Studio',
+    bullets: [
+      'Generate 3 high-resolution album cover concepts matched to your track’s genre & mood DNA, and export in 3000px square or 9:16 vertical PNG.',
+    ],
+  },
+];
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [wallet, setWallet] = useState(null);
+  const [shellToast, setShellToast] = useState('');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [activeStudioTab, setActiveStudioTab] = useState('single');
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [myPageOpen, setMyPageOpen] = useState(false);
+  const [myPageView, setMyPageView] = useState('home');
+  const [openFaqId, setOpenFaqId] = useState('q1');
+  const [copyNotice, setCopyNotice] = useState('');
+  const [lang, setLang] = useState(() => getInitialLang());
+  const isEn = lang === 'en';
+  const langRef = useRef(lang);
+  const syncingRef = useRef(false);
+  const syncedUserIdRef = useRef(null);
+  const modalHistoryPushedRef = useRef(false);
+  const anyModalOpen = myPageOpen || authModalOpen || whatsNewOpen;
+  const anyModalOpenRef = useRef(anyModalOpen);
+
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    anyModalOpenRef.current = anyModalOpen;
+  }, [anyModalOpen]);
+
+  const handleChangeLang = (nextLang) => {
+    const normalized = nextLang === 'en' ? 'en' : 'ko';
+    setLang(normalized);
+    setStoredLang(normalized);
+  };
+
+  useEffect(() => {
+    if (anyModalOpen) {
+      if (!modalHistoryPushedRef.current) {
+        window.history.pushState({ kkiriModal: true }, '');
+        modalHistoryPushedRef.current = true;
+      }
+    } else {
+      modalHistoryPushedRef.current = false;
+    }
+  }, [anyModalOpen]);
+
+  const openMyPage = () => {
+    setMyPageView('home');
+    setMyPageOpen(true);
+  };
+
+  const closeMyPage = () => {
+    setMyPageOpen(false);
+    setMyPageView('home');
+  };
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (anyModalOpenRef.current) {
+        modalHistoryPushedRef.current = false;
+        closeMyPage();
+        setAuthModalOpen(false);
+        setWhatsNewOpen(false);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // 유저 로그인 시 지갑 조회 및 1일 1회 '🐚 조개' 토큰(+1개) 자동 지급
+  const syncUserProfileAndAttendance = async (currentUser) => {
+    if (!supabase || !currentUser || syncingRef.current) return;
+    if (syncedUserIdRef.current === currentUser.id) return;
+    syncingRef.current = true;
+    syncedUserIdRef.current = currentUser.id;
+
+    try {
+      // 0. 서버 측 보안 RPC (claim_daily_shell_reward) 우선 시도
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      const todayStr = `${yyyy}-${mm}-${dd}`;
+      const yearMonthStr = `${yyyy}-${mm}`;
+      const fallbackName =
+        currentUser.user_metadata?.full_name ||
+        currentUser.email?.split('@')[0] ||
+        'Producer';
+
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('claim_daily_shell_reward', {
+        p_email: String(currentUser.email || ''),
+        p_display_name: String(fallbackName),
+        p_provider: String(currentUser.app_metadata?.provider || 'email'),
+      });
+
+      if (!rpcErr && rpcRes) {
+        const nextTokens = Number(rpcRes.tokens ?? 0);
+        setWallet({ user_id: currentUser.id, display_name: fallbackName, tokens: nextTokens });
+        if (rpcRes.awarded) {
+          setShellToast(
+            langRef.current === 'en'
+              ? `🐚 Daily Studio Check-in! +1 KKIRI Shell Token credited. (Balance: ${nextTokens})`
+              : `🐚 오늘의 출석 보상! KKIRI 조개 +1개가 적립되었습니다. (보유 ${nextTokens}개)`
+          );
+          setTimeout(() => setShellToast(''), 5000);
+        }
+        return;
+      }
+
+      if (rpcErr) {
+        console.warn('claim_daily_shell_reward RPC 폴백 전환:', rpcErr.message || rpcErr);
+      }
+
+      // 1. RPC 미적용 시 폴백: user_wallets 조회 (없으면 tokens: 0 으로 생성 후 오늘치 +1 지급)
+      const isAdminEmail = currentUser.email?.toLowerCase() === '436dus@gmail.com';
+      let activeWallet = null;
+      const { data: walletData } = await supabase
+        .from('user_wallets')
+        .select('*')
+        .eq('user_id', currentUser.id)
+        .maybeSingle();
+
+      if (walletData) {
+        activeWallet = walletData;
+      } else {
+        const { data: insertedWallet } = await supabase
+          .from('user_wallets')
+          .upsert({
+            user_id: currentUser.id,
+            email: currentUser.email,
+            display_name: fallbackName,
+            provider: currentUser.app_metadata?.provider || 'email',
+            tokens: isAdminEmail ? 100 : 0,
+          })
+          .select()
+          .maybeSingle();
+        if (insertedWallet) activeWallet = insertedWallet;
+      }
+
+      if (isAdminEmail && activeWallet && Number(activeWallet.tokens ?? 0) < 100) {
+        const { data: adminWallet } = await supabase
+          .from('user_wallets')
+          .update({ tokens: 100 })
+          .eq('user_id', currentUser.id)
+          .select()
+          .maybeSingle();
+        activeWallet = adminWallet || { ...activeWallet, tokens: 100 };
+      }
+
+      if (activeWallet) setWallet(activeWallet);
+
+      // 2. 오늘 날짜 출석 여부 확인 -> 하루 1회 🐚 조개 +1개 지급
+      const { data: todayLog } = await supabase
+        .from('attendance_logs')
+        .select('id')
+        .eq('user_id', currentUser.id)
+        .eq('attend_date', todayStr)
+        .maybeSingle();
+
+      if (!todayLog) {
+        const { error: logErr } = await supabase.from('attendance_logs').insert({
+          user_id: currentUser.id,
+          attend_date: todayStr,
+          year_month: yearMonthStr,
+        });
+
+        if (!logErr && activeWallet) {
+          const nextTokens = Number(activeWallet.tokens ?? 0) + 1;
+          const { data: updatedWallet, error: updErr } = await supabase
+            .from('user_wallets')
+            .update({ tokens: nextTokens })
+            .eq('user_id', currentUser.id)
+            .select()
+            .maybeSingle();
+
+          if (!updErr && updatedWallet) {
+            setWallet(updatedWallet);
+            setShellToast(
+              langRef.current === 'en'
+                ? `🐚 Daily Studio Check-in! +1 KKIRI Shell Token credited. (Balance: ${nextTokens})`
+                : `🐚 오늘의 출석 보상! KKIRI 조개 +1개가 적립되었습니다. (보유 ${nextTokens}개)`
+            );
+            setTimeout(() => setShellToast(''), 5000);
+          }
+        }
+      }
+    } catch (err) {
+      syncedUserIdRef.current = null;
+      console.warn('프로필/조개 토큰 동기화 예외:', err);
+    } finally {
+      syncingRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (!supabase) return;
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) {
+        syncUserProfileAndAttendance(currentUser);
+      }
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) {
+        syncUserProfileAndAttendance(currentUser);
+      } else {
+        syncedUserIdRef.current = null;
+        setWallet(null);
+        setShellToast('');
+      }
+    });
+
+    return () => {
+      authListener?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    syncedUserIdRef.current = null;
+    setUser(null);
+    setWallet(null);
+    setShellToast('');
+  };
+
+  const userDisplayName =
+    wallet?.display_name ||
+    user?.user_metadata?.full_name ||
+    user?.email?.split('@')[0] ||
+    'Producer';
+
+  const handleOpenKakaoSupport = async () => {
+    let recentTrackLine = langRef.current === 'en' ? 'None' : '없음';
+    try {
+      const saved = JSON.parse(localStorage.getItem('anr_last_active_result') || 'null');
+      if (saved) {
+        const trackName = saved.file_name || 'Unknown';
+        const scoreVal = saved.dual_scores?.genre_score ?? saved.dual_brain?.final_hit_score ?? '-';
+        const genreVal = (saved.detected_genre || saved.genre || '-').toUpperCase();
+        recentTrackLine = `${trackName} (${scoreVal}${langRef.current === 'en' ? ' pts' : '점'} / ${genreVal})`;
+      }
+    } catch { /* ignore */ }
+
+    const diagText = (langRef.current === 'en'
+      ? [
+          '[KKIRI AI Studio 1:1 Support Diagnostics]',
+          `• Producer: ${user ? userDisplayName : 'Guest (Not Signed In)'}`,
+          `• Shell Balance: ${user ? `${wallet?.tokens ?? 0}` : 'Guest'}`,
+          `• Last Analyzed Track: ${recentTrackLine}`,
+          `• Device: ${navigator.userAgent}`,
+        ]
+      : [
+          '[KKIRI AI 스튜디오 1:1 문의 진단 정보]',
+          `• 닉네임: ${user ? userDisplayName : '비로그인 게스트'}`,
+          `• 보유 조개: ${user ? `${wallet?.tokens ?? 0}개` : '비로그인'}`,
+          `• 최근 분석 곡: ${recentTrackLine}`,
+          `• 접속 기기: ${navigator.userAgent}`,
+        ]
+    ).join('\n');
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(diagText);
+      }
+    } catch { /* ignore clipboard errors */ }
+
+    setCopyNotice(
+      langRef.current === 'en'
+        ? 'Diagnostic info copied! Paste it into the KakaoTalk support chat window.'
+        : '문의용 진단 정보가 복사되었습니다! 열린 카카오톡 창에 붙여넣기 해주세요.'
+    );
+    setTimeout(() => setCopyNotice(''), 5000);
+    window.open(KAKAO_OPENCHAT_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  const faqItems = isEn ? FAQ_ITEMS_EN : FAQ_ITEMS_KO;
+  const guideSteps = isEn ? GUIDE_STEPS_EN : GUIDE_STEPS_KO;
+
+  return (
+    <div className="studio-wrapper">
+      <header className="studio-header">
+        <div className="brand-box">
+          <div className="kkiri-holo-avatar">
+            <img src={MASCOT_URL} alt="KKIRI" />
+          </div>
+          <div>
+            <div className="brand-title">
+              KKIRI AI
+            </div>
+            <div style={{ fontSize: '11.5px', color: '#a1a1aa' }}>
+              AI Sound Spec & Potential Lab
+            </div>
+          </div>
+        </div>
+
+        <div className="header-right-group" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <div className="lang-toggle-pill" role="group" aria-label={isEn ? 'Language switcher' : '언어 전환'}>
+            <button
+              type="button"
+              className={`lang-toggle-seg ${lang === 'ko' ? 'active' : ''}`}
+              onClick={() => handleChangeLang('ko')}
+            >
+              KR
+            </button>
+            <span className="lang-toggle-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className={`lang-toggle-seg ${lang === 'en' ? 'active' : ''}`}
+              onClick={() => handleChangeLang('en')}
+            >
+              EN
+            </button>
+          </div>
+          {user ? (
+            <>
+              <button
+                type="button"
+                className="header-auth-btn"
+                onClick={openMyPage}
+                title={isEn ? "Studio Pass · What's New · Support" : '내 스튜디오 패스 · 새소식 · 고객센터'}
+              >
+                {isEn ? `Studio Pass · 🐚 ${wallet?.tokens ?? 0}` : `마이페이지 · 🐚 ${wallet?.tokens ?? 0}`}
+              </button>
+              <button type="button" className="header-logout-btn" onClick={handleLogout}>
+                {isEn ? 'Sign Out' : '로그아웃'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="header-logout-btn"
+                onClick={openMyPage}
+              >
+                {isEn ? "Support · What's New" : '고객지원 · 새소식'}
+              </button>
+              <button
+                type="button"
+                className="header-auth-btn"
+                onClick={() => setAuthModalOpen(true)}
+              >
+                {isEn ? 'Sign In / Join' : '로그인 / 가입'}
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* 오늘의 🐚 조개 출석 보상 알림 배너 (로그인 유저에게만 1일 1회 노출) */}
+      {shellToast && (
+        <div
+          style={{
+            marginBottom: '10px',
+            padding: '9px 14px',
+            borderRadius: '10px',
+            background: 'rgba(56, 189, 248, 0.14)',
+            border: '1px solid rgba(56, 189, 248, 0.45)',
+            color: '#e0f2fe',
+            fontSize: '12px',
+            fontWeight: 800,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <span>{shellToast}</span>
+          <button
+            type="button"
+            onClick={() => setShellToast('')}
+            style={{ background: 'none', border: 'none', color: '#7dd3fc', cursor: 'pointer', fontSize: '12px', fontWeight: 800 }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* 스튜디오 메인 기능 4탭 스위처 (데스크탑 상단 유지 / 모바일은 CSS로 숨김) */}
+      <div className="desktop-top-tabs">
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('single')}
+          style={{
+            padding: '10px 8px',
+            borderRadius: '9px',
+            border: activeStudioTab === 'single' ? '1px solid rgba(30, 215, 96, 0.5)' : '1px solid transparent',
+            background: activeStudioTab === 'single' ? 'rgba(30, 215, 96, 0.15)' : 'transparent',
+            color: activeStudioTab === 'single' ? '#1ed760' : '#a1a1aa',
+            fontSize: '12.5px',
+            fontWeight: 850,
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
+          }}
+        >
+          {isEn ? 'Single Track Analysis' : '1곡 정밀 분석 & 코칭'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('title')}
+          style={{
+            padding: '10px 8px',
+            borderRadius: '9px',
+            border: activeStudioTab === 'title' ? '1px solid rgba(139, 92, 246, 0.55)' : '1px solid transparent',
+            background: activeStudioTab === 'title' ? 'rgba(139, 92, 246, 0.18)' : 'transparent',
+            color: activeStudioTab === 'title' ? '#e9d5ff' : '#a1a1aa',
+            fontSize: '12.5px',
+            fontWeight: 850,
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
+          }}
+        >
+          {isEn ? 'Multi-Track Title Picker' : '다중분석 · 타이틀곡 선정'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('trend')}
+          style={{
+            padding: '10px 8px',
+            borderRadius: '9px',
+            border: activeStudioTab === 'trend' ? '1px solid rgba(56, 189, 248, 0.55)' : '1px solid transparent',
+            background: activeStudioTab === 'trend' ? 'rgba(56, 189, 248, 0.18)' : 'transparent',
+            color: activeStudioTab === 'trend' ? '#7dd3fc' : '#a1a1aa',
+            fontSize: '12.5px',
+            fontWeight: 850,
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
+          }}
+        >
+          {isEn ? 'Chart Trend Lab' : '최신노래 동향분석'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('cover')}
+          style={{
+            padding: '10px 8px',
+            borderRadius: '9px',
+            border: activeStudioTab === 'cover' ? '1px solid rgba(244, 114, 182, 0.55)' : '1px solid transparent',
+            background: activeStudioTab === 'cover' ? 'rgba(244, 114, 182, 0.18)' : 'transparent',
+            color: activeStudioTab === 'cover' ? '#f9a8d4' : '#a1a1aa',
+            fontSize: '12.5px',
+            fontWeight: 850,
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
+          }}
+        >
+          {isEn ? 'AI Cover Studio (🐚 5)' : 'AI 앨범 커버 (🐚 5개)'}
+        </button>
+      </div>
+
+      <div style={{ display: activeStudioTab === 'single' ? 'block' : 'none' }}>
+        <SingleAnalyzer
+          user={user}
+          paywallActive={false}
+          freeCredits={999}
+          lang={lang}
+        />
+      </div>
+
+      <div style={{ display: activeStudioTab === 'title' ? 'block' : 'none' }}>
+        <TitleSelector lang={lang} />
+      </div>
+
+      <div style={{ display: activeStudioTab === 'trend' ? 'block' : 'none' }}>
+        <TrendAnalyzer lang={lang} />
+      </div>
+
+      <div style={{ display: activeStudioTab === 'cover' ? 'block' : 'none' }}>
+        <AlbumCoverStudio
+          user={user}
+          shellTokens={Number(wallet?.tokens ?? 0)}
+          lang={lang}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onConsumeShells={async (cost = 5) => {
+            if (!supabase || !user) return false;
+            const { data: rpcRes, error: rpcErr } = await supabase.rpc('consume_shells', { p_cost: cost });
+            if (!rpcErr && rpcRes) {
+              if (!rpcRes.ok) return false;
+              setWallet((prev) => ({ ...(prev || {}), tokens: Number(rpcRes.tokens ?? 0) }));
+              return true;
+            }
+            const cur = Number(wallet?.tokens ?? 0);
+            if (cur < cost) return false;
+            const nextTokens = cur - cost;
+            const { data: upd, error: updErr } = await supabase
+              .from('user_wallets')
+              .update({ tokens: nextTokens })
+              .eq('user_id', user.id)
+              .select()
+              .maybeSingle();
+            if (!updErr && upd) {
+              setWallet(upd);
+              return true;
+            }
+            return false;
+          }}
+        />
+      </div>
+
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          syncUserProfileAndAttendance(loggedInUser);
+        }}
+      />
+
+      <WhatsNewModal
+        forceOpen={whatsNewOpen}
+        onCloseForce={() => setWhatsNewOpen(false)}
+      />
+
+      {myPageOpen && (
+        <div className="mypage-modal-backdrop" onClick={closeMyPage}>
+          <div className="mypage-modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mypage-sheet-handle" />
+            <div className="mypage-sheet-head">
+              <div>
+                <div style={{ fontSize: '15.5px', fontWeight: 900, color: '#ffffff' }}>
+                  {myPageView === 'faq'
+                    ? (isEn ? 'Frequently Asked Questions' : '자주 묻는 질문 (FAQ)')
+                    : myPageView === 'guide'
+                      ? (isEn ? 'KKIRI AI Studio Guide' : 'KKIRI AI 4대 스튜디오 이용 가이드')
+                      : user
+                        ? (isEn ? 'Studio Pass · Support' : '마이페이지 · 고객지원')
+                        : (isEn ? "Support · What's New" : '고객지원 · 새소식')}
+                </div>
+                <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '2px' }}>
+                  KKIRI AI Studio Pass &amp; Help Center
+                </div>
+              </div>
+              <button
+                type="button"
+                className="mypage-close-btn"
+                onClick={closeMyPage}
+                aria-label={isEn ? 'Close' : '닫기'}
+              >
+                ✕
+              </button>
+            </div>
+
+            {myPageView === 'home' && (
+              <>
+                {/* 1) 내 스튜디오 패스 */}
+                <div className="mypage-pass-card">
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: '#1ed760', marginBottom: '6px' }}>
+                    KKIRI AI
+                  </div>
+                  {user ? (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#ffffff' }}>
+                          {isEn ? userDisplayName : `${userDisplayName} 님`}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#d4d4d8', marginTop: '3px' }}>
+                          {isEn
+                            ? 'Auto-earn +1 🐚 Shell Token daily on your first studio check-in'
+                            : '매일 첫 로그인 시 일일 출석 보상 🐚 조개 +1개 자동 적립'}
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '999px',
+                          background: 'rgba(0, 0, 0, 0.36)',
+                          border: '1px solid rgba(30, 215, 96, 0.45)',
+                          color: '#1ed760',
+                          fontSize: '13px',
+                          fontWeight: 900,
+                        }}
+                      >
+                        {isEn ? `🐚 ${wallet?.tokens ?? 0}` : `🐚 ${wallet?.tokens ?? 0}개`}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700 }}>
+                        {isEn ? 'Sign in to earn free 🐚 Shell Tokens daily' : '로그인하고 매일 무료 🐚 조개 토큰 적립받기'}
+                      </div>
+                      <button
+                        type="button"
+                        className="header-auth-btn"
+                        onClick={() => {
+                          closeMyPage();
+                          setAuthModalOpen(true);
+                        }}
+                      >
+                        {isEn ? 'Sign In / Join' : '로그인 / 가입하기'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2) 새소식 다시보기 미니 배너 */}
+                <div className="mypage-news-banner">
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#e4e4e7' }}>
+                    {isEn ? "[What's New] KKIRI AI Studio Release Notes" : '[새소식] KKIRI AI 업데이트 노트 다시보기'}
+                  </span>
+                  <button
+                    type="button"
+                    className="mypage-news-open-btn"
+                    onClick={() => {
+                      closeMyPage();
+                      setWhatsNewOpen(true);
+                    }}
+                  >
+                    {isEn ? 'Open' : '열기'}
+                  </button>
+                </div>
+
+                {/* 3) KKIRI 고객센터 ([자주 묻는 질문] · [이용 가이드] · 1:1 오픈카카오톡) */}
+                <div className="mypage-cs-box">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div className="kkiri-holo-avatar sm">
+                      <img src="/icon-192.png" alt="KKIRI" />
+                      <span className="kkiri-live-dot" />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '13px', fontWeight: 900, color: '#ffffff' }}>
+                        {isEn ? 'KKIRI Studio Support' : 'KKIRI 고객센터'}
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#a1a1aa' }}>
+                        {isEn
+                          ? 'Browse FAQs & Studio Guides or reach 1:1 live support.'
+                          : '자주 묻는 질문과 4대 스튜디오 이용 가이드를 바로 확인하세요.'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mypage-hub-grid">
+                    <button
+                      type="button"
+                      className="mypage-hub-card"
+                      onClick={() => setMyPageView('faq')}
+                    >
+                      <div className="mypage-hub-title">
+                        <span>{isEn ? 'FAQ' : '자주 묻는 질문'}</span>
+                        <span className="mypage-hub-arrow">→</span>
+                      </div>
+                      <div className="mypage-hub-sub">
+                        {isEn
+                          ? 'Demo privacy · 75:25 score · Upload fixes · 🐚 Shells'
+                          : '미발매 보안 · 75:25 점수 기준 · 업로드 오류 · 🐚 조개 안내'}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="mypage-hub-card"
+                      onClick={() => setMyPageView('guide')}
+                    >
+                      <div className="mypage-hub-title">
+                        <span>{isEn ? 'Studio Guide' : '이용 가이드'}</span>
+                        <span className="mypage-hub-arrow">→</span>
+                      </div>
+                      <div className="mypage-hub-sub">
+                        {isEn
+                          ? 'Master all 4 KKIRI AI Studios in 1 minute'
+                          : '1분 만에 마스터하는 4대 스튜디오 단계별 가이드'}
+                      </div>
+                    </button>
+                  </div>
+
+                  <div style={{ fontSize: '11px', color: '#a1a1aa', lineHeight: 1.5, padding: '2px 2px 0' }}>
+                    {isEn
+                      ? '• For bug reports or 1:1 inquiries, clicking below copies your account & recent track diagnostics and opens KakaoTalk.'
+                      : '• 버그 제보·기타 문의 시 아래 버튼을 누르면 닉네임·조개·최근 곡·기기 정보가 자동 복사되어 1:1 오픈카카오톡으로 연결됩니다.'}
+                  </div>
+
+                  {copyNotice && (
+                    <div
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: '9px',
+                        background: 'rgba(30, 215, 96, 0.14)',
+                        border: '1px solid rgba(30, 215, 96, 0.45)',
+                        color: '#a7f3d0',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {copyNotice}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="mypage-kakao-btn"
+                    onClick={handleOpenKakaoSupport}
+                  >
+                    {isEn ? 'Open 1:1 KakaoTalk Support' : '1:1 오픈카카오톡 문의하기'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {myPageView === 'faq' && (
+              <div className="mypage-cs-box">
+                <div className="mypage-subview-head">
+                  <button
+                    type="button"
+                    className="mypage-back-btn"
+                    onClick={() => setMyPageView('home')}
+                  >
+                    {isEn ? '⬅ Back' : '⬅ 뒤로가기'}
+                  </button>
+                  <span style={{ fontSize: '12px', fontWeight: 800, color: '#1ed760' }}>
+                    {isEn ? '5 Core Questions & Answers' : '핵심 Q&A 5선'}
+                  </span>
+                </div>
+
+                <div className="mypage-faq-list">
+                  {faqItems.map((item) => {
+                    const isOpen = openFaqId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`mypage-faq-card ${isOpen ? 'open' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="mypage-faq-q"
+                          onClick={() => setOpenFaqId(isOpen ? null : item.id)}
+                          aria-expanded={isOpen}
+                        >
+                          <span>{item.q}</span>
+                          <span style={{ color: isOpen ? '#1ed760' : '#a1a1aa', flexShrink: 0 }}>
+                            {isOpen ? '▴' : '▾'}
+                          </span>
+                        </button>
+                        {isOpen && (
+                          <div className="mypage-faq-a">
+                            <strong style={{ color: '#1ed760', marginRight: '5px' }}>A.</strong>
+                            {item.a}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{ fontSize: '11px', color: '#a1a1aa', lineHeight: 1.5, marginTop: '2px' }}>
+                  {isEn
+                    ? 'Need help with a bug or score review? Clicking below auto-copies diagnostic info and opens KakaoTalk.'
+                    : '해결되지 않은 버그 제보·기타 문의는 아래 [1:1 오픈카카오톡 문의하기]를 눌러주세요. 진단 정보가 자동 복사됩니다.'}
+                </div>
+
+                {copyNotice && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: '9px',
+                      background: 'rgba(30, 215, 96, 0.14)',
+                      border: '1px solid rgba(30, 215, 96, 0.45)',
+                      color: '#a7f3d0',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {copyNotice}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  className="mypage-kakao-btn"
+                  onClick={handleOpenKakaoSupport}
+                >
+                  {isEn ? 'Open 1:1 KakaoTalk Support' : '1:1 오픈카카오톡 문의하기'}
+                </button>
+              </div>
+            )}
+
+            {myPageView === 'guide' && (
+              <div className="mypage-cs-box">
+                <div className="mypage-subview-head">
+                  <button
+                    type="button"
+                    className="mypage-back-btn"
+                    onClick={() => setMyPageView('home')}
+                  >
+                    {isEn ? '⬅ Back' : '⬅ 뒤로가기'}
+                  </button>
+                  <span style={{ fontSize: '12px', fontWeight: 800, color: '#38bdf8' }}>
+                    {isEn ? '4-Studio Walkthrough' : '1분 완성 4대 스튜디오'}
+                  </span>
+                </div>
+
+                <div className="mypage-guide-list">
+                  {guideSteps.map((step) => (
+                    <div key={step.id} className="mypage-guide-card">
+                      <div className="mypage-guide-head">
+                        <div style={{ fontSize: '12.5px', fontWeight: 900, color: '#ffffff' }}>
+                          {step.title}
+                        </div>
+                        <button
+                          type="button"
+                          className="mypage-guide-jump-btn"
+                          onClick={() => {
+                            setActiveStudioTab(step.tab);
+                            closeMyPage();
+                          }}
+                        >
+                          {isEn ? 'Open →' : '이동 →'}
+                        </button>
+                      </div>
+                      <ul className="mypage-guide-bullets">
+                        {step.bullets.map((line, bIdx) => (
+                          <li key={bIdx}>{line}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <footer style={{ marginTop: '28px', paddingTop: '14px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', justifyContent: 'center', gap: '14px', fontSize: '11px', color: '#71717a' }}>
+        <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Privacy Policy' : '개인정보처리방침'}</a>
+        <span>·</span>
+        <a href="/delete-account.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Account & Data Deletion' : '계정 및 데이터 삭제 안내'}</a>
+      </footer>
+
+      {/* 모바일 전용 하단 고정 네비게이션 바 (768px 이하) */}
+      <nav className="mobile-bottom-nav" aria-label={isEn ? 'Studio bottom navigation' : '스튜디오 하단 탭 메뉴'}>
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeStudioTab === 'single' ? 'active-single' : ''}`}
+          onClick={() => setActiveStudioTab('single')}
+        >
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 12h2l2-5 3 10 3-14 3 12 2-3h3" />
+          </svg>
+          <span>{isEn ? 'Track Analysis' : '1곡 분석'}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeStudioTab === 'title' ? 'active-title' : ''}`}
+          onClick={() => setActiveStudioTab('title')}
+        >
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" />
+            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+          <span>{isEn ? 'Title Picker' : '타이틀 선정'}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeStudioTab === 'trend' ? 'active-trend' : ''}`}
+          onClick={() => setActiveStudioTab('trend')}
+        >
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 3v18h18" />
+            <path d="m19 9-5 5-4-4-3 3" />
+            <path d="M15 9h4v4" />
+          </svg>
+          <span>{isEn ? 'Chart Trends' : '최신 동향'}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeStudioTab === 'cover' ? 'active-cover' : ''}`}
+          onClick={() => setActiveStudioTab('cover')}
+        >
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="2.5" />
+            <path d="M12 7a5 5 0 0 1 5 5" />
+          </svg>
+          <span>{isEn ? 'Cover Art' : '앨범 커버'}</span>
+        </button>
+      </nav>
+    </div>
+  );
+}

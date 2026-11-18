@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.netlify.kkiri_ai.twa",
+        "sha256_cert_fingerprints": ["BC:DA:88:9D:9C:02:25:39:7A:E7:4A:42:51:3E:1B:C9:EF:93:DE:9D:1E:C3:FB:2C:8D:50:15:5D:5D:34:C9:73"]
+      }
+    }]
