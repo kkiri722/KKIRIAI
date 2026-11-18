@@ -3,7 +3,6 @@ node_modules
 dist
 .venv
 venv
-backend
 노래샘플
 추가자료
 *.zip

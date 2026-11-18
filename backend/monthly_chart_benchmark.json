@@ -1,0 +1,152 @@
+{
+  "updated_at": "2026-11-13",
+  "chart_dna_targets": {
+    "k-pop": {
+      "bpm": 122.0,
+      "loudness": -6.8,
+      "energy": 0.78,
+      "danceability": 0.74,
+      "valence": 0.62
+    },
+    "pop": {
+      "bpm": 118.0,
+      "loudness": -7.2,
+      "energy": 0.74,
+      "danceability": 0.72,
+      "valence": 0.58
+    },
+    "hip-hop": {
+      "bpm": 96.0,
+      "loudness": -7.5,
+      "energy": 0.71,
+      "danceability": 0.81,
+      "valence": 0.48
+    },
+    "r-n-b": {
+      "bpm": 92.0,
+      "loudness": -8.4,
+      "energy": 0.58,
+      "danceability": 0.68,
+      "valence": 0.45
+    },
+    "rock": {
+      "bpm": 132.0,
+      "loudness": -6.5,
+      "energy": 0.84,
+      "danceability": 0.54,
+      "valence": 0.52
+    },
+    "edm": {
+      "bpm": 128.0,
+      "loudness": -6.0,
+      "energy": 0.88,
+      "danceability": 0.82,
+      "valence": 0.6
+    },
+    "indie": {
+      "bpm": 110.0,
+      "loudness": -9.2,
+      "energy": 0.6,
+      "danceability": 0.62,
+      "valence": 0.5
+    },
+    "acoustic": {
+      "bpm": 98.0,
+      "loudness": -11.5,
+      "energy": 0.42,
+      "danceability": 0.52,
+      "valence": 0.48
+    },
+    "jazz": {
+      "bpm": 105.0,
+      "loudness": -13.0,
+      "energy": 0.4,
+      "danceability": 0.56,
+      "valence": 0.55
+    }
+  },
+  "charts": {
+    "KR": {
+      "label": "Korea",
+      "count": 5,
+      "tracks": [
+        {
+          "rank": 1,
+          "title": "APT.",
+          "artist": "ROSÉ & Bruno Mars",
+          "videoId": "ekr2nIex040",
+          "views": "500M"
+        },
+        {
+          "rank": 2,
+          "title": "Whiplash",
+          "artist": "aespa",
+          "videoId": "jWQx2f-CErU",
+          "views": "120M"
+        },
+        {
+          "rank": 3,
+          "title": "HOME SWEET HOME",
+          "artist": "G-DRAGON (feat. TAEYANG & DAESUNG)",
+          "videoId": "fLi0EJfi_vg",
+          "views": "85M"
+        },
+        {
+          "rank": 4,
+          "title": "HAPPY",
+          "artist": "DAY6",
+          "videoId": "2dFwndi4ung",
+          "views": "65M"
+        },
+        {
+          "rank": 5,
+          "title": "Supernova",
+          "artist": "aespa",
+          "videoId": "phuiiNCxRMg",
+          "views": "180M"
+        }
+      ]
+    },
+    "ZZ": {
+      "label": "Global",
+      "count": 5,
+      "tracks": [
+        {
+          "rank": 1,
+          "title": "APT.",
+          "artist": "ROSÉ & Bruno Mars",
+          "videoId": "ekr2nIex040",
+          "views": "500M"
+        },
+        {
+          "rank": 2,
+          "title": "Die With A Smile",
+          "artist": "Lady Gaga & Bruno Mars",
+          "videoId": "kPa7bsKwL-c",
+          "views": "450M"
+        },
+        {
+          "rank": 3,
+          "title": "BIRDS OF A FEATHER",
+          "artist": "Billie Eilish",
+          "videoId": "V9PVRfjEBTI",
+          "views": "310M"
+        },
+        {
+          "rank": 4,
+          "title": "Espresso",
+          "artist": "Sabrina Carpenter",
+          "videoId": "eVli-tstM5E",
+          "views": "290M"
+        },
+        {
+          "rank": 5,
+          "title": "Who",
+          "artist": "Jimin",
+          "videoId": "Av9DvtlJ9_M",
+          "views": "220M"
+        }
+      ]
+    }
+  }
+}
