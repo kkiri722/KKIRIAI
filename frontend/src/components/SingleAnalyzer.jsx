@@ -3,6 +3,14 @@ import WaveSurfer from 'wavesurfer.js';
 import QRCode from 'qrcode';
 import { supabase } from '../supabaseClient';
 import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '../utils/predictCache';
+import {
+  HISTORY_STORAGE_KEY,
+  MAX_HISTORY_ITEMS,
+  formatHistoryDateLabel,
+  extractMetrics,
+  findBestPreviousMatch,
+  buildGrowthComparison,
+} from '../utils/historyGrowth';
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
@@ -679,12 +687,30 @@ function buildKkiriCoachNode(nodeId, result, dawId, lang = 'ko') {
   }
 }
 
-export default function SingleAnalyzer({ user = null, paywallActive = false, freeCredits = 3, setFreeCredits, lang = 'ko' }) {
+export default function SingleAnalyzer({
+  user = null,
+  paywallActive = false,
+  freeCredits = 3,
+  setFreeCredits,
+  lang = 'ko',
+  history: externalHistory = null,
+  onSaveHistory = null,
+  onOpenMyPageTracks = null,
+  pendingTrackAction = null,
+  onConsumePendingTrackAction = null,
+  viewStep: externalViewStep = null,
+  setViewStep: externalSetViewStep = null,
+}) {
   const isEn = lang === 'en';
-  const [viewStep, setViewStep] = useState('input');
+  const [internalViewStep, setInternalViewStep] = useState('input');
+  const viewStep = externalViewStep ?? internalViewStep;
+  const setViewStep = externalSetViewStep ?? setInternalViewStep;
   const [file, setFile] = useState(null);
   const [audioUrl, setAudioUrl] = useState(null);
   const [result, setResult] = useState(null);
+  const [currentEntryId, setCurrentEntryId] = useState(null);
+  const [pinnedCompareEntryId, setPinnedCompareEntryId] = useState(null);
+  const [compareTargetId, setCompareTargetId] = useState('auto');
 
   const [genre, setGenre] = useState('auto');
   const [explicit, setExplicit] = useState(0);
@@ -735,18 +761,59 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
     setExpandedFeedbackIdx(null);
   }, [result]);
 
-  const [history, setHistory] = useState(() => {
+  const [localHistory, setLocalHistory] = useState(() => {
     try {
-      const saved = localStorage.getItem('anr_studio_history');
-      return saved ? JSON.parse(saved) : [];
+      const saved = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || '[]');
+      return Array.isArray(saved) ? saved.filter((item) => item && item.data).slice(0, MAX_HISTORY_ITEMS) : [];
     } catch {
       return [];
     }
   });
+  const history = Array.isArray(externalHistory) ? externalHistory : localHistory;
 
   const fileInputRef = useRef(null);
   const waveformRef = useRef(null);
   const wavesurferRef = useRef(null);
+  const pinnedCompareIdRef = useRef(pinnedCompareEntryId);
+
+  useEffect(() => {
+    pinnedCompareIdRef.current = pinnedCompareEntryId;
+  }, [pinnedCompareEntryId]);
+
+  useEffect(() => {
+    if (viewStep === 'input' && wavesurferRef.current) {
+      try {
+        wavesurferRef.current.stop();
+      } catch { /* ignore */ }
+      setIsPlaying(false);
+    }
+  }, [viewStep]);
+
+  useEffect(() => {
+    if (!pendingTrackAction) return;
+    const { type, entry } = pendingTrackAction;
+    if (type === 'open_report' && entry?.data) {
+      setNonMusicNotice(null);
+      setIsPlaying(false);
+      setCurrentTime('0:00');
+      setDuration('0:00');
+      setAudioUrl(null);
+      setFile(null);
+      setResult(entry.data);
+      setCurrentEntryId(entry.id);
+      setCompareTargetId('auto');
+      setReportTab('doctor');
+      setViewStep('result');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (type === 'pin_compare' && entry?.data) {
+      setNonMusicNotice(null);
+      setIsPlaying(false);
+      setPinnedCompareEntryId(entry.id);
+      setViewStep('input');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (onConsumePendingTrackAction) onConsumePendingTrackAction();
+  }, [pendingTrackAction, onConsumePendingTrackAction, setViewStep]);
 
   const formatTime = (seconds) => {
     if (!seconds || isNaN(seconds)) return '0:00';
@@ -780,7 +847,7 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
       setCurrentTime('0:00');
       setDuration(formatTime(ws.getDuration()));
       setNonMusicNotice(null);
-    setIsPlaying(false);
+      setIsPlaying(false);
     });
     ws.on('audioprocess', () => setCurrentTime(formatTime(ws.getCurrentTime())));
     ws.on('seeking', () => setCurrentTime(formatTime(ws.getCurrentTime())));
@@ -825,21 +892,24 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
     setAudioUrl(URL.createObjectURL(selectedFile));
   };
 
-  // 로그인 유저의 클라우드 분석 기록(analysis_history) 동기화
+  // 로그인 유저의 클라우드 분석 기록(analysis_history) 동기화 (상위 App 미연동 단독 사용 폴백용)
   useEffect(() => {
-    if (!supabase || !user?.id) return;
+    if (onSaveHistory || !supabase || !user?.id) return;
     supabase
       .from('analysis_history')
       .select('*')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
-      .limit(8)
+      .limit(MAX_HISTORY_ITEMS)
       .then(({ data: rows }) => {
         if (rows && rows.length > 0) {
           const cloudItems = rows
             .filter((r) => r.report_json)
             .map((r) => ({
               id: r.id,
+              cloudId: r.id,
+              createdAt: r.created_at,
+              dateLabel: formatHistoryDateLabel(r.created_at),
               timestamp: new Date(r.created_at).toLocaleTimeString('ko-KR', {
                 hour: '2-digit',
                 minute: '2-digit',
@@ -847,25 +917,25 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
               data: r.report_json,
             }));
           if (cloudItems.length > 0) {
-            setHistory(cloudItems);
-            localStorage.setItem('anr_studio_history', JSON.stringify(cloudItems));
+            setLocalHistory(cloudItems);
+            localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(cloudItems));
           }
         }
       });
-  }, [user?.id]);
+  }, [onSaveHistory, user?.id]);
 
-  const saveToHistory = (data) => {
+  const localSaveToHistory = (data) => {
+    const now = new Date();
     const newEntry = {
-      id: Date.now(),
-      timestamp: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }),
+      id: `local_${now.getTime()}_${Math.random().toString(36).slice(2, 7)}`,
+      createdAt: now.toISOString(),
+      dateLabel: formatHistoryDateLabel(now),
+      timestamp: now.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }),
       data,
     };
-    const updated = [
-      newEntry,
-      ...history.filter((item) => item.data?.file_name !== data.file_name),
-    ].slice(0, 6);
-    setHistory(updated);
-    localStorage.setItem('anr_studio_history', JSON.stringify(updated));
+    const updated = [newEntry, ...localHistory].slice(0, MAX_HISTORY_ITEMS);
+    setLocalHistory(updated);
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
     try {
       localStorage.setItem('anr_last_active_result', JSON.stringify(data));
     } catch { /* 앨범 커버 스튜디오 연동용 (용량 초과 시 무시) */ }
@@ -883,11 +953,12 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
         })
         .then(() => {});
     }
+    return newEntry.id;
   };
 
   const clearHistory = () => {
-    setHistory([]);
-    localStorage.removeItem('anr_studio_history');
+    setLocalHistory([]);
+    localStorage.removeItem(HISTORY_STORAGE_KEY);
     if (supabase && user?.id) {
       supabase
         .from('analysis_history')
@@ -912,7 +983,15 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
       if (data && data.status === 'success') {
         setResult(data);
         setReportTab('doctor');
-        saveToHistory(data);
+        const savedId = onSaveHistory ? onSaveHistory(data) : localSaveToHistory(data);
+        setCurrentEntryId(savedId);
+        const pinnedId = pinnedCompareIdRef.current;
+        if (pinnedId && String(pinnedId) !== String(savedId)) {
+          setCompareTargetId(pinnedId);
+          setPinnedCompareEntryId(null);
+        } else {
+          setCompareTargetId('auto');
+        }
         if (paywallActive && setFreeCredits) {
           setFreeCredits((c) => Math.max(0, c - 1));
         }
@@ -1642,6 +1721,45 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
             onChange={(e) => handleFileChange(e.target.files[0])}
           />
 
+          {/* 수정본 비교 대기 배너 */}
+          {(() => {
+            const pinnedCompareEntry = pinnedCompareEntryId
+              ? history.find((h) => String(h.id) === String(pinnedCompareEntryId))
+              : null;
+            if (!pinnedCompareEntry?.data) return null;
+            const prevScore = extractMetrics(pinnedCompareEntry.data).overall;
+            return (
+              <div className="pinned-compare-banner">
+                <div className="pinned-compare-left">
+                  <span style={{ fontSize: '11px', fontWeight: 850, color: '#1ed760' }}>
+                    {isEn ? '🔄 REVISION COMPARE MODE' : '🔄 수정본 성장 비교 대기 중'}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      color: '#ffffff',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {isEn
+                      ? `Next upload compares vs. "${pinnedCompareEntry.data.file_name}" (${prevScore} pts)`
+                      : `다음에 올릴 곡을 "${pinnedCompareEntry.data.file_name}" (${prevScore}점)과 바로 비교합니다`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="pinned-compare-clear-btn"
+                  onClick={() => setPinnedCompareEntryId(null)}
+                >
+                  {isEn ? 'Cancel ✕' : '해제 ✕'}
+                </button>
+              </div>
+            );
+          })()}
+
           {/* 음원 업로드 + 미리듣기 파형 일체형 카드 */}
           <div
             className={`lounge-dropzone ${file ? 'has-file' : ''}`}
@@ -1777,52 +1895,88 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
             {isEn ? 'Run Dual-Brain A&R Analysis' : '듀얼 브레인 AI 포텐셜 분석 시작'}
           </button>
 
-          {/* 최근 분석 아카이브 */}
+          {/* 최근 분석 아카이브 (최신 5곡 + 마이페이지 전체 관리 바로가기) */}
           {history.length > 0 && (
             <div style={{ marginTop: '16px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '12px', fontWeight: 800 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', fontSize: '12px', fontWeight: 800 }}>
                 <span>
                   {isEn ? 'Recent Tracks (Tap to Open Report)' : '최근 분석 트랙 (터치 시 리포트 열기)'}
                 </span>
-                <button type="button" style={{ background: 'none', border: 'none', color: '#71717a', fontSize: '11px', cursor: 'pointer' }} onClick={clearHistory}>
-                  {isEn ? 'Clear' : '비우기'}
-                </button>
+                {onOpenMyPageTracks ? (
+                  <button
+                    type="button"
+                    style={{ background: 'none', border: 'none', color: '#7dd3fc', fontSize: '11.5px', fontWeight: 800, cursor: 'pointer' }}
+                    onClick={onOpenMyPageTracks}
+                  >
+                    {isEn ? `Manage All (${history.length}/${MAX_HISTORY_ITEMS}) →` : `전체 관리 (${history.length}/${MAX_HISTORY_ITEMS}) →`}
+                  </button>
+                ) : (
+                  <button type="button" style={{ background: 'none', border: 'none', color: '#71717a', fontSize: '11px', cursor: 'pointer' }} onClick={clearHistory}>
+                    {isEn ? 'Clear' : '비우기'}
+                  </button>
+                )}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {history.map((item) => {
-                  const score = getScoreValue(item.data);
+                {history.slice(0, 5).map((item) => {
+                  const score = extractMetrics(item.data).overall;
                   const badgeColor =
                     item.data.prediction_tier === 2 ? '#1ed760' : item.data.prediction_tier === 1 ? '#a78bfa' : '#a1a1aa';
 
                   return (
                     <div
                       key={item.id}
+                      className="recent-track-row"
                       onClick={() => {
                         setResult(item.data);
+                        setCurrentEntryId(item.id);
+                        setCompareTargetId('auto');
                         setReportTab('doctor');
                         setViewStep('result');
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      style={{
-                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                        padding: '9px 12px', background: 'rgba(255,255,255,0.03)',
-                        border: '1px solid rgba(255,255,255,0.07)', borderRadius: '10px', cursor: 'pointer'
-                      }}
                     >
-                      <div>
-                        <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#fff' }}>{item.data.file_name}</div>
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            color: '#fff',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.data.file_name}
+                        </div>
                         <div style={{ fontSize: '10.5px', color: '#a1a1aa' }}>
-                          {(item.data.detected_genre || item.data.genre || 'POP').toUpperCase()} · {item.timestamp}
+                          {(item.data.detected_genre || item.data.genre || 'POP').toUpperCase()} · {item.dateLabel || item.timestamp}
                         </div>
                       </div>
-                      <div
-                        style={{
-                          color: badgeColor, border: `1px solid ${badgeColor}55`,
-                          background: `${badgeColor}15`, padding: '3px 9px', borderRadius: '999px',
-                          fontSize: '12px', fontWeight: 800
-                        }}
-                      >
-                        {isEn ? `${score} pts →` : `${score}점 →`}
+                      <div className="recent-track-actions">
+                        <button
+                          type="button"
+                          className="recent-compare-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPinnedCompareEntryId(item.id);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                        >
+                          {isEn ? '🔄 Revise' : '🔄 수정본 비교'}
+                        </button>
+                        <div
+                          style={{
+                            color: badgeColor,
+                            border: `1px solid ${badgeColor}55`,
+                            background: `${badgeColor}15`,
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                          }}
+                        >
+                          {isEn ? `${score} pts →` : `${score}점 →`}
+                        </div>
                       </div>
                     </div>
                   );
@@ -1879,6 +2033,171 @@ export default function SingleAnalyzer({ user = null, paywallActive = false, fre
             : (isEn ? '↓ Save A&R Report Card (PNG)' : '↓ 리포트 카드 저장 (PNG)')}
         </button>
       </div>
+
+      {/* 히스토리 성장 비교 카드 (AI 자동 매칭 또는 수동 선택) */}
+      {(() => {
+        const otherHistoryItems = history.filter((item) => {
+          if (!item?.data) return false;
+          if (currentEntryId !== null && currentEntryId !== undefined) {
+            return String(item.id) !== String(currentEntryId);
+          }
+          return item.data !== result;
+        });
+        if (otherHistoryItems.length === 0) return null;
+
+        let activeMatch = null;
+        let matchSource = 'auto';
+        if (compareTargetId === 'none') {
+          activeMatch = null;
+        } else if (compareTargetId !== 'auto') {
+          const found = otherHistoryItems.find((h) => String(h.id) === String(compareTargetId));
+          if (found) {
+            activeMatch = { entry: found, matchReason: 'manual' };
+            matchSource = 'manual';
+          }
+        } else {
+          activeMatch = findBestPreviousMatch(result, history, currentEntryId);
+          matchSource = activeMatch?.matchReason || 'auto';
+        }
+
+        const growth = activeMatch?.entry ? buildGrowthComparison(result, activeMatch.entry, lang) : null;
+        const selectValue = activeMatch?.entry ? String(activeMatch.entry.id) : 'none';
+
+        const formatOptionLabel = (item) => {
+          const m = extractMetrics(item.data);
+          const dt = item.dateLabel || item.timestamp || '';
+          const nm = String(item.data?.file_name || 'Track').slice(0, 26);
+          return `${nm} (${m.overall}${isEn ? 'pts' : '점'}${dt ? ` · ${dt}` : ''})`;
+        };
+
+        const renderDeltaText = (val, unit = '', invertGood = false) => {
+          if (val === 0) return { text: `±0${unit}`, color: '#7dd3fc' };
+          const positive = val > 0;
+          const isGood = invertGood ? !positive : positive;
+          const sign = positive ? '+' : '';
+          return {
+            text: `${positive ? '▲' : '▼'} ${sign}${val}${unit}`,
+            color: isGood ? '#1ed760' : '#fbbf24',
+          };
+        };
+
+        if (!growth) {
+          return (
+            <div className="growth-manual-bar">
+              <span style={{ fontSize: '12px', fontWeight: 800, color: '#bae6fd' }}>
+                {isEn ? '📈 Compare against a previous demo?' : '📈 이전에 분석한 곡과 점수를 비교해 볼까요?'}
+              </span>
+              <select
+                className="growth-compare-select"
+                value="none"
+                onChange={(e) => setCompareTargetId(e.target.value)}
+                aria-label={isEn ? 'Select previous track to compare' : '비교할 이전 분석 곡 선택'}
+              >
+                <option value="none">
+                  {isEn ? 'Select previous track...' : '비교할 이전 곡 선택 ▾'}
+                </option>
+                {otherHistoryItems.map((item) => (
+                  <option key={item.id} value={String(item.id)}>
+                    {formatOptionLabel(item)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          );
+        }
+
+        const badgeText =
+          matchSource === 'manual'
+            ? (isEn ? '📌 Selected Comparison' : '📌 직접 선택 비교')
+            : matchSource === 'audio_dna'
+              ? (isEn ? '🧬 Audio Skeleton Match' : '🧬 오디오 골격 자동 매칭')
+              : (isEn ? '📈 AI Auto Growth Match' : '📈 AI 이전 버전 자동 감지');
+
+        const deltaClass = growth.overallDelta > 0 ? 'up' : growth.overallDelta < 0 ? 'down' : 'same';
+        const overallBadge =
+          growth.overallDelta > 0
+            ? (isEn ? `▲ +${growth.overallDelta} pts Growth 🔥` : `▲ +${growth.overallDelta}점 성장! 🔥`)
+            : growth.overallDelta < 0
+              ? (isEn ? `▼ ${growth.overallDelta} pts vs. Prev` : `▼ ${growth.overallDelta}점 변동`)
+              : (isEn ? '±0.0 pts Steady' : '±0.0점 동일 유지');
+
+        const structD = renderDeltaText(growth.structureDelta, isEn ? '' : '점');
+        const soundD = renderDeltaText(growth.soundDelta, isEn ? '' : '점');
+        const loudD = renderDeltaText(growth.loudnessDelta, 'dB');
+        const energyD = renderDeltaText(growth.energyDelta, '%p');
+
+        return (
+          <div className="growth-compare-card">
+            <div className="growth-compare-head">
+              <span className="growth-compare-badge">{badgeText}</span>
+              <select
+                className="growth-compare-select"
+                value={selectValue}
+                onChange={(e) => setCompareTargetId(e.target.value)}
+                aria-label={isEn ? 'Change comparison track' : '비교 기준 곡 변경'}
+              >
+                {otherHistoryItems.map((item) => (
+                  <option key={item.id} value={String(item.id)}>
+                    {isEn ? `vs. ${formatOptionLabel(item)}` : `비교: ${formatOptionLabel(item)}`}
+                  </option>
+                ))}
+                <option value="none">
+                  {isEn ? 'Hide comparison (View as new track)' : '비교 끄기 (새 곡으로 보기)'}
+                </option>
+              </select>
+            </div>
+
+            <div className="growth-hero-row">
+              <div className="growth-score-trail">
+                <span style={{ fontSize: '12px', color: '#a1a1aa', fontWeight: 700 }}>
+                  {isEn ? 'Overall Hit Score' : '종합 히트 점수'}
+                </span>
+                <strong style={{ fontSize: '15px', color: '#d4d4d8' }}>
+                  {isEn ? `${growth.prev.overall}` : `${growth.prev.overall}점`}
+                </strong>
+                <span style={{ color: '#71717a', fontWeight: 800 }}>→</span>
+                <strong style={{ fontSize: '19px', color: '#ffffff' }}>
+                  {isEn ? `${growth.cur.overall} pts` : `${growth.cur.overall}점`}
+                </strong>
+              </div>
+              <span className={`growth-delta-pill ${deltaClass}`}>{overallBadge}</span>
+            </div>
+
+            <div className="growth-metrics-grid">
+              <div className="growth-metric-box">
+                <span className="growth-metric-label">{isEn ? 'Composition' : '작곡·편곡'}</span>
+                <span className="growth-metric-vals">{growth.prev.structure} → {growth.cur.structure}</span>
+                <span className="growth-metric-delta" style={{ color: structD.color }}>{structD.text}</span>
+              </div>
+              <div className="growth-metric-box">
+                <span className="growth-metric-label">{isEn ? 'Mix Quality' : '사운드 완성도'}</span>
+                <span className="growth-metric-vals">{growth.prev.sound} → {growth.cur.sound}</span>
+                <span className="growth-metric-delta" style={{ color: soundD.color }}>{soundD.text}</span>
+              </div>
+              <div className="growth-metric-box">
+                <span className="growth-metric-label">{isEn ? 'Loudness' : '평균 음압'}</span>
+                <span className="growth-metric-vals">{growth.prev.loudness} → {growth.cur.loudness}dB</span>
+                <span className="growth-metric-delta" style={{ color: loudD.color }}>{loudD.text}</span>
+              </div>
+              <div className="growth-metric-box">
+                <span className="growth-metric-label">{isEn ? 'Energy' : '트랙 에너지'}</span>
+                <span className="growth-metric-vals">{growth.prev.energy}% → {growth.cur.energy}%</span>
+                <span className="growth-metric-delta" style={{ color: energyD.color }}>{energyD.text}</span>
+              </div>
+            </div>
+
+            <div className="growth-kkiri-note">
+              <div className="kkiri-holo-avatar sm" style={{ flexShrink: 0 }}>
+                <img src="/icon-192.png" alt="KKIRI" />
+              </div>
+              <div>
+                <strong style={{ color: '#c4b5fd', marginRight: '5px' }}>KKIRI:</strong>
+                {growth.kkiriComment}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 1. 올인원 듀얼 브레인 판정 카드 */}
       <div className="hero-verdict-card">

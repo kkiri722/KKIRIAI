@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import SingleAnalyzer from './components/SingleAnalyzer';
+import SingleAnalyzer, { API_BASE_URL } from './components/SingleAnalyzer';
 import TitleSelector from './components/TitleSelector';
 import TrendAnalyzer from './components/TrendAnalyzer';
 import AlbumCoverStudio from './components/AlbumCoverStudio';
@@ -7,6 +7,13 @@ import AuthModal from './components/AuthModal';
 import WhatsNewModal from './components/WhatsNewModal';
 import { supabase } from './supabaseClient';
 import { getInitialLang, setStoredLang } from './utils/i18n';
+import {
+  HISTORY_STORAGE_KEY,
+  MAX_HISTORY_ITEMS,
+  formatHistoryDateLabel,
+  extractMetrics,
+  findBestPreviousMatch,
+} from './utils/historyGrowth';
 import './App.css';
 
 const MASCOT_URL = "/icon-192.png";
@@ -148,27 +155,234 @@ export default function App() {
   const [shellToast, setShellToast] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [activeStudioTab, setActiveStudioTab] = useState('single');
+  const [singleViewStep, setSingleViewStep] = useState('input');
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [myPageOpen, setMyPageOpen] = useState(false);
   const [myPageView, setMyPageView] = useState('home');
   const [openFaqId, setOpenFaqId] = useState('q1');
   const [copyNotice, setCopyNotice] = useState('');
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [pendingTrackAction, setPendingTrackAction] = useState(null);
   const [lang, setLang] = useState(() => getInitialLang());
   const isEn = lang === 'en';
   const langRef = useRef(lang);
   const syncingRef = useRef(false);
   const syncedUserIdRef = useRef(null);
-  const modalHistoryPushedRef = useRef(false);
-  const anyModalOpen = myPageOpen || authModalOpen || whatsNewOpen;
-  const anyModalOpenRef = useRef(anyModalOpen);
+
+  const [splashState, setSplashState] = useState(() => {
+    try {
+      return sessionStorage.getItem('kkiri_boot_splash_shown') === '1' ? 'done' : 'visible';
+    } catch {
+      return 'visible';
+    }
+  });
+
+  const [history, setHistory] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || '[]');
+      if (!Array.isArray(saved)) return [];
+      return saved
+        .filter((item) => item && item.data)
+        .slice(0, MAX_HISTORY_ITEMS)
+        .map((item) => ({
+          ...item,
+          dateLabel:
+            item.dateLabel ||
+            formatHistoryDateLabel(item.createdAt || (typeof item.id === 'number' ? item.id : '')) ||
+            item.timestamp ||
+            '',
+        }));
+    } catch {
+      return [];
+    }
+  });
+  const historyRef = useRef(history);
+
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
 
   useEffect(() => {
     langRef.current = lang;
   }, [lang]);
 
+  // 앱 첫 실행 스플래시 (세션 1회) + 백엔드 슬립 미리 깨우기
   useEffect(() => {
-    anyModalOpenRef.current = anyModalOpen;
-  }, [anyModalOpen]);
+    if (splashState !== 'visible') return;
+    fetch(`${API_BASE_URL}/`).catch(() => {});
+    const timer = setTimeout(() => setSplashState('fading'), 950);
+    return () => clearTimeout(timer);
+  }, [splashState]);
+
+  useEffect(() => {
+    if (splashState !== 'fading') return;
+    const timer = setTimeout(() => {
+      try {
+        sessionStorage.setItem('kkiri_boot_splash_shown', '1');
+      } catch { /* ignore */ }
+      setSplashState('done');
+    }, 330);
+    return () => clearTimeout(timer);
+  }, [splashState]);
+
+  const persistHistoryLocal = (list, latestData = null) => {
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(list));
+    } catch { /* ignore quota errors */ }
+    if (latestData) {
+      try {
+        localStorage.setItem('anr_last_active_result', JSON.stringify(latestData));
+      } catch { /* ignore */ }
+    }
+  };
+
+  // 로그인 유저의 클라우드 분석 기록(analysis_history, 최대 20개) 동기화
+  useEffect(() => {
+    if (!supabase || !user?.id) return;
+    let cancelled = false;
+    supabase
+      .from('analysis_history')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(MAX_HISTORY_ITEMS)
+      .then(({ data: rows }) => {
+        if (cancelled || !rows || rows.length === 0) return;
+        const cloudItems = rows
+          .filter((r) => r.report_json)
+          .map((r) => ({
+            id: r.id,
+            cloudId: r.id,
+            createdAt: r.created_at,
+            dateLabel: formatHistoryDateLabel(r.created_at),
+            timestamp: new Date(r.created_at).toLocaleTimeString('ko-KR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            data: r.report_json,
+          }));
+        if (cloudItems.length > 0) {
+          historyRef.current = cloudItems;
+          setHistory(cloudItems);
+          persistHistoryLocal(cloudItems);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const handleSaveHistory = (data) => {
+    if (!data) return null;
+    const now = new Date();
+    const nowMs = now.getTime();
+    const currentList = historyRef.current;
+    const latest = currentList[0];
+
+    if (latest?.data) {
+      const latestMs = latest.createdAt ? new Date(latest.createdAt).getTime() : 0;
+      const sameName = latest.data.file_name === data.file_name;
+      const sameOverall = extractMetrics(latest.data).overall === extractMetrics(data).overall;
+      if (sameName && sameOverall && latestMs > 0 && nowMs - latestMs < 10000) {
+        return latest.id;
+      }
+    }
+
+    const localId = `local_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
+    const newEntry = {
+      id: localId,
+      cloudId: null,
+      createdAt: now.toISOString(),
+      dateLabel: formatHistoryDateLabel(now),
+      timestamp: now.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }),
+      data,
+    };
+
+    const updated = [newEntry, ...currentList].slice(0, MAX_HISTORY_ITEMS);
+    historyRef.current = updated;
+    setHistory(updated);
+    persistHistoryLocal(updated, data);
+
+    if (supabase && user?.id) {
+      supabase
+        .from('analysis_history')
+        .insert({
+          user_id: user.id,
+          file_name: data.file_name || 'Unknown Track',
+          detected_genre: data.detected_genre || data.genre || 'pop',
+          genre_score: data.dual_scores?.genre_score ?? data.dual_brain?.final_hit_score ?? 0,
+          global_score: data.dual_scores?.global_score ?? 0,
+          report_json: data,
+        })
+        .select('id')
+        .maybeSingle()
+        .then(({ data: inserted }) => {
+          if (inserted?.id) {
+            setHistory((prev) => {
+              const next = prev.map((item) =>
+                item.id === localId ? { ...item, cloudId: inserted.id } : item
+              );
+              historyRef.current = next;
+              persistHistoryLocal(next);
+              return next;
+            });
+          }
+        });
+    }
+
+    return localId;
+  };
+
+  const handleDeleteHistoryItem = (entryId) => {
+    const currentList = historyRef.current;
+    const target = currentList.find((item) => String(item.id) === String(entryId));
+    const updated = currentList.filter((item) => String(item.id) !== String(entryId));
+    historyRef.current = updated;
+    setHistory(updated);
+    persistHistoryLocal(updated);
+
+    try {
+      const last = JSON.parse(localStorage.getItem('anr_last_active_result') || 'null');
+      if (target?.data?.file_name && last?.file_name === target.data.file_name) {
+        if (updated[0]?.data) {
+          localStorage.setItem('anr_last_active_result', JSON.stringify(updated[0].data));
+        } else {
+          localStorage.removeItem('anr_last_active_result');
+        }
+      }
+    } catch { /* ignore */ }
+
+    if (supabase && user?.id && target) {
+      const dbId =
+        target.cloudId ?? (!String(target.id || '').startsWith('local_') ? target.id : null);
+      if (dbId !== null && dbId !== undefined) {
+        supabase
+          .from('analysis_history')
+          .delete()
+          .eq('id', dbId)
+          .eq('user_id', user.id)
+          .then(() => {});
+      }
+    }
+  };
+
+  const handleClearAllHistory = () => {
+    historyRef.current = [];
+    setHistory([]);
+    setConfirmClearAll(false);
+    try {
+      localStorage.removeItem(HISTORY_STORAGE_KEY);
+      localStorage.removeItem('anr_last_active_result');
+    } catch { /* ignore */ }
+    if (supabase && user?.id) {
+      supabase
+        .from('analysis_history')
+        .delete()
+        .eq('user_id', user.id)
+        .then(() => {});
+    }
+  };
 
   const handleChangeLang = (nextLang) => {
     const normalized = nextLang === 'en' ? 'en' : 'ko';
@@ -176,39 +390,129 @@ export default function App() {
     setStoredLang(normalized);
   };
 
-  useEffect(() => {
-    if (anyModalOpen) {
-      if (!modalHistoryPushedRef.current) {
-        window.history.pushState({ kkiriModal: true }, '');
-        modalHistoryPushedRef.current = true;
-      }
-    } else {
-      modalHistoryPushedRef.current = false;
-    }
-  }, [anyModalOpen]);
-
   const openMyPage = () => {
+    setConfirmClearAll(false);
     setMyPageView('home');
     setMyPageOpen(true);
   };
 
+  const openMyPageTracks = () => {
+    setConfirmClearAll(false);
+    setMyPageView('tracks');
+    setMyPageOpen(true);
+  };
+
   const closeMyPage = () => {
+    setConfirmClearAll(false);
     setMyPageOpen(false);
     setMyPageView('home');
   };
 
+  // 모바일 뒤로가기 통합 가드 (1개의 히스토리 가드 엔트리로 계층 복귀 및 종료 팝업 제어)
+  const navStateRef = useRef({
+    myPageOpen,
+    myPageView,
+    authModalOpen,
+    whatsNewOpen,
+    exitModalOpen,
+    activeStudioTab,
+    singleViewStep,
+  });
+  const guardArmedRef = useRef(false);
+  const allowExitRef = useRef(false);
+
   useEffect(() => {
-    const handlePopState = () => {
-      if (anyModalOpenRef.current) {
-        modalHistoryPushedRef.current = false;
-        closeMyPage();
-        setAuthModalOpen(false);
-        setWhatsNewOpen(false);
+    navStateRef.current = {
+      myPageOpen,
+      myPageView,
+      authModalOpen,
+      whatsNewOpen,
+      exitModalOpen,
+      activeStudioTab,
+      singleViewStep,
+    };
+  }, [myPageOpen, myPageView, authModalOpen, whatsNewOpen, exitModalOpen, activeStudioTab, singleViewStep]);
+
+  const armHistoryGuard = () => {
+    if (guardArmedRef.current || allowExitRef.current) return;
+    try {
+      window.history.pushState({ kkiriGuard: 'root' }, '');
+      guardArmedRef.current = true;
+    } catch { /* ignore */ }
+  };
+
+  useEffect(() => {
+    armHistoryGuard();
+
+    const handlePointerGesture = () => {
+      if (!guardArmedRef.current && !navStateRef.current.exitModalOpen && !allowExitRef.current) {
+        armHistoryGuard();
       }
     };
+
+    const handlePopState = () => {
+      if (allowExitRef.current) return;
+      guardArmedRef.current = false;
+      const s = navStateRef.current;
+
+      if (s.exitModalOpen) {
+        allowExitRef.current = true;
+        setExitModalOpen(false);
+        return;
+      }
+      if (s.myPageOpen && s.myPageView !== 'home') {
+        setConfirmClearAll(false);
+        setMyPageView('home');
+        armHistoryGuard();
+        return;
+      }
+      if (s.myPageOpen || s.authModalOpen || s.whatsNewOpen) {
+        setConfirmClearAll(false);
+        setMyPageOpen(false);
+        setMyPageView('home');
+        setAuthModalOpen(false);
+        setWhatsNewOpen(false);
+        armHistoryGuard();
+        return;
+      }
+      if (s.activeStudioTab === 'single' && s.singleViewStep === 'result') {
+        setSingleViewStep('input');
+        armHistoryGuard();
+        return;
+      }
+      if (s.activeStudioTab !== 'single') {
+        setActiveStudioTab('single');
+        armHistoryGuard();
+        return;
+      }
+
+      setExitModalOpen(true);
+    };
+
+    window.addEventListener('pointerdown', handlePointerGesture, { passive: true });
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerGesture);
+      window.removeEventListener('popstate', handlePopState);
+    };
   }, []);
+
+  const handleStayInStudio = () => {
+    setExitModalOpen(false);
+    armHistoryGuard();
+  };
+
+  const handleConfirmExitApp = () => {
+    allowExitRef.current = true;
+    setExitModalOpen(false);
+    try {
+      window.close();
+    } catch { /* ignore */ }
+    window.history.back();
+    setTimeout(() => {
+      allowExitRef.current = false;
+    }, 600);
+  };
 
   // 유저 로그인 시 지갑 조회 및 1일 1회 '🐚 조개' 토큰(+1개) 자동 지급
   const syncUserProfileAndAttendance = async (currentUser) => {
@@ -427,6 +731,32 @@ export default function App() {
 
   return (
     <div className="studio-wrapper">
+      {splashState !== 'done' && (
+        <div
+          className={`kkiri-boot-splash ${splashState === 'fading' ? 'fade-out' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="kkiri-splash-avatar-wrap">
+            <img src={MASCOT_URL} alt="KKIRI" />
+          </div>
+          <span className="kkiri-splash-badge">KKIRI A&amp;R STUDIO</span>
+          <div className="kkiri-splash-title">KKIRI AI</div>
+          <div className="kkiri-splash-sub">
+            {isEn
+              ? 'KKIRI is warming up the 48kHz audio studio...'
+              : 'KKIRI가 스튜디오 사운드 장비를 예열하고 있어요...'}
+          </div>
+          <div className="kkiri-splash-eq-row" aria-hidden="true">
+            <span className="eq-bar" />
+            <span className="eq-bar" />
+            <span className="eq-bar" />
+            <span className="eq-bar" />
+            <span className="eq-bar" />
+          </div>
+        </div>
+      )}
+
       <header className="studio-header">
         <div className="brand-box">
           <div className="kkiri-holo-avatar">
@@ -602,6 +932,13 @@ export default function App() {
           paywallActive={false}
           freeCredits={999}
           lang={lang}
+          history={history}
+          onSaveHistory={handleSaveHistory}
+          onOpenMyPageTracks={openMyPageTracks}
+          pendingTrackAction={pendingTrackAction}
+          onConsumePendingTrackAction={() => setPendingTrackAction(null)}
+          viewStep={singleViewStep}
+          setViewStep={setSingleViewStep}
         />
       </div>
 
@@ -657,6 +994,7 @@ export default function App() {
       <WhatsNewModal
         forceOpen={whatsNewOpen}
         onCloseForce={() => setWhatsNewOpen(false)}
+        suspendAutoOpen={splashState !== 'done'}
       />
 
       {myPageOpen && (
@@ -666,13 +1004,15 @@ export default function App() {
             <div className="mypage-sheet-head">
               <div>
                 <div style={{ fontSize: '15.5px', fontWeight: 900, color: '#ffffff' }}>
-                  {myPageView === 'faq'
-                    ? (isEn ? 'Frequently Asked Questions' : '자주 묻는 질문 (FAQ)')
-                    : myPageView === 'guide'
-                      ? (isEn ? 'KKIRI AI Studio Guide' : 'KKIRI AI 4대 스튜디오 이용 가이드')
-                      : user
-                        ? (isEn ? 'Studio Pass · Support' : '마이페이지 · 고객지원')
-                        : (isEn ? "Support · What's New" : '고객지원 · 새소식')}
+                  {myPageView === 'tracks'
+                    ? (isEn ? 'Saved Track Archive' : '내 분석 곡 관리 (20곡 아카이브)')
+                    : myPageView === 'faq'
+                      ? (isEn ? 'Frequently Asked Questions' : '자주 묻는 질문 (FAQ)')
+                      : myPageView === 'guide'
+                        ? (isEn ? 'KKIRI AI Studio Guide' : 'KKIRI AI 4대 스튜디오 이용 가이드')
+                        : user
+                          ? (isEn ? 'Studio Pass · Support' : '마이페이지 · 고객지원')
+                          : (isEn ? "Support · What's New" : '고객지원 · 새소식')}
                 </div>
                 <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '2px' }}>
                   KKIRI AI Studio Pass &amp; Help Center
@@ -739,6 +1079,30 @@ export default function App() {
                     </div>
                   )}
                 </div>
+
+                {/* 1-2) 내 분석 곡 관리 바로가기 */}
+                <button
+                  type="button"
+                  className="mypage-tracks-entry-card"
+                  onClick={() => {
+                    setConfirmClearAll(false);
+                    setMyPageView('tracks');
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 900, color: '#ffffff' }}>
+                      {isEn ? '🎵 Saved Track Archive & Growth' : '🎵 내 분석 곡 관리 · 성장 트래킹'}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '3px' }}>
+                      {isEn
+                        ? 'Open past reports, compare mix revisions, or delete tracks.'
+                        : '저장된 리포트 열기 · 수정본 점수 비교 · 불필요한 곡 개별 삭제'}
+                    </div>
+                  </div>
+                  <span className="mypage-tracks-count-pill">
+                    {history.length} / {MAX_HISTORY_ITEMS} →
+                  </span>
+                </button>
 
                 {/* 2) 새소식 다시보기 미니 배너 */}
                 <div className="mypage-news-banner">
@@ -963,6 +1327,209 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {myPageView === 'tracks' && (
+              <div className="mypage-cs-box">
+                <div className="mypage-subview-head">
+                  <button
+                    type="button"
+                    className="mypage-back-btn"
+                    onClick={() => {
+                      setConfirmClearAll(false);
+                      setMyPageView('home');
+                    }}
+                  >
+                    {isEn ? '⬅ Back' : '⬅ 뒤로가기'}
+                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 800, color: '#7dd3fc' }}>
+                      {history.length} / {MAX_HISTORY_ITEMS}
+                    </span>
+                    {history.length > 0 && (
+                      <button
+                        type="button"
+                        className="mypage-track-del-btn"
+                        style={{ marginLeft: 0 }}
+                        onClick={() => setConfirmClearAll((prev) => !prev)}
+                      >
+                        {isEn ? 'Clear All' : '전체 비우기'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {confirmClearAll && history.length > 0 && (
+                  <div className="mypage-clear-confirm-row">
+                    <span>
+                      {isEn
+                        ? `Delete all ${history.length} saved tracks?`
+                        : `저장된 ${history.length}곡을 모두 삭제할까요? (복구 불가)`}
+                    </span>
+                    <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="mypage-track-btn"
+                        onClick={() => setConfirmClearAll(false)}
+                      >
+                        {isEn ? 'Cancel' : '취소'}
+                      </button>
+                      <button
+                        type="button"
+                        className="mypage-track-del-btn"
+                        style={{ marginLeft: 0, background: 'rgba(239, 68, 68, 0.25)', color: '#ffffff' }}
+                        onClick={handleClearAllHistory}
+                      >
+                        {isEn ? 'Delete All' : '전체 삭제'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {history.length === 0 ? (
+                  <div className="mypage-empty-tracks">
+                    {isEn
+                      ? 'No saved track analyses yet.\nUpload a demo track in Tab 1 to start tracking your score growth!'
+                      : '아직 저장된 분석 곡이 없습니다.\n1번 탭에서 데모 곡을 올리면 버전별 점수 성장 기록이 여기에 차곡차곡 쌓여요!'}
+                  </div>
+                ) : (
+                  <div className="mypage-track-list">
+                    {history.map((item) => {
+                      const m = extractMetrics(item.data);
+                      const badgeColor =
+                        item.data.prediction_tier === 2 ? '#1ed760' : item.data.prediction_tier === 1 ? '#a78bfa' : '#a1a1aa';
+                      const prevMatch = findBestPreviousMatch(item.data, history, item.id);
+                      const delta = prevMatch?.entry
+                        ? Math.round((m.overall - extractMetrics(prevMatch.entry.data).overall) * 10) / 10
+                        : null;
+
+                      return (
+                        <div key={item.id} className="mypage-track-item">
+                          <div className="mypage-track-top">
+                            <div style={{ minWidth: 0 }}>
+                              <div
+                                style={{
+                                  fontSize: '13px',
+                                  fontWeight: 850,
+                                  color: '#ffffff',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {item.data.file_name}
+                              </div>
+                              <div className="mypage-track-meta">
+                                {(item.data.detected_genre || item.data.genre || 'POP').toUpperCase()} · {Math.round(m.tempo || 0)} BPM · {item.dateLabel || item.timestamp}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                              {delta !== null && delta !== 0 && (
+                                <span
+                                  style={{
+                                    fontSize: '10.5px',
+                                    fontWeight: 900,
+                                    color: delta > 0 ? '#1ed760' : '#fbbf24',
+                                    background: delta > 0 ? 'rgba(30, 215, 96, 0.14)' : 'rgba(251, 191, 36, 0.14)',
+                                    padding: '2px 7px',
+                                    borderRadius: '999px',
+                                  }}
+                                >
+                                  {delta > 0 ? `▲+${delta}` : `▼${delta}`}
+                                </span>
+                              )}
+                              <span
+                                style={{
+                                  color: badgeColor,
+                                  border: `1px solid ${badgeColor}55`,
+                                  background: `${badgeColor}15`,
+                                  padding: '3px 9px',
+                                  borderRadius: '999px',
+                                  fontSize: '11.5px',
+                                  fontWeight: 850,
+                                }}
+                              >
+                                {isEn ? `${m.overall} pts` : `${m.overall}점`}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="mypage-track-actions">
+                            <button
+                              type="button"
+                              className="mypage-track-btn primary"
+                              onClick={() => {
+                                setActiveStudioTab('single');
+                                setPendingTrackAction({ type: 'open_report', entry: item });
+                                closeMyPage();
+                              }}
+                            >
+                              {isEn ? 'Open Report' : '리포트 열기'}
+                            </button>
+                            <button
+                              type="button"
+                              className="mypage-track-btn compare"
+                              onClick={() => {
+                                setActiveStudioTab('single');
+                                setPendingTrackAction({ type: 'pin_compare', entry: item });
+                                closeMyPage();
+                              }}
+                            >
+                              {isEn ? '🔄 Compare New Mix' : '🔄 수정본 비교'}
+                            </button>
+                            <button
+                              type="button"
+                              className="mypage-track-del-btn"
+                              onClick={() => handleDeleteHistoryItem(item.id)}
+                            >
+                              {isEn ? 'Delete ✕' : '삭제 ✕'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {exitModalOpen && (
+        <div className="kkiri-exit-backdrop" onClick={handleStayInStudio}>
+          <div className="kkiri-exit-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="kkiri-exit-avatar-wrap">
+              <div className="kkiri-holo-avatar lg">
+                <img src={MASCOT_URL} alt="KKIRI" />
+                <span className="kkiri-live-dot" />
+              </div>
+            </div>
+            <div className="kkiri-exit-title">
+              {isEn
+                ? 'Wrapping up your studio session already? 🎧'
+                : '프로듀서님, 벌써 스튜디오 퇴근하시나요? 🎧'}
+            </div>
+            <p className="kkiri-exit-body">
+              {isEn
+                ? "KKIRI's ears are always open in the studio! Come back anytime with a new demo or revised mix to track your growth 🐚"
+                : 'KKIRI는 언제든 귀 열어두고 스튜디오에서 기다릴게요! 새 데모나 믹스 수정본이 생기면 언제든 다시 들려주세요 🐚'}
+            </p>
+            <div className="kkiri-exit-actions">
+              <button
+                type="button"
+                className="kkiri-exit-stay-btn"
+                onClick={handleStayInStudio}
+              >
+                {isEn ? 'Stay in Studio' : '조금 더 작업할래요'}
+              </button>
+              <button
+                type="button"
+                className="kkiri-exit-leave-btn"
+                onClick={handleConfirmExitApp}
+              >
+                {isEn ? 'Leave Studio' : '네, 퇴근할게요'}
+              </button>
+            </div>
           </div>
         </div>
       )}

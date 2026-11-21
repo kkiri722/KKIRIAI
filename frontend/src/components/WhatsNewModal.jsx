@@ -23,12 +23,12 @@ function getTodayStr() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export default function WhatsNewModal({ forceOpen = false, onCloseForce }) {
+export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspendAutoOpen = false }) {
   const configHash = useMemo(() => computeConfigHash(CHANGELOG_CONFIG), []);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (!CHANGELOG_CONFIG.enabled) return;
+    if (!CHANGELOG_CONFIG.enabled || suspendAutoOpen) return;
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
       // 동일 버전의 업데이트 노트를 이미 1회 확인했으면 자동 팝업 생략
@@ -40,7 +40,7 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce }) {
     } catch {
       setOpen(true);
     }
-  }, [configHash]);
+  }, [configHash, suspendAutoOpen]);
 
   const isVisible = forceOpen || open;
   if (!isVisible) return null;
@@ -98,20 +98,33 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce }) {
         }}
       >
         {/* 상단 배지 & 닫기 */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
           <span
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
               fontSize: '10.5px',
               fontWeight: 900,
               padding: '4px 10px',
               borderRadius: '999px',
-              background: 'rgba(30, 215, 96, 0.16)',
+              background: 'rgba(30, 215, 96, 0.14)',
               color: '#1ed760',
-              border: '1px solid rgba(30, 215, 96, 0.45)',
+              border: '1px solid rgba(30, 215, 96, 0.4)',
               letterSpacing: '0.4px',
             }}
           >
-            ✨ {CHANGELOG_CONFIG.badge}
+            <span
+              style={{
+                width: '6px',
+                height: '6px',
+                borderRadius: '50%',
+                background: '#1ed760',
+                boxShadow: '0 0 8px #1ed760',
+                display: 'inline-block',
+              }}
+            />
+            {CHANGELOG_CONFIG.badge}
           </span>
           <button
             type="button"
@@ -136,46 +149,50 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce }) {
         <h3 style={{ margin: '0 0 6px', fontSize: '18px', fontWeight: 900, color: '#ffffff', lineHeight: 1.35 }}>
           {CHANGELOG_CONFIG.title}
         </h3>
-        <p style={{ margin: '0 0 16px', fontSize: '12.5px', color: '#a1a1aa', lineHeight: 1.5 }}>
+        <p style={{ margin: '0 0 16px', fontSize: '12.5px', color: '#a1a1aa', lineHeight: 1.55 }}>
           {CHANGELOG_CONFIG.subtitle}
         </p>
 
         {/* 업데이트 항목 카드 리스트 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
-          {CHANGELOG_CONFIG.items.map((item, idx) => (
-            <div
-              key={idx}
-              style={{
-                padding: '12px 13px',
-                borderRadius: '12px',
-                background: 'rgba(255, 255, 255, 0.035)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                borderLeft: `3px solid ${item.color || '#1ed760'}`,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '14px' }}>{item.icon}</span>
-                <span
-                  style={{
-                    fontSize: '10px',
-                    fontWeight: 800,
-                    padding: '2px 7px',
-                    borderRadius: '999px',
-                    background: `${item.color || '#1ed760'}22`,
-                    color: item.color || '#1ed760',
-                  }}
-                >
-                  {item.tag}
-                </span>
-                <span style={{ fontSize: '13px', fontWeight: 850, color: '#ffffff' }}>
+          {CHANGELOG_CONFIG.items.map((item, idx) => {
+            const col = item.color || '#1ed760';
+            return (
+              <div
+                key={idx}
+                style={{
+                  padding: '14px 15px',
+                  borderRadius: '13px',
+                  background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.02) 100%)',
+                  border: '1px solid rgba(255, 255, 255, 0.09)',
+                  borderLeft: `3px solid ${col}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', marginBottom: '6px' }}>
+                  <span
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: 800,
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      background: `${col}1f`,
+                      border: `1px solid ${col}44`,
+                      color: col,
+                      letterSpacing: '0.2px',
+                    }}
+                  >
+                    {item.step ? `${item.step} · ${item.tag}` : item.tag}
+                  </span>
+                </div>
+                <div style={{ fontSize: '13.5px', fontWeight: 850, color: '#ffffff', letterSpacing: '-0.2px', lineHeight: 1.35, marginBottom: '5px' }}>
                   {item.title}
-                </span>
+                </div>
+                <div style={{ fontSize: '12px', color: '#c4c4cc', lineHeight: 1.56 }}>
+                  {item.desc}
+                </div>
               </div>
-              <div style={{ fontSize: '12px', color: '#d4d4d8', lineHeight: 1.52 }}>
-                {item.desc}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* 하단 버튼 (오늘 그만보기 + 확인) */}

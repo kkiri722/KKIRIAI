@@ -2169,3 +2169,522 @@ body {
     padding: 3px 7px;
   }
 }
+
+/* =====================================================================
+   1. 앱 실행 스플래시 (Native Boot Splash)
+   ===================================================================== */
+.kkiri-boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 15000;
+  background-color: #09090b;
+  background-image:
+    radial-gradient(circle at 50% 38%, rgba(30, 215, 96, 0.16) 0%, rgba(139, 92, 246, 0.12) 38%, #09090b 75%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  transition: opacity 0.32s ease, transform 0.32s ease;
+}
+
+.kkiri-boot-splash.fade-out {
+  opacity: 0;
+  transform: scale(1.03);
+  pointer-events: none;
+}
+
+.kkiri-splash-avatar-wrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  padding: 4px;
+  background: linear-gradient(135deg, #1ed760, #38bdf8, #a855f7);
+  box-shadow: 0 0 36px rgba(30, 215, 96, 0.34), 0 0 56px rgba(139, 92, 246, 0.24);
+  margin-bottom: 18px;
+  animation: ringFloat 1.8s ease-in-out infinite;
+}
+
+.kkiri-splash-avatar-wrap img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: #09090b;
+}
+
+.kkiri-splash-badge {
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 1.4px;
+  color: #1ed760;
+  background: rgba(30, 215, 96, 0.12);
+  border: 1px solid rgba(30, 215, 96, 0.38);
+  padding: 4px 12px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+
+.kkiri-splash-title {
+  font-size: 24px;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: -0.4px;
+  margin-bottom: 6px;
+}
+
+.kkiri-splash-sub {
+  font-size: 12.5px;
+  color: #a1a1aa;
+  margin-bottom: 18px;
+}
+
+.kkiri-splash-eq-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+}
+
+/* =====================================================================
+   2. KKIRI 마스코트 앱 종료 확인 모달
+   ===================================================================== */
+.kkiri-exit-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 13000;
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.kkiri-exit-card {
+  width: 100%;
+  max-width: 380px;
+  border-radius: 22px;
+  padding: 24px 20px 20px;
+  background: linear-gradient(165deg, #14141d 0%, #0b0b10 100%);
+  border: 1px solid rgba(30, 215, 96, 0.42);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8), 0 0 28px rgba(30, 215, 96, 0.14);
+  text-align: center;
+  animation: stageFadeIn 0.18s ease-out;
+}
+
+.kkiri-exit-avatar-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.kkiri-exit-title {
+  font-size: 16.5px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.38;
+  margin-bottom: 8px;
+}
+
+.kkiri-exit-body {
+  font-size: 12.5px;
+  color: #d4d4d8;
+  line-height: 1.55;
+  margin-bottom: 18px;
+}
+
+.kkiri-exit-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.kkiri-exit-stay-btn {
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #1ed760, #10b981);
+  color: #04130a;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.kkiri-exit-leave-btn {
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d4d8;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+/* =====================================================================
+   3. 히스토리 성장 비교 카드 & 수정본 업로드 배너
+   ===================================================================== */
+.pinned-compare-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(30, 215, 96, 0.14) 0%, rgba(56, 189, 248, 0.1) 100%);
+  border: 1px solid rgba(30, 215, 96, 0.45);
+}
+
+.pinned-compare-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pinned-compare-clear-btn {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.35);
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.growth-compare-card {
+  padding: 14px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: linear-gradient(155deg, rgba(16, 28, 24, 0.92) 0%, rgba(18, 18, 26, 0.96) 100%);
+  border: 1px solid rgba(30, 215, 96, 0.42);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.growth-compare-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.growth-compare-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 850;
+  color: #1ed760;
+  background: rgba(30, 215, 96, 0.14);
+  border: 1px solid rgba(30, 215, 96, 0.38);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.growth-compare-select {
+  max-width: 240px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(9, 9, 11, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4f4f5;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  outline: none;
+  cursor: pointer;
+}
+
+.growth-hero-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 10px;
+}
+
+.growth-score-trail {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.growth-delta-pill {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.growth-delta-pill.up {
+  background: rgba(30, 215, 96, 0.18);
+  border: 1px solid rgba(30, 215, 96, 0.52);
+  color: #1ed760;
+}
+
+.growth-delta-pill.same {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.growth-delta-pill.down {
+  background: rgba(251, 191, 36, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fbbf24;
+}
+
+.growth-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 560px) {
+  .growth-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.growth-metric-box {
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.growth-metric-label {
+  font-size: 10.5px;
+  color: #a1a1aa;
+  font-weight: 700;
+}
+
+.growth-metric-vals {
+  font-size: 12px;
+  font-weight: 850;
+  color: #ffffff;
+}
+
+.growth-metric-delta {
+  font-size: 11px;
+  font-weight: 850;
+}
+
+.growth-kkiri-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: rgba(139, 92, 246, 0.11);
+  border: 1px solid rgba(139, 92, 246, 0.32);
+  font-size: 12px;
+  color: #e4e4e7;
+  line-height: 1.5;
+}
+
+.growth-manual-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px dashed rgba(56, 189, 248, 0.38);
+}
+
+.recent-track-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.recent-track-row:hover {
+  border-color: rgba(30, 215, 96, 0.4);
+  background: rgba(30, 215, 96, 0.05);
+}
+
+.recent-track-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.recent-compare-btn {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.recent-compare-btn:hover {
+  background: rgba(56, 189, 248, 0.22);
+}
+
+/* =====================================================================
+   4. 마이페이지 - 내 분석 곡 관리 탭
+   ===================================================================== */
+.mypage-tracks-entry-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.11) 0%, rgba(139, 92, 246, 0.09) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.mypage-tracks-entry-card:hover {
+  border-color: rgba(56, 189, 248, 0.65);
+  transform: translateY(-1px);
+}
+
+.mypage-tracks-count-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+  font-size: 11.5px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.mypage-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mypage-track-item {
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mypage-track-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.mypage-track-meta {
+  font-size: 11px;
+  color: #a1a1aa;
+  margin-top: 2px;
+}
+
+.mypage-track-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mypage-track-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mypage-track-btn.primary {
+  border-color: rgba(30, 215, 96, 0.45);
+  background: rgba(30, 215, 96, 0.14);
+  color: #1ed760;
+}
+
+.mypage-track-btn.compare {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+
+.mypage-track-del-btn {
+  margin-left: auto;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.38);
+  background: rgba(248, 113, 113, 0.12);
+  color: #fca5a5;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mypage-clear-confirm-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(248, 113, 113, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  font-size: 11.5px;
+  color: #fecaca;
+}
+
+.mypage-empty-tracks {
+  padding: 26px 14px;
+  border-radius: 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  text-align: center;
+  color: #a1a1aa;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
