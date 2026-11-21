@@ -122,4 +122,4 @@
 5. **백엔드 CORS & 환경변수 분리:**
    * `ALLOWED_ORIGINS`에 `https://kkiri-ai.netlify.app` 및 로컬 개발 포트가 포함되어 있어야 하며, Hugging Face Spaces 업로드 시 `backend/.env`는 제외하고 Secrets로만 주입해야 합니다.
 6. **Android TWA / Google Play 연동 파일:**
-   * `frontend/public/.well-known/assetlinks.json` 및 `manifest.json`, `sw.js`, `privacy.html`, `delete-account.html`은 Google Play 비공개 테스트 앱(`app.netlify.kkiri_ai.twa`)과 직결되므로 경로/파일명을 변경하면 안 됩니다.
+   * `frontend/public/.well-known/assetlinks.json`, `frontend/public/_headers`, `manifest.json`, `sw.js`, `privacy.html`, `delete-account.html`은 Google Play 비공개 테스트 앱(**`com.kkiriai.app`**, Play 앱 서명 SHA-256 3종 + 업로드 키 등록, 하위 호환 `app.netlify.kkiri_ai.twa` 병기)과 직결되므로 경로/파일명을 변경하면 안 됩니다. 특히 `frontend/public/_headers`는 `/.well-known/assetlinks.json`을 `Content-Type: application/json; charset=utf-8`로 서빙하므로 삭제하면 안 됩니다.

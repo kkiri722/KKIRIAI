@@ -88,7 +88,7 @@
 * **백엔드 (Hugging Face Spaces / Docker):** Python 3.10 기반 `Dockerfile`로 FastAPI + PyTorch(CPU) + CatBoost + CLAP 모델 서빙, `ALLOWED_ORIGINS` CORS 화이트리스트(`https://kkiri-ai.netlify.app`, 로컬 개발 포트) 적용.
 * **Android 앱 패키징 (`KKIRI AI - Google Play package/`):**
   * PWA(`manifest.json`, `sw.js`, 아이콘 192/512) 기반 **TWA(Trusted Web Activity)**로 패키징하여 `KKIRI AI.aab`(약 3.6MB) 및 `KKIRI AI.apk` 생성 완료.
-  * `frontend/public/.well-known/assetlinks.json`(`app.netlify.kkiri_ai.twa`, SHA-256 지문 등록)으로 앱 내 주소창 없는 네이티브 풀스크린 연동 완료.
+  * `frontend/public/.well-known/assetlinks.json`(`com.kkiriai.app` 및 하위 호환 `app.netlify.kkiri_ai.twa`, SHA-256 지문 등록)과 `frontend/public/_headers`(`application/json; charset=utf-8` 헤더)로 앱 내 주소창 없는 네이티브 풀스크린 연동 완료.
   * `store_assets/`에 스토어 아이콘(512×512), 그래픽 이미지(1024×500), 스크린샷 6장(`screenshot_01~06.png`), 스토어 등록 문구(`store_listing_copy.md`)를 구비해 **Google Play 14일 비공개 테스트**를 진행·대기 중입니다.
 
 ---
@@ -170,7 +170,7 @@
 [Client / Mobile App]
   React 19 + Vite 8 (sourcemap: false) + Wavesurfer.js + html2canvas + HTML5 Canvas
   ├─ Netlify Hosting (https://kkiri-ai.netlify.app)
-  └─ Android TWA Wrapper (app.netlify.kkiri_ai.twa / KKIRI AI.aab)
+  └─ Android TWA Wrapper (com.kkiriai.app · 하위 호환 app.netlify.kkiri_ai.twa / KKIRI AI.aab)
           │
           ▼  HTTPS REST API (CORS Protected)
 [AI Backend Server - Hugging Face Spaces / Docker]
@@ -334,3 +334,4 @@
 ### 4) GitHub 기반 무중단 CI/CD 자동 배포 파이프라인 완성
 * **GitHub (`kkiri722/KKIRIAI`, Private) ↔ Netlify (`kkiri-ai`):** `main` 브랜치 푸시 시 `frontend/`를 자동 빌드·배포하여 Google Play TWA 앱(`.aab` 재심사 없이)에 즉시 반영됩니다.
 * **GitHub Actions (`sync-hf.yml`) ↔ Hugging Face Space (`KKIRI722/kkiri722-hit-backend`):** `backend/**` 변경 푸시 시 `HF_TOKEN` 시크릿을 이용해 HF Space의 `README.md`/`.gitattributes`를 보존한 채 백엔드 소스를 자동 동기화·재빌드합니다.
+* **Android TWA (`com.kkiriai.app`) 디지털 애셋 링크 & 헤더 정식 검증 (`frontend/public/.well-known/assetlinks.json`, `frontend/public/_headers`):** Google Play Console의 Play 앱 서명 SHA-256 3종(`3A:FE:...` 현행, `10:91:...` 양자 내성 베타, `7D:E7:...` 이전 서명 키)과 업로드 키(`BC:DA:...`)를 `assetlinks.json`에 등록하고 `_headers`에 `Content-Type: application/json; charset=utf-8` 및 `Cache-Control: public, max-age=300`을 명시하여, 크롬 상단 주소창 완전 제거 및 Play Console 딥 링크 도메인 검증(**`모든 링크 작동 중` · `도메인 소유권이 확인됨`**)을 통과했습니다.

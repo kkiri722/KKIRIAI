@@ -77,3 +77,6 @@
   - 세션 1회 부팅 스플래시(`.kkiri-boot-splash`, 백엔드 워밍업 병행 및 스플래시 종료 전 `WhatsNewModal` 자동 노출 보류 `suspendAutoOpen`) 적용.
   - 단일 히스토리 가드(`kkiriGuard`) 기반 단계별 스마트 뒤로가기(모달 서브뷰 → 모달 닫기 → 결과 화면에서 업로드 라운지 복귀 → 타 탭에서 1번 탭 복귀 → 루트에서 KKIRI 퇴근 확인 모달 `.kkiri-exit-card`, 한/영 지원) 구현.
   - `changelogConfig.js` 및 `WhatsNewModal.jsx`를 이모지 없는 모던 3카드(`UPDATE v1.1 · 2026.11`: `01 · 성장 트래킹`, `02 · 마이페이지 · 20곡 확장`, `03 · 모바일 최적화`)로 개편 완료.
+- **Android TWA 패키지(`com.kkiriai.app`) 디지털 애셋 링크 & 헤더 정식 연동 (`frontend/public/.well-known/assetlinks.json`, `frontend/public/_headers`, 커밋 `5ae8531`):**
+  - Google Play Console 실서비스 패키지명 `com.kkiriai.app`(앱 ID `4972324979843223208`, 버전 코드 `3`)과 Play 앱 서명 키 3종(`3A:FE:...` 현행, `10:91:...` 양자 내성 베타, `7D:E7:...` 이전 서명 키) + 업로드 키(`BC:DA:...`) SHA-256 지문을 `assetlinks.json`에 등록(기존 `app.netlify.kkiri_ai.twa` 병행 유지).
+  - `frontend/public/_headers`에 `/.well-known/assetlinks.json` 전용 `Content-Type: application/json; charset=utf-8` 및 `Cache-Control: public, max-age=300` 응답 헤더를 명시하고 Netlify 프로덕션 배포(`6b00fb3d4d9d3057192084b5`, `200 OK`) 및 Play Console 딥 링크 검증(**`모든 링크 작동 중` · `도메인 소유권이 확인됨`**) 통과 확인.
