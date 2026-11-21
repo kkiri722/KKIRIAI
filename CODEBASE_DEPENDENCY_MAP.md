@@ -10,15 +10,20 @@
 | 파일 경로 | 크기 | 핵심 역할 |
 | :--- | :---: | :--- |
 | `frontend/src/main.jsx` | 229B | React 19 `createRoot` 엔트리포인트 (`App.jsx`, `index.css` 마운트) |
-| `frontend/src/App.jsx` | 11.4KB | 최상위 루트 레이아웃, Supabase Auth 세션/지갑(`user_wallets`)/월간 출석(`attendance_logs`) 동기화, 상단 Dual-Brain 80:20 배너, **4개 스튜디오 탭 스위처**(`single`, `title`, `trend`, `cover`) 및 `AuthModal` 제어 |
-| `frontend/src/App.css` | 23.4KB | 다크 네온 스튜디오 디자인 시스템(`glass-panel`, `#1ed760` 포인트, 게이지·로딩 스테퍼·리포트 카드·반응형 스타일) |
+| `frontend/src/App.jsx` | ~45KB | 최상위 루트 레이아웃, Supabase Auth 세션/지갑(`user_wallets`)/월간 출석(`attendance_logs`)·20곡 히스토리(`analysis_history`) 통합 제어, **4개 스튜디오 탭 스위처**, 부팅 스플래시, 단일 가드(`kkiriGuard`) 스마트 뒤로가기/KKIRI 퇴근 모달, 마이페이지(내 분석 곡 관리·FAQ·가이드·1:1 문의) 및 `AuthModal` 제어 |
+| `frontend/src/App.css` | ~62KB | 다크 네온 스튜디오 디자인 시스템(`glass-panel`, `#1ed760` 포인트, 게이지·로딩 스테퍼·리포트 카드·성장 비교 카드·스플래시·퇴근 모달·반응형 하단 네비게이션 스타일) |
 | `frontend/src/index.css` | 358B | 글로벌 폰트/기본 리셋 스타일 |
 | `frontend/src/supabaseClient.js` | 540B | `@supabase/supabase-js` 클라이언트 싱글톤 (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) |
+| `frontend/src/changelogConfig.js` | 1.6KB | 업데이트 안내 팝업(`WhatsNewModal`) 설정 객체 (`UPDATE v1.1 · 2026.11`, 내용 해시 기반 자동 재노출 제어) |
+| `frontend/src/utils/historyGrowth.js` | 9.5KB | 20곡 히스토리 아카이브 유틸(`HISTORY_STORAGE_KEY`, `MAX_HISTORY_ITEMS`), 파일명 정규화(`normalizeTrackStem`), 오디오 골격 기반 이전 버전 자동 매칭(`findBestPreviousMatch`) 및 성장 델타·KKIRI 코멘트 생성(`buildGrowthComparison`) |
+| `frontend/src/utils/i18n.js` | - | 브라우저 언어 및 `localStorage('kkiri_lang')` 기반 KR/EN 다국어 유틸 (`getInitialLang`, `setStoredLang`) |
+| `frontend/src/utils/predictCache.js` | 1.1KB | 1번·2번 탭 공용 `sessionStorage` 분석 결과 캐시 (`makePredictCacheKey`, `getCachedPrediction`, `setCachedPrediction`) |
 | `frontend/src/components/AuthModal.jsx` | 9.1KB | 로그인/회원가입 모달. Google Identity Services(GSI) SHA-256 Nonce 기반 `signInWithIdToken`, OAuth 폴백(`signInWithOAuth`), 이메일/비밀번호 로그인·가입 |
-| `frontend/src/components/SingleAnalyzer.jsx` | 58.7KB | **1번 탭 (`🎧 1곡 정밀 분석 & 코칭`)**. `API_BASE_URL` export, `WaveSurfer.js v8` 파형 플레이어, 샘플 데모 2종, 4단계 Minimum Pacing 로딩, AI 사운드 닥터·레퍼런스 TOP 5·오디오 DNA 5대 지표, `html2canvas` 리포트 카드 PNG 저장, `localStorage` & Supabase 히스토리 동기화 |
-| `frontend/src/components/TitleSelector.jsx` | 55.3KB | **2번 탭 (`🏆 동시 비교 · 타이틀곡 선정`)**. 2~10곡 다중 드래그 앤 드롭, 1곡씩 `/api/predict` 순차 분석 큐, 4가지 전략(`balanced`, `viral`, `global`, `ready`) 즉시 재선정, 6대 선정 근거, 앨범 역할 배정, 5곡 샘플 앨범 체험 |
-| `frontend/src/components/TrendAnalyzer.jsx` | 43.5KB | **3번 탭 (`📈 최신노래 동향분석`)**. `/api/chart-trends` 연동, 장르×컨셉 AI 설계도, BPM 연동 DAW 세팅값 계산기, KR/GLOBAL TOP 10 차트 해부 |
-| `frontend/src/components/AlbumCoverStudio.jsx` | 43.9KB | **4번 탭 (`🎨 AI 앨범 커버 PRO`)**. `anr_last_active_result` / `anr_studio_history` DNA 연동, `/api/cover-trends-stats` & `/api/generate-cover` 연동, 국내(`kr`)/글로벌(`global`) 2분할 마켓 카드, KKIRI 5단계 페인팅 로딩, 스포티파이/멜론 목업, Canvas `3000×3000` & `1080×1920` PNG 저장, `VITE_ENABLE_PAYWALL` 잠금 모달 |
+| `frontend/src/components/WhatsNewModal.jsx` | ~6.5KB | 부팅 스플래시 대기(`suspendAutoOpen`) 및 해시 기반 1회 자동 업데이트 노트 모달 (탈이모지 모던 카드 레이아웃) |
+| `frontend/src/components/SingleAnalyzer.jsx` | ~85KB | **1번 탭 (`1곡 정밀 분석 & 코칭`)**. `API_BASE_URL` export, `WaveSurfer.js v8` 파형 플레이어, 4단계 Minimum Pacing 로딩, **히스토리 성장 비교 카드 & 수정본 핀 비교 모드**, KKIRI AI Producer 1:1 DAW 코칭 챗봇, 레퍼런스 TOP 5, 오디오 DNA 6대 스펙, Canvas(`1080×1350`) + QR 리포트 카드 PNG 저장 |
+| `frontend/src/components/TitleSelector.jsx` | 55.3KB | **2번 탭 (`다중분석 · 타이틀곡 선정`)**. 2~10곡 다중 드래그 앤 드롭, 1곡씩 `/api/predict` 순차 분석 큐, 4가지 전략(`balanced`, `viral`, `global`, `ready`) 즉시 재선정, 6대 선정 근거, 앨범 역할 배정, 5곡 샘플 앨범 체험 |
+| `frontend/src/components/TrendAnalyzer.jsx` | 43.5KB | **3번 탭 (`최신노래 동향분석`)**. `/api/chart-trends` 연동, 장르×컨셉 AI 설계도, BPM 연동 DAW 세팅값 계산기, KR/GLOBAL TOP 5 차트 해부 |
+| `frontend/src/components/AlbumCoverStudio.jsx` | 43.9KB | **4번 탭 (`AI 앨범 커버 PRO`)**. `anr_last_active_result` / `anr_studio_history` DNA 연동, `/api/cover-trends-stats` & `/api/generate-cover` 연동, 국내(`kr`)/글로벌(`global`) 2분할 마켓 카드, KKIRI 5단계 페인팅 로딩, 스포티파이/멜론 목업, Canvas `3000×3000` & `1080×1920` PNG 저장, `consume_shells` RPC(🐚 5개) |
 | `frontend/src/assets/*` | - | 기본 정적 에셋 (`hero.png`, `react.svg`, `vite.svg`) |
 
 ### 1-2. Backend (`backend/`)
@@ -44,18 +49,23 @@
 
 ### 2-1. `App.jsx`가 하위 컴포넌트에 전달하는 `props`
 * **`App.jsx` 탭 렌더링 방식:** 조건부 언마운트 대신 `style={{ display: activeStudioTab === '...' ? 'block' : 'none' }}`으로 4개 탭을 동시에 마운트 유지(파형·비교 결과 상태 보존).
-* **`SingleAnalyzer`:** `<SingleAnalyzer user={user} paywallActive={false} freeCredits={999} />`
-  * 주의: `SingleAnalyzer` 내부에서는 `{ user = null, paywallActive = false, freeCredits = 3, setFreeCredits }`를 받도록 정의되어 있으나, 현재 `App.jsx`에서는 `setFreeCredits`를 넘기지 않고 `paywallActive={false}`, `freeCredits={999}`를 하드코딩으로 전달 중.
-* **`TitleSelector`:** `<TitleSelector />` (전달 props 없음, `SingleAnalyzer.jsx`에서 `API_BASE_URL`만 직접 import)
-* **`TrendAnalyzer`:** `<TrendAnalyzer />` (전달 props 없음, `SingleAnalyzer.jsx`에서 `API_BASE_URL`만 직접 import)
-* **`AlbumCoverStudio`:** `<AlbumCoverStudio />` (내부에서 `{ isPro: isProProp = false }`를 받지만 현재 `App.jsx`에서 `isPro`를 넘기지 않고 `localStorage('anr_is_pro')`와 `VITE_ENABLE_PAYWALL`로 제어)
+* **`SingleAnalyzer`:** `<SingleAnalyzer user={user} paywallActive={false} freeCredits={999} lang={lang} history={history} onSaveHistory={handleSaveHistory} onOpenMyPageTracks={openMyPageTracks} pendingTrackAction={pendingTrackAction} onConsumePendingTrackAction={...} viewStep={singleViewStep} setViewStep={setSingleViewStep} />`
+  * `App.jsx`가 20곡 히스토리(`history`)와 `singleViewStep`('input' | 'result'), 마이페이지 곡 관리 연동을 상위에서 통합 제어하며, 단독 사용 시에도 내부 폴백 상태(`localHistory`, `internalViewStep`)로 안전하게 동작합니다.
+* **`TitleSelector`:** `<TitleSelector lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, `predictCache.js` 공용 캐시 공유)
+* **`TrendAnalyzer`:** `<TrendAnalyzer lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import)
+* **`AlbumCoverStudio`:** `<AlbumCoverStudio user={user} shellTokens={Number(wallet?.tokens ?? 0)} lang={lang} onOpenAuth={...} onConsumeShells={...} />` (`consume_shells` RPC로 🐚 5개 차감, `VITE_ENABLE_PAYWALL` 및 `localStorage` DNA 연동)
+* **`WhatsNewModal`:** `<WhatsNewModal forceOpen={whatsNewOpen} onCloseForce={...} suspendAutoOpen={splashState !== 'done'} />` (`changelogConfig.js` 해시 기반 1회 자동 노출)
 * **`AuthModal`:** `isOpen={authModalOpen}`, `onClose`, `onAuthSuccess={(loggedInUser) => { setUser(loggedInUser); syncUserProfileAndAttendance(loggedInUser); }}`
 
-### 2-2. `localStorage` 키 연동 구조
+### 2-2. `localStorage` / `sessionStorage` 키 연동 구조
 | 키 이름 | 기록(Write) 주체 | 읽기(Read) / 삭제(Delete) 주체 | 저장 데이터 및 용도 |
 | :--- | :--- | :--- | :--- |
-| `anr_studio_history` | `SingleAnalyzer.jsx` (`saveToHistory`, 클라우드 동기화) | `SingleAnalyzer.jsx`, `AlbumCoverStudio.jsx` (`loadTracks`) | 최근 분석 결과 최대 6건(클라우드 8건) 배열 `[{ id, timestamp, data }]`. `SingleAnalyzer.clearHistory()`에서 삭제 |
-| `anr_last_active_result` | `SingleAnalyzer.jsx` (`saveToHistory`) | `AlbumCoverStudio.jsx` (`loadTracks`) | 가장 최근에 분석한 단곡의 전체 JSON 응답 객체 (4번 탭 진입 시 즉시 오디오 DNA 자동 로드) |
+| `anr_studio_history` | `App.jsx` (`handleSaveHistory`, `MAX_HISTORY_ITEMS = 20`) | `App.jsx`, `SingleAnalyzer.jsx`, `AlbumCoverStudio.jsx` | 최근 분석 결과 최대 20건 버전 누적 배열 `[{ id, cloudId, createdAt, dateLabel, timestamp, data }]`. 마이페이지(`handleDeleteHistoryItem` / `handleClearAllHistory`)에서 개별·일괄 삭제 |
+| `anr_last_active_result` | `App.jsx` / `SingleAnalyzer.jsx` | `App.jsx` (문의 진단), `AlbumCoverStudio.jsx` (`loadTracks`) | 가장 최근 분석한 단곡의 전체 JSON 응답 객체 |
+| `kkiri_lang` | `App.jsx` (`setStoredLang`) | `utils/i18n.js` (`getInitialLang`) | 사용자 선택 언어(`'ko'` \| `'en'`) |
+| `kkiri_changelog_dismissed` | `WhatsNewModal.jsx` | `WhatsNewModal.jsx` | `{ date, hash }` — 현재 `changelogConfig.js` 해시 확인 여부 |
+| `kkiri_boot_splash_shown` (`sessionStorage`) | `App.jsx` | `App.jsx` | `'1'`일 경우 같은 브라우저 세션 내 부팅 스플래시 재노출 생략 |
+| `kkiri_predict_cache_v1` (`sessionStorage`) | `utils/predictCache.js` | `SingleAnalyzer.jsx`, `TitleSelector.jsx` | 동일 파일·옵션 재분석 방지용 클라이언트 캐시 (최대 12건) |
 | `anr_is_pro` | `AlbumCoverStudio.jsx` (`activatePro`, 개발 모드 전용) | `AlbumCoverStudio.jsx` | `'true'`일 경우 Paywall 잠금 해제 |
 
 ### 2-3. Supabase 연동 구조 (`supabaseClient.js`)

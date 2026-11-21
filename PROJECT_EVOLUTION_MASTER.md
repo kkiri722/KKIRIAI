@@ -16,6 +16,7 @@
 | **6단계** | **v2.0 과적합 검증 & 동적 Sound Doctor 채택** | 20만 곡 하이브리드 스태킹 실험(`97.3%`)에서 **Source Bias(출처 편향)** 및 데모곡 점수 인플레이션(+27~29점) 발견 | `verify_overfitting.py`로 출처별 분리 검증 후, **스코어링은 검증된 v1.0(80:20)으로 냉정하게 유지**하고 **15종 동적 AI Sound Doctor(1위 1:1 델타 & A&R/DAW 이원화)**만 선별 채택 | 과적합 착시를 사전에 차단하고, 냉정한 변별력(데모 42~45점 vs 히트곡 78~86점) + 최고 수준의 1:1 코칭 UI 완성 |
 | **7단계** | **출시 전 10곡 실전 검증 & 경량화·정밀 보정** | `librosa.load` 4회 중복 병목, MP3 순간 피크로 인한 **Crest 착시(13.2dB)**, 한국어 보컬의 **k-pop 장르 쏠림**, 좌·우뇌 코멘트 모순 | **48kHz 단일 디코딩 통합** + `predictCache` 캐싱 / **99.9% 퍼센타일 Crest** 보정 / 한국어 R&B·어쿠스틱 물리 보정 / 좌·우뇌 55점 분기 & 3단계 톤 분리 | 추론 **2.6~3.0초대** 고속화, 10곡 블라인드 검증 통과 (`너라는_기억` 62.0→78.7점 회복, R&B·어쿠스틱 오분류 해소) |
 | **8단계 (v3.0)** | **2단 분리 엔진(엔진 A/B) & X-Ray 시각화 통합** | 데모 열화/음압 차이로 인한 구조 평가 왜곡, 합성 130k 누수/4.2kHz LPF 스케일 붕괴 및 보이스메모 `energy_a` 과대평가 | 합성 130k·플래그 꼼수 폐기 → **순수 74k + RMS=0.18 정규화 + 4kHz 대역폭 채움률(엔트로피)** 엔진 A / 원본 파형+CLAP 엔진 B 분리 & **5-Band X-Ray 보드** | **31곡(62건) 실측 검증 통과** (최신 히트 A 평균 80.0점, 훼손 오차 `-1.3점`, 원석 게이트 & 라이브 하위 호환 100% 통합) |
+| **9단계 (v1.1)** | **사전테스트 피드백 반영 · 성장 트래킹 & 아카이브** | 믹싱 수정본 재업로드 시 이전 기록 덮어쓰기·파일명 변경 시 비교 불가, 개별 곡 삭제 부재 및 뒤로가기 즉시 종료 | **하이브리드 곡 매칭(`historyGrowth.js` 제목 정규화 + BPM·Key·길이 골격)** + **20곡 통합 아카이브(마이페이지 개별 삭제)** + **스플래시 & 계층형 뒤로가기/퇴근 모달** + **GitHub CI/CD** | 수정본 전/후 점수·음압·사운드 1:1 성장 코칭 완성 및 무중단 웹·TWA 자동 배포 체계 구축 |
 
 ---
 
@@ -301,3 +302,35 @@
 * `getInitialLang()`으로 `localStorage('kkiri_lang')` 우선 확인 후 미설정 시 `navigator.language` 기반 한국어(`ko`)/영어(`en`)를 자동 결정하며, 헤더 `[KR | EN]` 세그먼트 토글 클릭 시 즉시 전환 및 영구 저장됩니다.
 * 4개 스튜디오 탭(`SingleAnalyzer.jsx`, `TitleSelector.jsx`, `TrendAnalyzer.jsx`, `AlbumCoverStudio.jsx`), `KKIRI 1:1 코칭 챗봇`(`buildKkiriCoachNode`), Canvas 기반 **A&R 리포트 카드 PNG**(`handleDownloadReportCard` 및 하단 QR 배너), 마이페이지 FAQ/가이드까지 직역체를 배제한 영미권 프로듀서/A&R 스튜디오 용어로 로컬라이징했습니다.
 * ESLint(`npm --prefix frontend run lint`, `eslint-plugin-react-hooks` `react-hooks/refs` 수정 포함) 및 Vite 프로덕션 빌드(`npm --prefix frontend run build`) 모두 에러 0개로 검증 완료했습니다.
+
+---
+
+## 📈 12. 11단계 진화 (UPDATE v1.1): 사전테스트 1차 피드백 반영 — 하이브리드 성장 트래킹 · 20곡 아카이브 관리 · 네이티브 스플래시/뒤로가기 & CI/CD 자동화
+
+2026-11-21 Google Play 비공개 테스트 3일차 피드백을 반영해, **수정본 성장 비교(히스토리 트래킹) · 마이페이지 곡 관리 · 네이티브 부팅 스플래시/뒤로가기 · GitHub 무중단 자동 배포 파이프라인**을 구축했습니다.
+
+### 1) 하이브리드 히스토리 성장 트래킹 (`frontend/src/utils/historyGrowth.js`, `SingleAnalyzer.jsx`)
+* **버전 누적 보존 확장 (6곡 덮어쓰기 → 최대 20곡):** 기존에는 같은 파일명으로 재업로드하면 이전 기록을 덮어쓰고 최대 6건만 유지했으나, `MAX_HISTORY_ITEMS = 20`으로 확장해 `v1`·`v2`·믹싱 수정본을 모두 보존하도록 개편했습니다. (10초 이내 동일 파일명·동일 점수 중복 저장만 방어)
+* **파일명 + 오디오 불변 골격(Musical Skeleton) 2중 매칭:**
+  * `normalizeTrackStem`: 확장자와 `_v1`, `_mix`, `_master`, `_수정`, `_최종`, `(2)` 및 날짜 꼬리표를 정규식으로 제거해 순수 곡 제목(`여름밤_데모1.mp3` ≡ `여름밤_믹스수정_최종(2).wav` → `여름밤`)을 추출합니다.
+  * `findBestPreviousMatch`: 제목 정규화 매칭(`title_and_dna`)뿐만 아니라 파일명을 완전히 바꾼 경우(`track03.mp3` → `Midnight_Drive.wav`)에도 **BPM(`±1.5`, 더블/하프타임 허용) · 조성/나란한조(Key/Mode) · 곡 길이(`±4.5s`)** 골격 일치 여부(`audio_dna`)로 이전 버전을 자동 연결합니다.
+  * 시간순 역방향 오매칭 방지: 히스토리에서 과거 버전(`v2`)을 열었을 때 미래 버전(`v3`)이 아니라 그보다 이전 버전(`v1`)과 비교하도록 후보 풀을 `historyList.slice(idx + 1)`로 제한했습니다.
+* **성장 비교 카드 & 수동 안전장치:**
+  * 결과 화면 상단에 종합 점수 변화(`prev → cur`, `▲+점수`), 4대 지표 델타(**작곡·편곡 / 사운드 완성도 / 평균 음압 / 트랙 에너지**), KKIRI 맞춤 한 줄 코멘트(`buildGrowthComparison`)를 렌더링합니다.
+  * 비교 대상 변경·해제 드롭다운과 `[🔄 수정본 비교]` 대기 배너(`pinnedCompareEntryId`)를 제공해 사용자가 원하면 언제든 임의의 두 버전을 1:1 대조할 수 있습니다.
+
+### 2) 마이페이지 「내 분석 곡 관리」 아카이브 탭 (`App.jsx`, `SingleAnalyzer.jsx`)
+* **상태 일원화 (`App.jsx` ↔ `SingleAnalyzer.jsx`):** 1번 탭과 마이페이지가 동일한 20곡 히스토리(`localStorage('anr_studio_history')` + Supabase `analysis_history` `cloudId`)를 공유하도록 상태를 상위 `App.jsx`로 승격했습니다.
+* **개별 삭제 & 2단계 일괄 정리 (`myPageView === 'tracks'`):**
+  * 1번 탭 하단은 최신 5곡 + `전체 관리 (N/20) →` 바로가기로 슬림하게 유지하고, 마이페이지 내 곡 관리 뷰에서 **리포트 열기 · 🔄 수정본 비교 · 개별 곡 선택 삭제(`cloudId` 연동 DB 동시 삭제) · 실수 방지 2단계 전체 비우기**를 지원합니다.
+
+### 3) 모바일 네이티브 스플래시 & 단일 가드 스마트 뒤로가기 (`App.jsx`, `WhatsNewModal.jsx`, `changelogConfig.js`, `App.css`)
+* **세션 1회 부팅 스플래시 (`.kkiri-boot-splash`):** 앱 첫 진입 시 약 1.28초간 KKIRI 네온 아바타와 이퀄라이저 애니메이션을 노출하며 백엔드 슬립 워밍업 핑을 동시에 발송합니다. `WhatsNewModal`은 `suspendAutoOpen` prop으로 스플래시가 끝난 직후에만 뜨도록 충돌을 방지했습니다.
+* **단일 히스토리 가드(`kkiriGuard`) 기반 계층형 뒤로가기 & KKIRI 퇴근 모달:**
+  * 모달마다 `pushState`가 쌓이던 기존 방식을 단일 루트 가드 엔트리(`armHistoryGuard`, `pointerdown` 제스처 재무장 포함)로 통합했습니다.
+  * 안드로이드 뒤로가기 시 **모달 서브뷰(`tracks`/`faq`/`guide`) → 모달 닫기 → 결과 화면에서 업로드 라운지 복귀 → 타 탭에서 1번 탭 복귀 → 루트에서 KKIRI 퇴근 확인 모달**(*"프로듀서님, 벌써 스튜디오 퇴근하시나요? 🎧 ... [조금 더 작업할래요] / [네, 퇴근할게요]"*) 순서로 네이티브하게 동작합니다.
+* **탈(脫)이모지 업데이트 안내 v1.1 (`changelogConfig.js`, `WhatsNewModal.jsx`):** `UPDATE v1.1 · 2026.11` 3카드(`01 · 성장 트래킹`, `02 · 마이페이지 · 20곡 확장`, `03 · 모바일 최적화`)로 간결하게 재편했습니다.
+
+### 4) GitHub 기반 무중단 CI/CD 자동 배포 파이프라인 완성
+* **GitHub (`kkiri722/KKIRIAI`, Private) ↔ Netlify (`kkiri-ai`):** `main` 브랜치 푸시 시 `frontend/`를 자동 빌드·배포하여 Google Play TWA 앱(`.aab` 재심사 없이)에 즉시 반영됩니다.
+* **GitHub Actions (`sync-hf.yml`) ↔ Hugging Face Space (`KKIRI722/kkiri722-hit-backend`):** `backend/**` 변경 푸시 시 `HF_TOKEN` 시크릿을 이용해 HF Space의 `README.md`/`.gitattributes`를 보존한 채 백엔드 소스를 자동 동기화·재빌드합니다.

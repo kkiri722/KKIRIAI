@@ -62,3 +62,18 @@
 - **모바일 네이티브(TWA) & 한/영 로컬라이징 (`App.jsx`, `frontend/src/utils/i18n.js`):** 768px 이하 하단 고정 네비게이션 바(`.mobile-bottom-nav`), `pushState`/`popstate` 뒤로가기 방어, `localStorage('kkiri_lang')`·`navigator.language` 기반 자동 한/영 설정 및 `[KR | EN]` 헤더 토글(전 탭 + 챗봇 + PNG 리포트 카드 영문 적용).
 - **배포 전 최종 검증 통과:** `npm --prefix frontend run lint` (0 errors) · `npm --prefix frontend run build` (`vite build` 311ms, 0 errors).
 - **작업 종료 규칙:** 의미 있는 기술적·아키텍처적·기능적 진전(신규 기능, 모델/알고리즘 개선, UX 구조 개편 등)이 있는 작업이 마무리될 때마다 종료 직전에 `PROJECT_EVOLUTION_MASTER.md`를 갱신할 것 (단순 재배포, 사소한 문구/스타일 수정 등 발전적 의의가 적은 작업은 생략).
+
+## 8. 2026-11-21 사전테스트 1차 업데이트 (UPDATE v1.1) & GitHub 자동 배포 파이프라인 구축 완료
+- **GitHub 자동 배포(CI/CD) 연동 (`kkiri722/KKIRIAI` Private):**
+  - 프론트엔드(`frontend/`): Netlify(`kkiri-ai`, Base directory `frontend`, Build `npm run build`, Publish `dist`)와 GitHub 저장소를 직접 연동해 `git push` 시 자동 빌드·배포되며, TWA 앱(`.aab` 재업로드 없이)에 즉시 반영됨.
+  - 백엔드(`backend/`): `.github/workflows/sync-hf.yml` (`HF_TOKEN` Repository Secret)을 통해 `backend/` 변경 푸시 시 Hugging Face Space(`KKIRI722/kkiri722-hit-backend`)로 `README.md`/`.gitattributes`를 보존한 채 자동 동기화·재빌드됨.
+- **히스토리 성장 트래킹 (`frontend/src/utils/historyGrowth.js`, `SingleAnalyzer.jsx`):**
+  - 보관 한도를 기존 6곡(동일 파일명 덮어쓰기)에서 **최대 20곡 버전 누적 보존**(`MAX_HISTORY_ITEMS = 20`)으로 확장.
+  - 파일명 정규화(`normalizeTrackStem`: `_v1`, `_mix`, `_수정`, `_최종`, `(2)` 등 버전 꼬리표 제거) + 오디오 불변 골격(`BPM ±1.5`, `Key/Mode` 및 나란한조, `Duration ±4.5s`) 하이브리드 자동 매칭(`findBestPreviousMatch`, 시간순 이전 버전 우선 매칭) + 결과 화면 비교 대상 수동 변경 드롭다운 및 `[🔄 수정본 비교]` 대기 모드 구현.
+- **마이페이지 내 분석 곡 관리 (`App.jsx` `myPageView === 'tracks'`):**
+  - `App.jsx`와 `SingleAnalyzer.jsx` 간 20곡 히스토리 상태를 일원화하고 `localStorage`(`anr_studio_history`) + Supabase `analysis_history`(`cloudId` 동기화)에 동시 반영.
+  - 1번 탭 하단은 최신 5곡 + `전체 관리 (N/20) →` 링크로 슬림화하고, 마이페이지 전용 곡 관리 뷰에서 리포트 열기 · 수정본 비교 · 개별 곡 선택 삭제 · 2단계 전체 비우기를 지원함.
+- **모바일 네이티브 UX 고도화 & 탈(脫)이모지 업데이트 노트 (`App.jsx`, `WhatsNewModal.jsx`, `changelogConfig.js`, `App.css`):**
+  - 세션 1회 부팅 스플래시(`.kkiri-boot-splash`, 백엔드 워밍업 병행 및 스플래시 종료 전 `WhatsNewModal` 자동 노출 보류 `suspendAutoOpen`) 적용.
+  - 단일 히스토리 가드(`kkiriGuard`) 기반 단계별 스마트 뒤로가기(모달 서브뷰 → 모달 닫기 → 결과 화면에서 업로드 라운지 복귀 → 타 탭에서 1번 탭 복귀 → 루트에서 KKIRI 퇴근 확인 모달 `.kkiri-exit-card`, 한/영 지원) 구현.
+  - `changelogConfig.js` 및 `WhatsNewModal.jsx`를 이모지 없는 모던 3카드(`UPDATE v1.1 · 2026.11`: `01 · 성장 트래킹`, `02 · 마이페이지 · 20곡 확장`, `03 · 모바일 최적화`)로 개편 완료.
