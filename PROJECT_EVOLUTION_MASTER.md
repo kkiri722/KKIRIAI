@@ -373,3 +373,30 @@
   * **독립 미학습 30벌스 신규 블라인드 셋 (`10 상 / 10 중 / 10 하`)**: Spearman $\rho = \mathbf{0.8407}$ ($p = 6.104\times 10^{-9}$), Pearson $r = 0.8358$, Kendall $\tau = 0.6475$, 등급 평균 `HIGH 76.51 / MID 45.35 / LOW 21.94`, 3등급 정확도 `70.00%` (`Macro F1 = 0.6999`).
   * 프로덕션 반영: `backend/rhyme_models/` 4종 동기화, `FastAPI TestClient` `POST /api/analyze-rhyme` (`200 OK`, score `88.6`), `frontend` `npm run build` (`374ms`, 0 errors) 검증 완료.
 
+---
+
+### Milestone 14. 사전테스트 2차 프로덕션 배포 · `.aab` v4 빌드 및 3차 업데이트용 UX/영문화 고도화 (2026-11-24)
+
+#### 1) 사전테스트 2차 프로덕션 배포 & CI/CD 긴급 복구 (라이브 반영 완료)
+* **RhymeChecker UX 정제 & 새소식 v1.2 (`38acc31`):**
+  * `/100` 점수 UI를 덜어내고 결과 화면 최상단에 **원클릭 라임 단어 추천**, 이어서 **8마디 형광펜 맵 & 마디별 음절 배지**, 하단에 **직접 BPM 설정 슬라이더 바(`60~180 BPM`, 프리셋 5종, 실시간 `computeLiveFlow` 포켓 진단)**를 배치했습니다.
+  * `frontend/src/changelogConfig.js`를 **`UPDATE v1.2 · 2026.11` (`KKIRI AI 사전테스트 2차 업데이트`)** 3카드(한·영 라임 & 플로우 체커, 원클릭 라임 단어 추천, 4탭 작업 흐름 재배치 & 트렌드 랩)로 갱신했습니다.
+* **Hugging Face Space 동기화 파이프라인 복구 (`efe60af`, `.github/workflows/sync-hf.yml`):**
+  * Netlify(`6b045f5bddd871967a223dcf`) 즉시 배포 직후 발생한 HF Space `/api/analyze-rhyme` `404` 현상을 진단한 결과, HF Space `.gitattributes`에 `*.cbm` 와일드카드 규칙이 없어 신규 바이너리 `backend/rhyme_models/rhyme_tightness_catboost.cbm`(2.06MB)의 `git push`가 거부되고 있었음을 확인했습니다.
+  * 동기화 방식을 `git push`에서 공식 `huggingface_hub` **`HfApi.upload_folder`**(LFS/Xet 바이너리 자동 업로드)로 교체해 HF Space(`d6e49a29`, `stage: RUNNING`) 재빌드 및 `POST /api/analyze-rhyme` **`200 OK`** 응답을 복구했습니다.
+* **Google Play 비공개 테스트 후속 `.aab` v4 (`1.1.0`) 빌드 & 서명 검증:**
+  * PWABuilder CloudAPK 타임아웃에 대응해 `@bubblewrap/core` + Temurin JDK 17(`17.0.11+9` x64) + Android SDK 36(`build-tools 36.1.0`) 로컬 빌드 체인(`twa_build/`, `.gitignore` 격리)을 구축했습니다.
+  * 패키지명 `com.kkiriai.app`, `versionCode: 4`(기존 `3` → `+1`), `versionName: "1.1.0"`, `minSdkVersion: 24`(`androidbrowserhelper:2.7.4` 요구사항), `targetSdkVersion: 36`으로 빌드 후 `signing.keystore`(`my-key-alias`, SHA-256 `BC:DA:88:...`)로 서명하고 `jarsigner` · `keytool` · `verify_aab.py` 검증을 모두 통과했습니다(`KKIRI AI - Google Play package/KKIRI AI.aab`, Play Console 신규 설치 크기 `1.85MB` · `-16.5KB` 최적화 확인).
+
+#### 2) 사전테스트 3차 비공개 업데이트용 로컬 선반영 (로컬 대기분 · 미배포)
+* **1곡 분석과 동일한 깔끔한 2단 UI & 하단 엔지니어링 스펙 접기 (`frontend/src/components/RhymeChecker.jsx`):**
+  * 상단 설명 카드와 `STEP 1 · LYRICS RHYME CHECK` 배지를 제거해 입력 라운지를 깔끔하게 정돈했습니다.
+  * `viewStep` (`'input'` / `'result'`) 분리를 적용해 분석 완료 시 1곡 분석과 동일한 `.verified-summary-banner` · `.report-nav-header`(`← 가사 수정 · 다시 입력하기`) 대시보드로 전환되며, 사용자가 직접 다듬은 **`82,000개 Verse 학습` · `7,127곡 정제 가사 · 8.2만 개 벌스 패턴`** 및 음운/검증 지표는 하단 접이식 토글(`.eng-spec-toggle-btn`)으로 이동했습니다.
+  * 결과 화면 내에도 컴팩트 BPM 실시간 조절 슬라이더를 추가했습니다.
+* **초보자 직관성을 높인 `?` 단어 추천 가이드 (`RhymeChecker.jsx`):**
+  * 입력 카드 상단에 `? 단어 추천` (`? WORD ASSIST`) 안내 박스와 **`+ 줄 끝에 ? 넣기`** 원클릭 버튼, 그리고 1줄 시각 예시(`예시: 세상이 매긴 가격을 ? → 달려 · 상처 · 가져`)를 추가해 처음 사용하는 유저도 1초 만에 `?` 추천 기능을 이해하고 쓸 수 있도록 개선했습니다.
+* **전체 영문(`EN`) 모드 완벽 호환 (`RhymeChecker.jsx`, `backend/rhyme_engine.py`):**
+  * `SAMPLE_PRO_EN` / `SAMPLE_WILDCARD_EN`, `?` 가이드, BPM 바, 결과 대시보드, 하단 엔지니어링 스펙을 `EN` 1:1 번역으로 완비하고, 분석 완료 후 헤더 `[KR | EN]` 토글 전환 시에도 즉시 번역되는 `localizeAnchorLabel` · `buildLocalizedFeedbackPoints`를 추가했습니다.
+  * 백엔드 `_suggest_words_for_bar`에도 `lang="en"` 분기(`cadence`, `Core rhyme vocabulary`)를 추가했으며, `npm --prefix frontend run lint`(0 errors), `npm --prefix frontend run build`(280ms, 0 errors), Python `analyze_rhyme_payload` EN 테스트를 통과했습니다.
+
+

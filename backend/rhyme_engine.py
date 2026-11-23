@@ -1101,6 +1101,7 @@ def _suggest_words_for_bar(
     line_syllables: list[list[SyllableUnit]],
     bars_meta: list[dict[str, Any]],
     bundle: dict[str, Any],
+    lang: str = "ko",
 ) -> dict[str, Any]:
     """선택/약점/? 마디에 대해 앞뒤 앵커 마디의 어간 운율을 따르는 3~5개 단어를 추천한다."""
     n = len(eval_lines)
@@ -1133,7 +1134,17 @@ def _suggest_words_for_bar(
     if not anchor_stems:
         anchor_stems = [s for s in line_syllables[bar_idx] if not s.is_tail_grammar]
     if not anchor_stems:
-        return {"suggestions": ["비트", "리듬", "스피드", "흐름", "에너지"], "anchor_label": "기본 추천 어휘"}
+        if lang == "en":
+            return {
+                "suggestions": ["flow", "time", "night", "fire", "vibe"],
+                "anchor_label": "Core rhyme vocabulary",
+                "anchor_bar_index": anchor_idx,
+            }
+        return {
+            "suggestions": ["비트", "리듬", "스피드", "흐름", "에너지"],
+            "anchor_label": "기본 추천 어휘",
+            "anchor_bar_index": anchor_idx,
+        }
 
     last_s = anchor_stems[-1]
     lang_code = last_s.lang
@@ -1191,9 +1202,17 @@ def _suggest_words_for_bar(
             if len(anchor_stems) >= 2
             else f"[{VOWEL_DISPLAY_KR.get(v_last, '')}]"
         )
-        anchor_lbl = f"{anchor_stems[-1].norm_word} {v_disp} 운율"
+        anchor_lbl = (
+            f"{anchor_stems[-1].norm_word} {v_disp} cadence"
+            if lang == "en"
+            else f"{anchor_stems[-1].norm_word} {v_disp} 운율"
+        )
     else:
-        anchor_lbl = f"{anchor_stems[-1].norm_word} [{v_last}:{c_last}] rhyme"
+        anchor_lbl = (
+            f"{anchor_stems[-1].norm_word} [{v_last}:{c_last}] rhyme"
+            if lang == "en"
+            else f"{anchor_stems[-1].norm_word} [{v_last}:{c_last}] 운율"
+        )
 
     return {"suggestions": picks[:5], "anchor_label": anchor_lbl, "anchor_bar_index": anchor_idx}
 
@@ -1387,7 +1406,7 @@ def analyze_rhyme_payload(
     bars_out: list[dict[str, Any]] = []
     for idx, bar in enumerate(computed["bars"]):
         sugg = _suggest_words_for_bar(
-            idx, eval_lines, wildcard_flags, computed["line_syllables"], computed["bars"], bundle
+            idx, eval_lines, wildcard_flags, computed["line_syllables"], computed["bars"], bundle, lang=lang
         )
         bars_out.append(
             {

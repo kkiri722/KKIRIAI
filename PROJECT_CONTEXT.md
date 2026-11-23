@@ -89,5 +89,5 @@
   - `backend/rhyme_models/`(약 2.5MB) 승격 및 `POST /api/analyze-rhyme` (`/api/check-rhyme` 별칭) 추가 (`FastAPI TestClient` 검증 통과).
   - 하단/상단 4탭을 **`1곡 분석 → 라임 체커 → 타이틀 선정 → 앨범 커버`** 작업 흐름 순으로 재배치하고, `TrendAnalyzer`는 마이페이지 내부 **KKIRI TREND LAB** 전용 서브뷰(`← 뒤로가기` 복귀)로 이동.
   - 점수 UI를 덜어내고 **원클릭 라임 단어 추천 · 8마디 형광펜 & 마디별 음절 배지 · BPM 직접 설정 슬라이더 바(60~180 BPM)** 중심으로 UX를 다듬고, 새소식 모달(`changelogConfig.js`)을 **`UPDATE v1.2 · 2026.11` (사전테스트 2차 업데이트)**로 갱신.
-  - Android TWA 패키지(`com.kkiriai.app`) Google Play 비공개 테스트 중반 업데이트용 서명 `.aab` (`versionCode: 4`, `versionName: "1.1.0"`) 빌드 및 검증 완료.
-  - `npm --prefix frontend run lint` (0 errors) · `npm --prefix frontend run build` (0 errors) 통과 완료.
+  - **2차 배포 & Android `.aab` v4 완료 (`2026-11-24`):** `.github/workflows/sync-hf.yml`을 `huggingface_hub` `upload_folder`로 개선해 HF Space(`d6e49a29`) 바이너리 `.cbm` 업로드 및 `/api/analyze-rhyme` `200 OK` 복구, Netlify(`6b045f5bddd871967a223dcf`) 배포 완료. `@bubblewrap/core` + JDK 17 + Android SDK 36으로 `com.kkiriai.app` (`versionCode: 4`, `versionName: "1.1.0"`, `minSdkVersion: 24`) 서명 `.aab` 빌드 및 `signing.keystore`(`BC:DA:88:...`) 검증 완료 (`1.85MB` Play Console 업로드).
+  - **3차 비공개 업데이트용 로컬 선반영 (미배포 대기분):** `RhymeChecker.jsx`에서 상단 카드/`STEP 1` 태그 제거, 1곡 분석과 동일한 `viewStep`('input'/'result') 분리 및 하단 접이식 엔지니어링 상세 스펙(`82,000개 Verse 학습` 등) 적용, 첫 사용자용 `? 단어 추천` 가이드 + `+ 줄 끝에 ? 넣기` 버튼 강화, 전체 `EN` 모드 및 `_suggest_words_for_bar(lang="en")` 완벽 호환 구현 (`npm run lint` 0 errors, `npm run build` 280ms 0 errors).

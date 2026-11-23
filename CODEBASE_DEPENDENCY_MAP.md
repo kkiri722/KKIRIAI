@@ -14,14 +14,14 @@
 | `frontend/src/App.css` | ~62KB | 다크 네온 스튜디오 디자인 시스템(`glass-panel`, `#1ed760` 포인트, 게이지·로딩 스테퍼·리포트 카드·성장 비교 카드·스플래시·퇴근 모달·반응형 하단 네비게이션 스타일) |
 | `frontend/src/index.css` | 358B | 글로벌 폰트/기본 리셋 스타일 |
 | `frontend/src/supabaseClient.js` | 540B | `@supabase/supabase-js` 클라이언트 싱글톤 (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) |
-| `frontend/src/changelogConfig.js` | 1.6KB | 업데이트 안내 팝업(`WhatsNewModal`) 설정 객체 (`UPDATE v1.1 · 2026.11`, 내용 해시 기반 자동 재노출 제어) |
+| `frontend/src/changelogConfig.js` | ~1.8KB | 업데이트 안내 팝업(`WhatsNewModal`) 설정 객체 (`UPDATE v1.2 · 2026.11`, 내용 해시 기반 자동 재노출 제어) |
 | `frontend/src/utils/historyGrowth.js` | 9.5KB | 20곡 히스토리 아카이브 유틸(`HISTORY_STORAGE_KEY`, `MAX_HISTORY_ITEMS`), 파일명 정규화(`normalizeTrackStem`), 오디오 골격 기반 이전 버전 자동 매칭(`findBestPreviousMatch`) 및 성장 델타·KKIRI 코멘트 생성(`buildGrowthComparison`) |
 | `frontend/src/utils/i18n.js` | - | 브라우저 언어 및 `localStorage('kkiri_lang')` 기반 KR/EN 다국어 유틸 (`getInitialLang`, `setStoredLang`) |
 | `frontend/src/utils/predictCache.js` | 1.1KB | 1번·2번 탭 공용 `sessionStorage` 분석 결과 캐시 (`makePredictCacheKey`, `getCachedPrediction`, `setCachedPrediction`) |
 | `frontend/src/components/AuthModal.jsx` | 9.1KB | 로그인/회원가입 모달. Google Identity Services(GSI) SHA-256 Nonce 기반 `signInWithIdToken`, OAuth 폴백(`signInWithOAuth`), 이메일/비밀번호 로그인·가입 |
 | `frontend/src/components/WhatsNewModal.jsx` | ~6.5KB | 부팅 스플래시 대기(`suspendAutoOpen`) 및 해시 기반 1회 자동 업데이트 노트 모달 (탈이모지 모던 카드 레이아웃) |
 | `frontend/src/components/SingleAnalyzer.jsx` | ~85KB | **1번 탭 (`1곡 분석`)**. `API_BASE_URL` export, `WaveSurfer.js v8` 파형 플레이어, 4단계 Minimum Pacing 로딩, **히스토리 성장 비교 카드 & 수정본 핀 비교 모드**, KKIRI AI Producer 1:1 DAW 코칭 챗봇, 레퍼런스 TOP 5, 오디오 DNA 6대 스펙, Canvas(`1080×1350`) + QR 리포트 카드 PNG 저장 |
-| `frontend/src/components/RhymeChecker.jsx` | ~22KB | **2번 탭 (`라임 체커`)**. `/api/analyze-rhyme` 연동, 최대 8마디 입력(`X / 8마디` 카운터·초과 자동 활성화 배너), `?` 와일드카드 원클릭 단어 추천·치환, `anr_studio_history` BPM·장르 자동 연동, 라임 그룹 형광펜 맵 & 플로우 포켓 진단 |
+| `frontend/src/components/RhymeChecker.jsx` | ~27KB | **2번 탭 (`라임 체커`)**. `/api/analyze-rhyme` 연동, `viewStep`('input'\|'result') 2단 전환, 최대 8마디 입력(`X / 8마디` 카운터·초과 자동 활성화 배너), `? 단어 추천` 가이드 & `+ 줄 끝에 ? 넣기`·원클릭 치환/되돌리기, 직접 설정 BPM 슬라이더(`60~180 BPM` 실시간 포켓 진단), 8마디 형광펜 & 음절 맵, 하단 접이식 엔지니어링 상세 스펙, 전체 KR/EN 호환 |
 | `frontend/src/components/TitleSelector.jsx` | 55.3KB | **3번 탭 (`타이틀 선정`)**. 2~10곡 다중 드래그 앤 드롭, 1곡씩 `/api/predict` 순차 분석 큐, 4가지 전략(`balanced`, `viral`, `global`, `ready`) 즉시 재선정, 6대 선정 근거, 앨범 역할 배정, 5곡 샘플 앨범 체험 |
 | `frontend/src/components/TrendAnalyzer.jsx` | 43.5KB | **마이페이지 내 `KKIRI TREND LAB` 서브뷰 (`myPageView === 'trend'`)**. `/api/chart-trends` 연동, 장르×컨셉 AI 설계도, BPM 연동 DAW 세팅값 계산기, KR/GLOBAL TOP 5 차트 해부 |
 | `frontend/src/components/AlbumCoverStudio.jsx` | 43.9KB | **4번 탭 (`앨범 커버 PRO`)**. `anr_last_active_result` / `anr_studio_history` DNA 연동, `/api/cover-trends-stats` & `/api/generate-cover` 연동, 국내(`kr`)/글로벌(`global`) 2분할 마켓 카드, KKIRI 5단계 페인팅 로딩, 스포티파이/멜론 목업, Canvas `3000×3000` & `1080×1920` PNG 저장, `consume_shells` RPC(🐚 5개) |
@@ -40,6 +40,9 @@
 | `backend/build_cover_trends.py` | 9.9KB | 21개국 9개 장르 차트 커버 색감을 분석해 `cover_trends.csv`를 생성하고, 월간 증분 갱신(`refresh_cover_trends_delta`)을 수행하는 모듈 |
 | `backend/cover_trends.csv` | 1.37MB | 15,824곡 차트 커버 색상·명도·채도 실측 DB |
 | `backend/dev_cover_server.py` | 1.3KB | 로컬 개발 시 `torch`/`librosa` 없이 4번 탭(`/api/generate-cover`, `/api/cover-trends-stats`)만 포트 `7861`에서 단독 테스트하기 위한 경량 서버 |
+| `backend/dev_rhyme_server.py` | 1.6KB | 로컬 개발 시 무거운 오디오 모델 로드 없이 2번 탭(`/api/analyze-rhyme`, `/api/check-rhyme`)만 포트 `7862`에서 단독 테스트하기 위한 경량 서버 |
+| `backend/rhyme_engine.py` | ~60KB | 한·영 통합 음운 G2P(한국어 7대 음운 변동 + 영어 `cmudict`), 32D 음운 임베딩, CatBoost 추론, 원클릭 단어 추천(`_suggest_words_for_bar`), BPM 플로우 진단을 수행하는 라임 엔진 |
+| `backend/rhyme_models/*` | ~2.5MB | 라임 엔진 모델 아티팩트 4종 (`rhyme_tightness_catboost.cbm`, `phoneme_embeddings_32d.json`, `rhyme_lexicon_anonymized.json`, `rapper_style_profiles.json`) |
 | `backend/requirements.txt` | 187B | Python 의존성 (`fastapi`, `uvicorn`, `librosa`, `catboost`, `torch`, `transformers`, `ytmusicapi`, `Pillow` 등) |
 | `backend/Dockerfile` | 450B | Hugging Face Spaces / Docker 배포용 이미지 정의 (`python:3.10-slim`, `ffmpeg`, `libsndfile1`, 포트 `7860`) |
 | `backend/.env` / `.env.example` / `.gitignore` / `.dockerignore` | - | Gemini API 키 격리 및 Git/Docker 업로드 차단 설정 |
@@ -52,7 +55,7 @@
 * **`App.jsx` 탭 렌더링 방식:** 조건부 언마운트 대신 `style={{ display: activeStudioTab === '...' ? 'block' : 'none' }}`으로 4개 탭을 동시에 마운트 유지(파형·비교 결과 상태 보존).
 * **`SingleAnalyzer`:** `<SingleAnalyzer user={user} paywallActive={false} freeCredits={999} lang={lang} history={history} onSaveHistory={handleSaveHistory} onOpenMyPageTracks={openMyPageTracks} pendingTrackAction={pendingTrackAction} onConsumePendingTrackAction={...} viewStep={singleViewStep} setViewStep={setSingleViewStep} />`
   * `App.jsx`가 20곡 히스토리(`history`)와 `singleViewStep`('input' | 'result'), 마이페이지 곡 관리 연동을 상위에서 통합 제어하며, 단독 사용 시에도 내부 폴백 상태(`localHistory`, `internalViewStep`)로 안전하게 동작합니다.
-* **`RhymeChecker`:** `<RhymeChecker lang={lang} history={history} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, `history` + `localStorage` DNA 연동, `POST /api/analyze-rhyme` 호출)
+* **`RhymeChecker`:** `<RhymeChecker lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, 직접 설정 BPM 슬라이더 `60~180 BPM`, `POST /api/analyze-rhyme` 호출)
 * **`TitleSelector`:** `<TitleSelector lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, `predictCache.js` 공용 캐시 공유)
 * **`TrendAnalyzer`:** 마이페이지 `myPageView === 'trend'` 내부에서 `<TrendAnalyzer lang={lang} />` 렌더링 (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import)
 * **`AlbumCoverStudio`:** `<AlbumCoverStudio user={user} shellTokens={Number(wallet?.tokens ?? 0)} lang={lang} onOpenAuth={...} onConsumeShells={...} />` (`consume_shells` RPC로 🐚 5개 차감, `VITE_ENABLE_PAYWALL` 및 `localStorage` DNA 연동)

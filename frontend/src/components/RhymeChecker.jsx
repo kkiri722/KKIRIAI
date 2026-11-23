@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { API_BASE_URL } from './SingleAnalyzer';
 
 const SAMPLE_PRO_KO = [
@@ -18,10 +18,17 @@ const SAMPLE_WILDCARD_KO = [
 ].join('\n');
 
 const SAMPLE_PRO_EN = [
-  'Midnight pressure built the 자격 and fire',
-  'Every bar climbing higher on the wire',
-  'Pitch locking tight across the vibe',
-  'Every single night I feel ?',
+  'Midnight pressure climbing higher on the wire',
+  'Every bar is burning brighter in the fire',
+  'Studio bassline locking tight across the vibe',
+  'Every single night I feel alive',
+].join('\n');
+
+const SAMPLE_WILDCARD_EN = [
+  'Midnight pressure built the vision and the fire',
+  'Every bar is climbing ?',
+  'Studio bassline locking tight across the vibe',
+  'Every single night I feel alive',
 ].join('\n');
 
 const BPM_PRESETS = [
@@ -37,6 +44,64 @@ const clampBpm = (val) => {
   if (Number.isNaN(n) || n <= 0) return 96;
   return Math.min(180, Math.max(60, Math.round(n)));
 };
+
+function localizeAnchorLabel(rawLabel, isEn) {
+  const label = String(rawLabel || '').trim();
+  if (!label) {
+    return isEn ? 'Phonetic stem rhyme' : '앞뒤 어간 음운';
+  }
+  if (label === '기본 추천 어휘' || label === 'Core rhyme vocabulary') {
+    return isEn ? 'Core rhyme vocabulary' : '기본 추천 어휘';
+  }
+  if (isEn) {
+    return label.replace(/\s+운율$/, ' cadence');
+  }
+  return label.replace(/\s+(?:cadence|rhyme)$/, ' 운율');
+}
+
+function buildLocalizedFeedbackPoints(result, isEn) {
+  const fe = result?.features;
+  const bars = result?.bars || [];
+  if (!fe) return result?.feedback_points || [];
+
+  const points = [];
+  if ((fe.cliche_ending_echo_rate || 0) >= 0.25 && (fe.end_stem_rhyme_density || 0) < 0.35) {
+    points.push(
+      isEn
+        ? 'Some bars repeat only grammatical endings — match the preceding content-word vowels as well for tighter rhymes.'
+        : '~했어 / ~됐어 / ~잖아처럼 어미·조사만 반복된 구간이 있습니다. 앞의 실질 단어 모음까지 함께 맞추면 라임 연결이 훨씬 또렷해집니다.'
+    );
+  }
+  if ((fe.self_rhyme_echo_rate || 0) >= 0.2) {
+    points.push(
+      isEn
+        ? 'Identical end-word repetition detected — swap one bar using a suggested rhyme chip above.'
+        : '동일한 단어로 끝나는 마디 반복이 감지되었습니다. 위 추천 단어로 끝 단어를 변주해 보세요.'
+    );
+  }
+  if ((fe.multi_syllable_stem_rate || 0) >= 0.2) {
+    points.push(
+      isEn
+        ? 'Strong 2+ syllable content-stem interlocking rhyme detected.'
+        : '2음절 이상 실질 어간이 맞물리는 다음절 라임 연결이 감지되었습니다.'
+    );
+  }
+  if (bars.some((b) => b.has_wildcard)) {
+    points.push(
+      isEn
+        ? 'Tap any ? bar and click one of the 5 recommended rhyme chips above to insert immediately.'
+        : '? 표시된 마디를 선택하고 상단의 추천 라임 단어 5개 중 하나를 누르면 즉시 교체됩니다.'
+    );
+  }
+  if (points.length === 0) {
+    points.push(
+      isEn
+        ? 'Select any bar below to swap its end word with a matching rhyme chip in one click.'
+        : '보완하고 싶은 마디를 선택해 추천 라임 단어를 클릭하면 끝 단어가 즉시 치환됩니다.'
+    );
+  }
+  return points;
+}
 
 function computeLiveFlow(result, rawBpm, syllableCv, isEn) {
   const baseFlow = result?.flow_diagnostics;
@@ -153,7 +218,10 @@ function renderHighlightedBar(text, spans) {
 
 export default function RhymeChecker({ lang = 'ko' }) {
   const isEn = lang === 'en';
-  const [showEngineGuide, setShowEngineGuide] = useState(true);
+  const textareaRef = useRef(null);
+
+  const [viewStep, setViewStep] = useState('input');
+  const [showFooterEngSpec, setShowFooterEngSpec] = useState(false);
   const [lyrics, setLyrics] = useState('');
   const [undoLyrics, setUndoLyrics] = useState('');
   const [bpm, setBpm] = useState(96);
@@ -175,13 +243,41 @@ export default function RhymeChecker({ lang = 'ko' }) {
     setLyrics(parsedLines.slice(0, 8).join('\n'));
   };
 
-  const runAnalyze = async (overrideText = null) => {
+  const handleInsertWildcard = () => {
+    if (!lyrics.trim()) {
+      setLyrics(isEn ? SAMPLE_WILDCARD_EN : SAMPLE_WILDCARD_KO);
+      setUndoLyrics('');
+    } else {
+      const lines = lyrics.split(/\r?\n/);
+      let targetIdx = -1;
+      for (let i = Math.min(lines.length - 1, 7); i >= 0; i--) {
+        if (lines[i].trim()) {
+          targetIdx = i;
+          break;
+        }
+      }
+      if (targetIdx >= 0) {
+        const cur = lines[targetIdx].trimEnd();
+        if (!/\?$/.test(cur)) {
+          lines[targetIdx] = `${cur} ?`;
+          setLyrics(lines.join('\n'));
+        }
+      }
+    }
+    setTimeout(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+      }
+    }, 30);
+  };
+
+  const runAnalyze = async (overrideText = null, keepView = false) => {
     const targetText = typeof overrideText === 'string' ? overrideText : lyrics;
     const activeCount = targetText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).length;
     if (activeCount < 2) {
       setError(
         isEn
-          ? 'Please enter at least 2 bars (lines) of lyrics to run Rhyme & Flow analysis.'
+          ? 'Please enter at least 2 bars (lines) of lyrics to run diagnosis & word assist.'
           : '최소 2마디(줄) 이상의 가사를 입력해 주세요.'
       );
       return;
@@ -222,6 +318,10 @@ export default function RhymeChecker({ lang = 'ko' }) {
         throw new Error(data.detail || (isEn ? 'Failed to analyze lyrics' : '라임 분석에 실패했습니다.'));
       }
       setResult(data);
+      setViewStep('result');
+      if (!keepView) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
 
       // ? 마디 또는 가장 약한 마디를 자동 포커스해 단어 추천 칩 즉시 노출
       const bars = data.bars || [];
@@ -269,7 +369,7 @@ export default function RhymeChecker({ lang = 'ko' }) {
     nextAll[barIdx] = updatedLine.trim();
     const nextLyrics = nextAll.join('\n');
     setLyrics(nextLyrics);
-    runAnalyze(nextLyrics);
+    runAnalyze(nextLyrics, true);
   };
 
   const handleUndo = () => {
@@ -277,7 +377,7 @@ export default function RhymeChecker({ lang = 'ko' }) {
     const prev = undoLyrics;
     setUndoLyrics('');
     setLyrics(prev);
-    runAnalyze(prev);
+    runAnalyze(prev, true);
   };
 
   const selectedBar = result?.bars?.[selectedBarIdx] || result?.bars?.[0] || null;
@@ -286,709 +386,801 @@ export default function RhymeChecker({ lang = 'ko' }) {
     () => computeLiveFlow(result, bpm, feats?.syllable_count_cv ?? 0, isEn),
     [result, bpm, feats?.syllable_count_cv, isEn]
   );
+  const localizedFeedbackPoints = useMemo(
+    () => buildLocalizedFeedbackPoints(result, isEn),
+    [result, isEn]
+  );
 
-  return (
-    <div className="app-stage-container">
-      {/* 0. 클릭 시 접고 펼칠 수 있는 엔진 학습 원리 브리핑 카드 */}
-      <div
-        role="button"
-        tabIndex={0}
-        aria-expanded={showEngineGuide}
-        onClick={() => setShowEngineGuide((prev) => !prev)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            setShowEngineGuide((prev) => !prev);
-          }
-        }}
-        style={{
-          borderRadius: '12px',
-          background: 'rgba(24, 24, 30, 0.85)',
-          border: '1px solid rgba(30, 215, 96, 0.32)',
-          padding: '11px 14px',
-          marginBottom: '12px',
-          cursor: 'pointer',
-          userSelect: 'none',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 }}>
-            <span
-              style={{
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                background: '#1ed760',
-                boxShadow: '0 0 8px #1ed760',
-                flexShrink: 0,
-              }}
-            />
-            <span
-              style={{
-                fontSize: '10.5px',
-                fontWeight: 900,
-                padding: '3px 9px',
-                borderRadius: '999px',
-                background: '#1ed760',
-                color: '#04130a',
-                letterSpacing: '0.3px',
-              }}
-            >
-              ML RHYME &amp; FLOW ENGINE
-            </span>
-            <span style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
+  // =====================================================================
+  // [입력 화면] 1곡 분석 라운지와 동일한 깔끔한 입력 뷰
+  // =====================================================================
+  if (viewStep === 'input' || !result) {
+    return (
+      <div className="app-stage-container">
+        <section className="glass-panel lounge-card">
+          <div className="lounge-header" style={{ textAlign: 'left', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <h2 className="lounge-title" style={{ margin: 0 }}>
+                {isEn ? 'Enter 4–8 bars of lyrics into the studio' : '4~8마디 가사를 스튜디오에 입력해 주세요'}
+              </h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {result && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewStep('result');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 850,
+                      padding: '4px 10px',
+                      borderRadius: '999px',
+                      border: '1px solid rgba(56,189,248,0.45)',
+                      background: 'rgba(56,189,248,0.12)',
+                      color: '#7dd3fc',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {isEn ? 'View Report →' : '방금 결과 보기 →'}
+                  </button>
+                )}
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 900,
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    color: isOverEight ? '#f472b6' : lineCount >= 4 ? '#1ed760' : '#d4d4d8',
+                    background: isOverEight ? 'rgba(244,114,182,0.16)' : lineCount >= 4 ? 'rgba(30,215,96,0.14)' : 'rgba(255,255,255,0.06)',
+                    border: isOverEight ? '1px solid rgba(244,114,182,0.5)' : '1px solid rgba(255,255,255,0.12)',
+                  }}
+                >
+                  {Math.min(lineCount, 8)} / {isEn ? '8 Bars' : '8마디'}
+                  {isOverEight ? ` (+${lineCount - 8})` : ''}
+                </span>
+              </div>
+            </div>
+            <p className="lounge-subtitle" style={{ marginTop: '6px', marginBottom: 0 }}>
               {isEn
-                ? '10,000-Track Hip-Hop Rhyme AI · How It Works'
-                : '10,000곡 힙합 가사 학습 AI 엔진 · 학습 원리'}
-            </span>
+                ? 'AI diagnoses your bar-by-bar syllable pocket and recommends matching rhyme words.'
+                : 'AI가 마디별 음절 호흡을 진단하고 앞뒤 운율에 맞는 라임 단어를 찾아드립니다.'}
+            </p>
           </div>
-          <span
-            style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              color: '#1ed760',
-              padding: '3px 9px',
-              borderRadius: '999px',
-              background: 'rgba(30, 215, 96, 0.1)',
-              border: '1px solid rgba(30, 215, 96, 0.28)',
-              flexShrink: 0,
-            }}
-          >
-            {showEngineGuide
-              ? (isEn ? 'Collapse ▴' : '접기 ▴')
-              : (isEn ? 'Expand ▾' : '펼치기 ▾')}
-          </span>
-        </div>
 
-        {showEngineGuide && (
+          {/* 처음 쓰는 사용자도 1초 만에 이해하는 ? 단어 추천 가이드 카드 */}
           <div
             style={{
-              marginTop: '10px',
-              paddingTop: '10px',
-              borderTop: '1px solid rgba(255,255,255,0.08)',
-              display: 'grid',
-              gap: '6px',
-              fontSize: '12px',
-              color: '#d4d4d8',
-              lineHeight: 1.55,
-            }}
-          >
-            {isEn ? (
-              <>
-                <div>
-                  <strong style={{ color: '#1ed760' }}>• Big-Data Training:</strong> Trained on GPU across <strong>7,127 cleaned lyrics &amp; 82K verse patterns</strong> selected from 10,000 Korean (85%) and US (15%) hip-hop tracks.
-                </div>
-                <div>
-                  <strong style={{ color: '#38bdf8' }}>• Phonetic Pronunciation Engine:</strong> Evaluates real spoken pronunciation (Korean liaison/nasalization + English CMU ARPAbet dictionary) with <strong>32D phoneme embeddings</strong> to catch cross-lingual rhymes.
-                </div>
-                <div>
-                  <strong style={{ color: '#f9a8d4' }}>• Fake-Rhyme Filtering &amp; Suggestions:</strong> Separates shallow grammatical-ending repeats from real content-stem chains, diagnoses per-bar syllable cadence, and recommends matching rhyme words.
-                </div>
-              </>
-            ) : (
-              <>
-                <div>
-                  <strong style={{ color: '#1ed760' }}>• 빅데이터 학습:</strong> 국힙(85%) · 미힙 라임 장인(15%) 10,000곡 선별 코퍼스 중 <strong>7,127곡 정제 가사 · 8.2만 개 벌스 패턴</strong>을 학습했습니다.
-                </div>
-                <div>
-                  <strong style={{ color: '#38bdf8' }}>• 한·영 실제 발음 엔진:</strong> 표기 글자가 아닌 <strong>실제 발음(연음·비음화·구개음화 + 영어 CMU 발음사전)</strong>과 <strong>32차원 음운 임베딩</strong>으로 한·영 교차 라임까지 정밀하게 잡아냅니다.
-                </div>
-                <div>
-                  <strong style={{ color: '#f9a8d4' }}>• 가짜 라임 구분 &amp; 단어 추천:</strong> <code style={{ color: '#f9a8d4' }}>~했어 / ~됐어 / ~거야</code>처럼 <strong>어미·조사만 겹치는 단순 반복을 걸러내고</strong>, 마디별 음절 호흡 진단과 앞뒤 운율에 맞는 라임 단어를 추천합니다.
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* 1. STEP 1 · 스튜디오 라운지 카드 (1곡 분석 · 타이틀 선정과 동일 규격) */}
-      <section className="glass-panel lounge-card">
-        <div className="lounge-header" style={{ textAlign: 'left', marginBottom: '12px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span className="lounge-step-tag" style={{ marginBottom: 0 }}>
-              STEP 1 · LYRICS RHYME CHECK
-            </span>
-            <span
-              style={{
-                fontSize: '11.5px',
-                fontWeight: 900,
-                padding: '4px 10px',
-                borderRadius: '999px',
-                color: isOverEight ? '#f472b6' : lineCount >= 4 ? '#1ed760' : '#d4d4d8',
-                background: isOverEight ? 'rgba(244,114,182,0.16)' : lineCount >= 4 ? 'rgba(30,215,96,0.14)' : 'rgba(255,255,255,0.06)',
-                border: isOverEight ? '1px solid rgba(244,114,182,0.5)' : '1px solid rgba(255,255,255,0.12)',
-              }}
-            >
-              {Math.min(lineCount, 8)} / {isEn ? '8 Bars' : '8마디'}
-              {isOverEight ? ` (+${lineCount - 8})` : ''}
-            </span>
-          </div>
-
-          <h2 className="lounge-title" style={{ marginTop: '8px' }}>
-            {isEn ? 'Enter 4–8 bars of lyrics into the studio' : '4~8마디 가사를 스튜디오에 입력해 주세요'}
-          </h2>
-          <p className="lounge-subtitle">
-            {isEn
-              ? 'End any bar with "?" to auto-recommend matching rhyme words.'
-              : '줄 끝에 물음표(?)를 입력하면 앞뒤 어간 운율에 맞는 추천 단어를 자동으로 찾아드립니다.'}
-          </p>
-        </div>
-
-        {/* 입력 라벨 & 빠른 샘플 버튼 */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
-          <label className="control-label" style={{ marginBottom: 0 }}>
-            {isEn ? 'Lyrics Input (1 bar per line · max 8 bars)' : '가사 입력 (한 줄당 1마디 · 최대 8마디)'}
-          </label>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={() => {
-                setLyrics(isEn ? SAMPLE_PRO_EN : SAMPLE_PRO_KO);
-                setUndoLyrics('');
-              }}
-              style={{
-                fontSize: '11px',
-                fontWeight: 800,
-                padding: '4px 9px',
-                borderRadius: '999px',
-                border: '1px solid rgba(30,215,96,0.35)',
-                background: 'rgba(30,215,96,0.1)',
-                color: '#1ed760',
-                cursor: 'pointer',
-              }}
-            >
-              {isEn ? 'Sample · Multi' : '샘플 · 한/영 다음절'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLyrics(SAMPLE_WILDCARD_KO);
-                setUndoLyrics('');
-              }}
-              style={{
-                fontSize: '11px',
-                fontWeight: 800,
-                padding: '4px 9px',
-                borderRadius: '999px',
-                border: '1px solid rgba(244,114,182,0.38)',
-                background: 'rgba(244,114,182,0.1)',
-                color: '#f9a8d4',
-                cursor: 'pointer',
-              }}
-            >
-              {isEn ? 'Sample · ? Recommend' : '샘플 · ? 단어추천'}
-            </button>
-          </div>
-        </div>
-
-        <textarea
-          value={lyrics}
-          onChange={(e) => setLyrics(e.target.value)}
-          rows={8}
-          placeholder={
-            isEn
-              ? 'Line 1...\nLine 2...\nLine 3...\nEnd a line with ? for rhyme suggestions'
-              : '한 줄에 1마디씩 최대 8마디를 입력하거나 붙여넣으세요.\n비워두고 싶은 라임 끝자리엔 물음표(?)를 넣어보세요.'
-          }
-          style={{
-            ...textareaBaseStyle,
-            minHeight: '196px',
-            border: isOverEight
-              ? '1px solid rgba(244,114,182,0.55)'
-              : hasWildcard
-                ? '1px solid rgba(30,215,96,0.45)'
-                : '1px solid rgba(255,255,255,0.1)',
-          }}
-        />
-
-        {/* 8줄 초과 붙여넣기 자동 활성화 안내 배너 */}
-        {isOverEight && (
-          <div
-            style={{
-              marginTop: '9px',
-              padding: '9px 12px',
-              borderRadius: '10px',
-              background: 'rgba(244,114,182,0.12)',
-              border: '1px solid rgba(244,114,182,0.42)',
+              padding: '10px 12px',
+              borderRadius: '11px',
+              background: 'rgba(30, 215, 96, 0.05)',
+              border: '1px solid rgba(30, 215, 96, 0.24)',
+              marginBottom: '12px',
               display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '8px',
-              flexWrap: 'wrap',
-              fontSize: '12px',
-              color: '#fbcfe8',
+              flexDirection: 'column',
+              gap: '7px',
             }}
           >
-            <span>
-              {isEn
-                ? `Detected ${lineCount} bars — top 8 bars are auto-activated for tight flow analysis.`
-                : `총 ${lineCount}줄이 입력되어 상위 8마디만 자동 활성화됩니다. (나머지 ${lineCount - 8}줄 제외)`}
-            </span>
-            <button
-              type="button"
-              onClick={handleTrimToEight}
-              style={{
-                padding: '4px 10px',
-                borderRadius: '999px',
-                border: '1px solid rgba(244,114,182,0.55)',
-                background: 'rgba(0,0,0,0.35)',
-                color: '#f9a8d4',
-                fontSize: '11px',
-                fontWeight: 800,
-                cursor: 'pointer',
-              }}
-            >
-              {isEn ? 'Keep Top 8 Only' : '상위 8마디로 정리'}
-            </button>
-          </div>
-        )}
-
-        {/* 하단 내 비트 BPM 슬라이더 바 */}
-        <div
-          style={{
-            marginTop: '14px',
-            padding: '12px 14px',
-            borderRadius: '12px',
-            background: '#14141a',
-            border: '1px solid rgba(255,255,255,0.09)',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <label htmlFor="rhyme-bpm-slider" className="control-label" style={{ marginBottom: 0 }}>
-              {isEn ? 'Target Beat BPM (Syllable Flow Reference)' : '내 비트 BPM 설정 (음절 호흡 진단 기준)'}
-            </label>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <input
-                type="number"
-                min={60}
-                max={180}
-                value={bpm}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  if (raw === '') {
-                    setBpm('');
-                  } else {
-                    const n = Number(raw);
-                    if (!Number.isNaN(n)) setBpm(n);
-                  }
-                }}
-                onBlur={() => setBpm(clampBpm(bpm))}
-                aria-label={isEn ? 'Target BPM' : '목표 BPM'}
-                style={{
-                  width: '62px',
-                  padding: '4px 8px',
-                  borderRadius: '8px',
-                  border: '1px solid rgba(30,215,96,0.4)',
-                  background: 'rgba(0,0,0,0.45)',
-                  color: '#1ed760',
-                  fontSize: '14px',
-                  fontWeight: 900,
-                  textAlign: 'center',
-                  outline: 'none',
-                }}
-              />
-              <span style={{ fontSize: '12px', fontWeight: 850, color: '#e4e4e7' }}>BPM</span>
-              {clampBpm(bpm) >= 136 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap', minWidth: 0 }}>
                 <span
                   style={{
                     fontSize: '10.5px',
-                    fontWeight: 800,
-                    color: '#38bdf8',
-                    padding: '2px 7px',
+                    fontWeight: 900,
+                    padding: '2px 8px',
                     borderRadius: '999px',
-                    background: 'rgba(56,189,248,0.12)',
-                    border: '1px solid rgba(56,189,248,0.32)',
+                    background: 'rgba(244, 114, 182, 0.16)',
+                    color: '#f9a8d4',
+                    border: '1px solid rgba(244, 114, 182, 0.42)',
+                    flexShrink: 0,
                   }}
                 >
-                  {isEn ? `Feel ${Math.round((clampBpm(bpm) / 2) * 10) / 10} HT` : `체감 ${Math.round((clampBpm(bpm) / 2) * 10) / 10} HT`}
+                  {isEn ? '? WORD ASSIST' : '? 단어 추천'}
                 </span>
-              )}
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#e4e4e7' }}>
+                  {isEn
+                    ? 'Put "?" at the end of a line to get rhyme words matching surrounding stems'
+                    : '줄 끝에 물음표(?)를 적으면 앞뒤 어간 운율에 맞는 추천 단어를 찾아드립니다'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleInsertWildcard}
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 850,
+                  padding: '4px 10px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(244, 114, 182, 0.45)',
+                  background: 'rgba(244, 114, 182, 0.12)',
+                  color: '#f9a8d4',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                {isEn ? '+ Add ? to Line' : '+ 줄 끝에 ? 넣기'}
+              </button>
+            </div>
+
+            <div
+              style={{
+                fontSize: '11.5px',
+                color: '#a1a1aa',
+                background: 'rgba(0, 0, 0, 0.34)',
+                padding: '6px 10px',
+                borderRadius: '8px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span style={{ color: '#71717a', fontWeight: 800 }}>
+                {isEn ? 'Example:' : '입력 예시:'}
+              </span>
+              <span style={{ color: '#e4e4e7' }}>
+                {isEn ? 'Every bar is climbing ' : '세상이 매긴 가격을 '}
+                <strong style={{ color: '#f9a8d4', fontSize: '12.5px' }}>?</strong>
+              </span>
+              <span style={{ color: '#71717a' }}>→</span>
+              <span style={{ color: '#1ed760', fontWeight: 800 }}>
+                {isEn ? 'higher · wire · fire (1-click swap)' : '달려 · 상처 · 가져 (클릭 시 즉시 치환)'}
+              </span>
             </div>
           </div>
 
+          {/* 입력 라벨 & 빠른 샘플 버튼 */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
+            <label className="control-label" style={{ marginBottom: 0 }}>
+              {isEn ? 'Lyrics Input (1 bar per line · max 8 bars)' : '가사 입력 (한 줄당 1마디 · 최대 8마디)'}
+            </label>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setLyrics(isEn ? SAMPLE_PRO_EN : SAMPLE_PRO_KO);
+                  setUndoLyrics('');
+                }}
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  padding: '4px 9px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(30,215,96,0.35)',
+                  background: 'rgba(30,215,96,0.1)',
+                  color: '#1ed760',
+                  cursor: 'pointer',
+                }}
+              >
+                {isEn ? 'Sample · Multi' : '샘플 · 한/영 다음절'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLyrics(isEn ? SAMPLE_WILDCARD_EN : SAMPLE_WILDCARD_KO);
+                  setUndoLyrics('');
+                }}
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  padding: '4px 9px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(244,114,182,0.38)',
+                  background: 'rgba(244,114,182,0.1)',
+                  color: '#f9a8d4',
+                  cursor: 'pointer',
+                }}
+              >
+                {isEn ? 'Sample · ? Recommend' : '샘플 · ? 단어추천'}
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            ref={textareaRef}
+            value={lyrics}
+            onChange={(e) => setLyrics(e.target.value)}
+            rows={8}
+            placeholder={
+              isEn
+                ? 'Write 1 bar per line (up to 8 bars).\nEnd any incomplete line with ? to get matching rhyme word suggestions!'
+                : '한 줄에 1마디씩 최대 8마디를 입력하거나 붙여넣으세요.\n단어가 떠오르지 않는 줄 끝에는 ? 를 적으면 알맞은 라임 단어를 추천해 드립니다.'
+            }
+            style={{
+              ...textareaBaseStyle,
+              minHeight: '196px',
+              border: isOverEight
+                ? '1px solid rgba(244,114,182,0.55)'
+                : hasWildcard
+                  ? '1px solid rgba(30,215,96,0.45)'
+                  : '1px solid rgba(255,255,255,0.1)',
+            }}
+          />
+
+          {hasWildcard && (
+            <div style={{ marginTop: '7px', fontSize: '11.5px', fontWeight: 750, color: '#1ed760' }}>
+              {isEn
+                ? '● "?" bar detected — matching rhyme word chips will appear at the top of your report.'
+                : '● 물음표(?) 마디 감지됨 — 분석 완료 후 상단에 추천 라임 단어 5개가 바로 표시됩니다.'}
+            </div>
+          )}
+
+          {/* 8줄 초과 붙여넣기 자동 활성화 안내 배너 */}
+          {isOverEight && (
+            <div
+              style={{
+                marginTop: '9px',
+                padding: '9px 12px',
+                borderRadius: '10px',
+                background: 'rgba(244,114,182,0.12)',
+                border: '1px solid rgba(244,114,182,0.42)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+                fontSize: '12px',
+                color: '#fbcfe8',
+              }}
+            >
+              <span>
+                {isEn
+                  ? `Detected ${lineCount} bars — top 8 bars are auto-activated for tight flow analysis.`
+                  : `총 ${lineCount}줄이 입력되어 상위 8마디만 자동 활성화됩니다. (나머지 ${lineCount - 8}줄 제외)`}
+              </span>
+              <button
+                type="button"
+                onClick={handleTrimToEight}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(244,114,182,0.55)',
+                  background: 'rgba(0,0,0,0.35)',
+                  color: '#f9a8d4',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                {isEn ? 'Keep Top 8 Only' : '상위 8마디로 정리'}
+              </button>
+            </div>
+          )}
+
+          {/* 하단 내 비트 BPM 슬라이더 바 */}
+          <div
+            style={{
+              marginTop: '14px',
+              padding: '12px 14px',
+              borderRadius: '12px',
+              background: '#14141a',
+              border: '1px solid rgba(255,255,255,0.09)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <label htmlFor="rhyme-bpm-slider" className="control-label" style={{ marginBottom: 0 }}>
+                {isEn ? 'Target Beat BPM (Syllable Flow Reference)' : '내 비트 BPM 설정 (음절 호흡 진단 기준)'}
+              </label>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  type="number"
+                  min={60}
+                  max={180}
+                  value={bpm}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      setBpm('');
+                    } else {
+                      const n = Number(raw);
+                      if (!Number.isNaN(n)) setBpm(n);
+                    }
+                  }}
+                  onBlur={() => setBpm(clampBpm(bpm))}
+                  aria-label={isEn ? 'Target BPM' : '목표 BPM'}
+                  style={{
+                    width: '62px',
+                    padding: '4px 8px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(30,215,96,0.4)',
+                    background: 'rgba(0,0,0,0.45)',
+                    color: '#1ed760',
+                    fontSize: '14px',
+                    fontWeight: 900,
+                    textAlign: 'center',
+                    outline: 'none',
+                  }}
+                />
+                <span style={{ fontSize: '12px', fontWeight: 850, color: '#e4e4e7' }}>BPM</span>
+                {clampBpm(bpm) >= 136 && (
+                  <span
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: 800,
+                      color: '#38bdf8',
+                      padding: '2px 7px',
+                      borderRadius: '999px',
+                      background: 'rgba(56,189,248,0.12)',
+                      border: '1px solid rgba(56,189,248,0.32)',
+                    }}
+                  >
+                    {isEn ? `Feel ${Math.round((clampBpm(bpm) / 2) * 10) / 10} HT` : `체감 ${Math.round((clampBpm(bpm) / 2) * 10) / 10} HT`}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <input
+              id="rhyme-bpm-slider"
+              type="range"
+              min={60}
+              max={180}
+              step={1}
+              value={clampBpm(bpm)}
+              onChange={(e) => setBpm(Number(e.target.value))}
+              style={{ width: '100%', accentColor: '#1ed760', marginTop: '10px', cursor: 'pointer' }}
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+              <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                {BPM_PRESETS.map((p) => {
+                  const active = clampBpm(bpm) === p.bpm;
+                  return (
+                    <button
+                      key={p.bpm}
+                      type="button"
+                      onClick={() => setBpm(p.bpm)}
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        padding: '3px 8px',
+                        borderRadius: '999px',
+                        cursor: 'pointer',
+                        background: active ? 'rgba(30,215,96,0.16)' : 'rgba(255,255,255,0.04)',
+                        color: active ? '#1ed760' : '#a1a1aa',
+                        border: active ? '1px solid rgba(30,215,96,0.45)' : '1px solid rgba(255,255,255,0.1)',
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <span style={{ fontSize: '11px', color: '#71717a' }}>
+                {isEn ? '60 – 180 BPM · Live pocket update' : '바 조절 시 플로우 밀도 실시간 반영'}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => runAnalyze()}
+            disabled={loading}
+            className="analyze-btn"
+            style={{ marginTop: '14px', marginBottom: 0 }}
+          >
+            {loading
+              ? (isEn ? 'Diagnosing Syllables & Rhyme Fits...' : '마디별 음절 & 라임 단어 분석 중...')
+              : (isEn ? 'Diagnose Syllables & Get Rhyme Words' : 'AI 음절 진단 & 라임 단어 추천받기')}
+          </button>
+
+          {error && (
+            <div style={{ marginTop: '10px', fontSize: '12px', color: '#f9a8d4', fontWeight: 700 }}>
+              {error}
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  // =====================================================================
+  // [결과 화면] 1곡 분석과 동일한 결과 대시보드 + 하단 엔지니어링 상세 스펙 접기
+  // =====================================================================
+  return (
+    <div className="app-stage-container result-dashboard">
+      {/* ① 결과 상단 1줄 요약 배너 */}
+      <div className="verified-summary-banner">
+        <span style={{ color: '#1ed760', marginRight: '4px' }}>●</span>{' '}
+        {isEn
+          ? '82,000-Verse AI · KR/EN Phonetic G2P · 32D Phoneme Embedding Verified'
+          : '82,000개 Verse 학습 AI · 한/영 발음 G2P · 32차원 음운 임베딩 정밀 분석 완료'}
+      </div>
+
+      {/* 상단 네비게이션 바 */}
+      <div className="report-nav-header">
+        <button
+          type="button"
+          className="back-to-lounge-btn"
+          onClick={() => setViewStep('input')}
+        >
+          {isEn ? '← Edit Lyrics / Re-enter' : '← 가사 수정 · 다시 입력하기'}
+        </button>
+
+        <span
+          style={{
+            fontSize: '11.5px',
+            fontWeight: 850,
+            color: '#1ed760',
+            background: 'rgba(30, 215, 96, 0.1)',
+            border: '1px solid rgba(30, 215, 96, 0.32)',
+            padding: '6px 12px',
+            borderRadius: '999px',
+          }}
+        >
+          {flow?.bpm} BPM · {result.active_bar_count}{isEn ? ' Bars' : '마디'}
+        </span>
+      </div>
+
+      {/* 2-1. 최상단: 선택된 마디 원클릭 라임 단어 추천 칩 패널 */}
+      {selectedBar && Array.isArray(selectedBar.suggestions) && selectedBar.suggestions.length > 0 && (
+        <div
+          className="glass-panel"
+          style={{
+            padding: '15px 17px',
+            borderRadius: '14px',
+            background: 'linear-gradient(135deg, rgba(244,114,182,0.10) 0%, rgba(30,215,96,0.08) 100%)',
+            border: '1px solid rgba(244,114,182,0.4)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+            <div>
+              <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
+                {isEn
+                  ? `Bar ${selectedBar.line_index + 1} · One-Click Rhyme Word Suggestions`
+                  : `${selectedBar.line_index + 1}번 마디 · 원클릭 라임 단어 추천`}
+              </div>
+              <div style={{ fontSize: '11.5px', color: '#f9a8d4', marginTop: '3px' }}>
+                {isEn
+                  ? `Target Phonetics: ${localizeAnchorLabel(selectedBar.anchor_label, true)} · Click a chip to swap immediately`
+                  : `추천 기준: ${localizeAnchorLabel(selectedBar.anchor_label, false)} · 단어를 누르면 해당 마디 끝에 즉시 치환됩니다`}
+              </div>
+            </div>
+
+            {undoLyrics && (
+              <button
+                type="button"
+                onClick={handleUndo}
+                style={{
+                  padding: '5px 11px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  background: 'rgba(0,0,0,0.45)',
+                  color: '#e4e4e7',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                {isEn ? 'Undo Last Swap' : '직전 치환 되돌리기'}
+              </button>
+            )}
+          </div>
+
+          {/* 상단에서도 바로 대상 마디를 전환할 수 있는 컴팩트 마디 칩 */}
+          <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginBottom: '10px' }}>
+            {(result.bars || []).map((bar) => {
+              const active = selectedBar.line_index === bar.line_index;
+              const needsAttention = bar.has_wildcard || bar.bar_warning === 'cliche' || bar.bar_warning === 'self_rhyme' || bar.bar_warning === 'weak';
+              return (
+                <button
+                  key={bar.line_index}
+                  type="button"
+                  onClick={() => setSelectedBarIdx(bar.line_index)}
+                  style={{
+                    padding: '3px 9px',
+                    borderRadius: '999px',
+                    fontSize: '11px',
+                    fontWeight: 850,
+                    cursor: 'pointer',
+                    background: active
+                      ? '#1ed760'
+                      : needsAttention
+                        ? 'rgba(244,114,182,0.14)'
+                        : 'rgba(255,255,255,0.05)',
+                    color: active ? '#04130a' : needsAttention ? '#f9a8d4' : '#a1a1aa',
+                    border: active
+                      ? '1px solid #1ed760'
+                      : needsAttention
+                        ? '1px solid rgba(244,114,182,0.42)'
+                        : '1px solid rgba(255,255,255,0.1)',
+                  }}
+                >
+                  {String(bar.line_index + 1).padStart(2, '0')}
+                  {bar.has_wildcard ? ' ?' : ''}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 현재 선택된 마디 미리보기 */}
+          <div
+            style={{
+              fontSize: '12.5px',
+              color: '#e4e4e7',
+              background: 'rgba(0,0,0,0.34)',
+              border: '1px solid rgba(255,255,255,0.08)',
+              borderRadius: '9px',
+              padding: '8px 11px',
+              marginBottom: '10px',
+              lineHeight: 1.45,
+            }}
+          >
+            “{selectedBar.text}”
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            {selectedBar.suggestions.map((word) => (
+              <button
+                key={word}
+                type="button"
+                disabled={loading}
+                onClick={() => handleApplySuggestion(selectedBar.line_index, word)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(30,215,96,0.5)',
+                  background: 'rgba(30,215,96,0.14)',
+                  color: '#1ed760',
+                  fontSize: '12.5px',
+                  fontWeight: 900,
+                  cursor: loading ? 'wait' : 'pointer',
+                  opacity: loading ? 0.65 : 1,
+                }}
+              >
+                + {word}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 2-2. 중단: 8마디 형광펜 라임 하이라이팅 & 마디별 음절 수 */}
+      <div className="glass-panel" style={{ padding: '16px 18px', borderRadius: '14px', border: '1px solid rgba(255,255,255,0.12)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+          <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
+            {isEn ? 'Rhyme Color Map & Bar Syllables' : '라임 그룹 형광펜 맵 & 마디별 음절 수'}
+          </div>
+          <span style={{ fontSize: '11px', color: '#a1a1aa' }}>
+            {isEn
+              ? 'Tap any bar to switch the rhyme word suggestions above'
+              : '마디를 누르면 상단 추천 단어가 해당 마디 기준으로 바뀝니다'}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+          {(result.bars || []).map((bar) => {
+            const isSelected = selectedBarIdx === bar.line_index;
+            const isCliche = bar.bar_warning === 'cliche' || bar.bar_warning === 'self_rhyme';
+            const isWeak = bar.bar_warning === 'weak' || bar.has_wildcard;
+
+            return (
+              <button
+                key={bar.line_index}
+                type="button"
+                onClick={() => setSelectedBarIdx(bar.line_index)}
+                style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '10px 12px',
+                  borderRadius: '11px',
+                  cursor: 'pointer',
+                  background: isSelected
+                    ? 'rgba(30,215,96,0.10)'
+                    : 'rgba(255,255,255,0.03)',
+                  border: isSelected
+                    ? '1.5px solid rgba(30,215,96,0.6)'
+                    : bar.has_wildcard
+                      ? '1px dashed rgba(244,114,182,0.55)'
+                      : '1px solid rgba(255,255,255,0.08)',
+                  color: '#f4f4f5',
+                  transition: 'all 0.14s ease',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                  <span
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: 900,
+                      color: bar.group_color || '#71717a',
+                      minWidth: '20px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {String(bar.line_index + 1).padStart(2, '0')}
+                  </span>
+                  <span style={{ fontSize: '13.5px', lineHeight: 1.5, wordBreak: 'keep-all' }}>
+                    {renderHighlightedBar(bar.text, bar.spans)}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                  {bar.has_wildcard && (
+                    <span style={{ fontSize: '10px', fontWeight: 900, padding: '2px 7px', borderRadius: '999px', background: 'rgba(244,114,182,0.18)', color: '#f9a8d4', border: '1px solid rgba(244,114,182,0.45)' }}>
+                      {isEn ? '? Pick' : '? 단어추천'}
+                    </span>
+                  )}
+                  {isCliche && !bar.has_wildcard && (
+                    <span style={{ fontSize: '10px', fontWeight: 900, padding: '2px 7px', borderRadius: '999px', background: 'rgba(244,114,182,0.16)', color: '#f9a8d4', border: '1px solid rgba(244,114,182,0.4)' }}>
+                      {bar.bar_warning === 'self_rhyme' ? (isEn ? 'Repeat' : '동일어반복') : (isEn ? 'Tail Only' : '어미반복')}
+                    </span>
+                  )}
+                  {!isCliche && isWeak && !bar.has_wildcard && (
+                    <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', background: 'rgba(251,191,36,0.14)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.35)' }}>
+                      {isEn ? 'Weak' : '라임 보강'}
+                    </span>
+                  )}
+                  <span
+                    style={{
+                      fontSize: '10.5px',
+                      fontWeight: 850,
+                      padding: '3px 8px',
+                      borderRadius: '999px',
+                      background: 'rgba(0,0,0,0.4)',
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      color: '#d4d4d8',
+                    }}
+                  >
+                    {bar.syllable_count}{isEn ? ' syl' : '음절'}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 2-3. 하단: 음절 균형 & BPM 플로우 밀도 진단 */}
+      <div
+        className="glass-panel"
+        style={{
+          padding: '16px 18px',
+          borderRadius: '14px',
+          border: '1px solid rgba(255,255,255,0.12)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '11px',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
+            {isEn ? 'Syllable Cadence & BPM Flow Diagnosis' : '음절 균형 & BPM 플로우 밀도 진단'}
+          </span>
+          <span
+            style={{
+              fontSize: '10.5px',
+              fontWeight: 900,
+              padding: '3px 9px',
+              borderRadius: '999px',
+              color: flow?.pocket_color || '#1ed760',
+              background: `${flow?.pocket_color || '#1ed760'}1d`,
+              border: `1px solid ${flow?.pocket_color || '#1ed760'}50`,
+            }}
+          >
+            {flow?.pocket_badge}
+          </span>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))', gap: '7px' }}>
+          <div style={{ padding: '9px 8px', borderRadius: '9px', background: 'rgba(255,255,255,0.03)', textAlign: 'center' }}>
+            <div style={{ fontSize: '10px', color: '#a1a1aa' }}>{isEn ? 'Ref BPM' : '적용 BPM'}</div>
+            <strong style={{ fontSize: '14px', color: '#ffffff' }}>
+              {flow?.bpm}
+              {flow?.halftime_applied ? (
+                <span style={{ fontSize: '10px', color: '#38bdf8', display: 'block' }}>({flow.effective_bpm} HT)</span>
+              ) : null}
+            </strong>
+          </div>
+          <div style={{ padding: '9px 8px', borderRadius: '9px', background: 'rgba(255,255,255,0.03)', textAlign: 'center' }}>
+            <div style={{ fontSize: '10px', color: '#a1a1aa' }}>{isEn ? 'Syl / Sec' : '초당 음절'}</div>
+            <strong style={{ fontSize: '14px', color: flow?.pocket_color || '#1ed760' }}>{flow?.syllables_per_sec}</strong>
+          </div>
+          <div style={{ padding: '9px 8px', borderRadius: '9px', background: 'rgba(255,255,255,0.03)', textAlign: 'center' }}>
+            <div style={{ fontSize: '10px', color: '#a1a1aa' }}>{isEn ? 'Avg / Bar' : '마디 평균 음절'}</div>
+            <strong style={{ fontSize: '14px', color: '#e4e4e7' }}>
+              {flow?.mean_syllables_per_bar}{isEn ? ' syl' : '음절'}
+            </strong>
+          </div>
+          <div style={{ padding: '9px 8px', borderRadius: '9px', background: 'rgba(255,255,255,0.03)', textAlign: 'center' }}>
+            <div style={{ fontSize: '10px', color: '#a1a1aa' }}>{isEn ? 'Cadence Balance' : '마디 음절 균형'}</div>
+            <strong style={{ fontSize: '13.5px', color: (feats?.syllable_count_cv ?? 0) >= 0.28 ? '#fbbf24' : '#1ed760' }}>
+              {(feats?.syllable_count_cv ?? 0) >= 0.28
+                ? (isEn ? 'High Variance' : '편차 큼')
+                : (isEn ? 'Balanced' : '균형 안정')}
+            </strong>
+          </div>
+        </div>
+
+        {/* 결과 화면에서도 바로 BPM을 조절해 실시간 포켓 변화를 확인하는 컴팩트 슬라이더 */}
+        <div
+          style={{
+            padding: '8px 10px',
+            borderRadius: '9px',
+            background: 'rgba(0,0,0,0.28)',
+            border: '1px solid rgba(255,255,255,0.06)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: '11px', fontWeight: 800, color: '#a1a1aa', flexShrink: 0 }}>
+            {isEn ? 'Adjust Beat BPM' : 'BPM 실시간 조절'}
+          </span>
           <input
-            id="rhyme-bpm-slider"
             type="range"
             min={60}
             max={180}
             step={1}
             value={clampBpm(bpm)}
             onChange={(e) => setBpm(Number(e.target.value))}
-            style={{ width: '100%', accentColor: '#1ed760', marginTop: '10px', cursor: 'pointer' }}
+            aria-label={isEn ? 'Adjust BPM live' : '결과 화면 BPM 실시간 조절'}
+            style={{ flex: 1, minWidth: '140px', accentColor: '#1ed760', cursor: 'pointer' }}
           />
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
-            <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
-              {BPM_PRESETS.map((p) => {
-                const active = clampBpm(bpm) === p.bpm;
-                return (
-                  <button
-                    key={p.bpm}
-                    type="button"
-                    onClick={() => setBpm(p.bpm)}
-                    style={{
-                      fontSize: '10.5px',
-                      fontWeight: 800,
-                      padding: '3px 8px',
-                      borderRadius: '999px',
-                      cursor: 'pointer',
-                      background: active ? 'rgba(30,215,96,0.16)' : 'rgba(255,255,255,0.04)',
-                      color: active ? '#1ed760' : '#a1a1aa',
-                      border: active ? '1px solid rgba(30,215,96,0.45)' : '1px solid rgba(255,255,255,0.1)',
-                    }}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
-            <span style={{ fontSize: '11px', color: '#71717a' }}>
-              {isEn ? '60 – 180 BPM · Live pocket update' : '바 조절 시 플로우 밀도 실시간 반영'}
-            </span>
-          </div>
+          <strong style={{ fontSize: '12px', color: '#1ed760', minWidth: '58px', textAlign: 'right' }}>
+            {clampBpm(bpm)} BPM
+          </strong>
         </div>
 
-        <button
-          type="button"
-          onClick={() => runAnalyze()}
-          disabled={loading}
-          style={{
-            width: '100%',
-            marginTop: '14px',
-            padding: '15px',
-            borderRadius: '14px',
-            border: 'none',
-            cursor: loading ? 'wait' : 'pointer',
-            background: '#1ed760',
-            color: '#09090b',
-            fontWeight: 900,
-            fontSize: '15px',
-            boxShadow: '0 8px 25px rgba(30, 215, 96, 0.25)',
-            opacity: loading ? 0.72 : 1,
-          }}
-        >
-          {loading
-            ? (isEn ? 'Diagnosing Syllables & Rhyme Fits...' : '마디별 음절 & 라임 단어 분석 중...')
-            : (isEn ? 'Diagnose Syllables & Get Rhyme Words' : 'AI 음절 진단 & 라임 단어 추천받기')}
-        </button>
+        <div style={{ fontSize: '12px', color: '#d4d4d8', lineHeight: 1.55 }}>
+          {flow?.advice}
+        </div>
 
-        {error && (
-          <div style={{ marginTop: '10px', fontSize: '12px', color: '#f9a8d4', fontWeight: 700 }}>
-            {error}
-          </div>
-        )}
-      </section>
-
-      {/* 2. 결과 리포트 (점수 배제 · 원클릭 추천 최상단 + 형광펜 음절 맵 + 플로우 진단) */}
-      {result && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginTop: '14px' }}>
-          {/* 2-1. 최상단: 선택된 마디 원클릭 라임 단어 추천 칩 패널 */}
-          {selectedBar && Array.isArray(selectedBar.suggestions) && selectedBar.suggestions.length > 0 && (
-            <div
-              className="glass-panel"
-              style={{
-                padding: '15px 17px',
-                borderRadius: '14px',
-                background: 'linear-gradient(135deg, rgba(244,114,182,0.10) 0%, rgba(30,215,96,0.08) 100%)',
-                border: '1px solid rgba(244,114,182,0.4)',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-                <div>
-                  <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
-                    {isEn
-                      ? `Bar ${selectedBar.line_index + 1} · One-Click Rhyme Word Suggestions`
-                      : `${selectedBar.line_index + 1}번 마디 · 원클릭 라임 단어 추천`}
-                  </div>
-                  <div style={{ fontSize: '11.5px', color: '#f9a8d4', marginTop: '3px' }}>
-                    {isEn
-                      ? `Target Phonetics: ${selectedBar.anchor_label} · Click a chip to swap immediately`
-                      : `추천 기준: ${selectedBar.anchor_label} · 단어를 누르면 해당 마디 끝에 즉시 치환됩니다`}
-                  </div>
-                </div>
-
-                {undoLyrics && (
-                  <button
-                    type="button"
-                    onClick={handleUndo}
-                    style={{
-                      padding: '5px 11px',
-                      borderRadius: '999px',
-                      border: '1px solid rgba(255,255,255,0.2)',
-                      background: 'rgba(0,0,0,0.45)',
-                      color: '#e4e4e7',
-                      fontSize: '11px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {isEn ? 'Undo Last Swap' : '직전 치환 되돌리기'}
-                  </button>
-                )}
-              </div>
-
-              {/* 상단에서도 바로 대상 마디를 전환할 수 있는 컴팩트 마디 칩 */}
-              <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginBottom: '10px' }}>
-                {(result.bars || []).map((bar) => {
-                  const active = selectedBar.line_index === bar.line_index;
-                  const needsAttention = bar.has_wildcard || bar.bar_warning === 'cliche' || bar.bar_warning === 'self_rhyme' || bar.bar_warning === 'weak';
-                  return (
-                    <button
-                      key={bar.line_index}
-                      type="button"
-                      onClick={() => setSelectedBarIdx(bar.line_index)}
-                      style={{
-                        padding: '3px 9px',
-                        borderRadius: '999px',
-                        fontSize: '11px',
-                        fontWeight: 850,
-                        cursor: 'pointer',
-                        background: active
-                          ? '#1ed760'
-                          : needsAttention
-                            ? 'rgba(244,114,182,0.14)'
-                            : 'rgba(255,255,255,0.05)',
-                        color: active ? '#04130a' : needsAttention ? '#f9a8d4' : '#a1a1aa',
-                        border: active
-                          ? '1px solid #1ed760'
-                          : needsAttention
-                            ? '1px solid rgba(244,114,182,0.42)'
-                            : '1px solid rgba(255,255,255,0.1)',
-                      }}
-                    >
-                      {String(bar.line_index + 1).padStart(2, '0')}
-                      {bar.has_wildcard ? ' ?' : ''}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* 현재 선택된 마디 미리보기 */}
-              <div
-                style={{
-                  fontSize: '12.5px',
-                  color: '#e4e4e7',
-                  background: 'rgba(0,0,0,0.34)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                  borderRadius: '9px',
-                  padding: '8px 11px',
-                  marginBottom: '10px',
-                  lineHeight: 1.45,
-                }}
-              >
-                “{selectedBar.text}”
-              </div>
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                {selectedBar.suggestions.map((word) => (
-                  <button
-                    key={word}
-                    type="button"
-                    onClick={() => handleApplySuggestion(selectedBar.line_index, word)}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: '999px',
-                      border: '1px solid rgba(30,215,96,0.5)',
-                      background: 'rgba(30,215,96,0.14)',
-                      color: '#1ed760',
-                      fontSize: '12.5px',
-                      fontWeight: 900,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    + {word}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* 2-2. 중단: 8마디 형광펜 라임 하이라이팅 & 마디별 음절 수 */}
-          <div className="glass-panel" style={{ padding: '16px 18px', borderRadius: '14px', border: '1px solid rgba(255,255,255,0.12)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
-              <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
-                {isEn ? 'Rhyme Color Map & Bar Syllables' : '라임 그룹 형광펜 맵 & 마디별 음절 수'}
-              </div>
-              <span style={{ fontSize: '11px', color: '#a1a1aa' }}>
-                {isEn
-                  ? 'Tap any bar to switch the rhyme word suggestions above'
-                  : '마디를 누르면 상단 추천 단어가 해당 마디 기준으로 바뀝니다'}
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
-              {(result.bars || []).map((bar) => {
-                const isSelected = selectedBarIdx === bar.line_index;
-                const isCliche = bar.bar_warning === 'cliche' || bar.bar_warning === 'self_rhyme';
-                const isWeak = bar.bar_warning === 'weak' || bar.has_wildcard;
-
-                return (
-                  <button
-                    key={bar.line_index}
-                    type="button"
-                    onClick={() => setSelectedBarIdx(bar.line_index)}
-                    style={{
-                      width: '100%',
-                      textAlign: 'left',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '10px 12px',
-                      borderRadius: '11px',
-                      cursor: 'pointer',
-                      background: isSelected
-                        ? 'rgba(30,215,96,0.10)'
-                        : 'rgba(255,255,255,0.03)',
-                      border: isSelected
-                        ? '1.5px solid rgba(30,215,96,0.6)'
-                        : bar.has_wildcard
-                          ? '1px dashed rgba(244,114,182,0.55)'
-                          : '1px solid rgba(255,255,255,0.08)',
-                      color: '#f4f4f5',
-                      transition: 'all 0.14s ease',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-                      <span
-                        style={{
-                          fontSize: '10.5px',
-                          fontWeight: 900,
-                          color: bar.group_color || '#71717a',
-                          minWidth: '20px',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {String(bar.line_index + 1).padStart(2, '0')}
-                      </span>
-                      <span style={{ fontSize: '13.5px', lineHeight: 1.5, wordBreak: 'keep-all' }}>
-                        {renderHighlightedBar(bar.text, bar.spans)}
-                      </span>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                      {bar.has_wildcard && (
-                        <span style={{ fontSize: '10px', fontWeight: 900, padding: '2px 7px', borderRadius: '999px', background: 'rgba(244,114,182,0.18)', color: '#f9a8d4', border: '1px solid rgba(244,114,182,0.45)' }}>
-                          {isEn ? '? Pick' : '? 단어추천'}
-                        </span>
-                      )}
-                      {isCliche && !bar.has_wildcard && (
-                        <span style={{ fontSize: '10px', fontWeight: 900, padding: '2px 7px', borderRadius: '999px', background: 'rgba(244,114,182,0.16)', color: '#f9a8d4', border: '1px solid rgba(244,114,182,0.4)' }}>
-                          {bar.bar_warning === 'self_rhyme' ? (isEn ? 'Repeat' : '동일어반복') : (isEn ? 'Tail Only' : '어미반복')}
-                        </span>
-                      )}
-                      {!isCliche && isWeak && !bar.has_wildcard && (
-                        <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', background: 'rgba(251,191,36,0.14)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.35)' }}>
-                          {isEn ? 'Weak' : '라임 보강'}
-                        </span>
-                      )}
-                      <span
-                        style={{
-                          fontSize: '10.5px',
-                          fontWeight: 850,
-                          padding: '3px 8px',
-                          borderRadius: '999px',
-                          background: 'rgba(0,0,0,0.4)',
-                          border: '1px solid rgba(255,255,255,0.12)',
-                          color: '#d4d4d8',
-                        }}
-                      >
-                        {bar.syllable_count}{isEn ? ' syl' : '음절'}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 2-3. 하단: 음절 균형 & BPM 플로우 밀도 진단 */}
+        {localizedFeedbackPoints.length > 0 && (
           <div
-            className="glass-panel"
             style={{
-              padding: '16px 18px',
-              borderRadius: '14px',
-              border: '1px solid rgba(255,255,255,0.12)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '11px',
+              padding: '9px 12px',
+              borderRadius: '10px',
+              background: 'rgba(30,215,96,0.07)',
+              border: '1px solid rgba(30,215,96,0.22)',
+              fontSize: '11.5px',
+              color: '#e4e4e7',
+              lineHeight: 1.55,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
-                {isEn ? 'Syllable Cadence & BPM Flow Diagnosis' : '음절 균형 & BPM 플로우 밀도 진단'}
-              </span>
-              <span
-                style={{
-                  fontSize: '10.5px',
-                  fontWeight: 900,
-                  padding: '3px 9px',
-                  borderRadius: '999px',
-                  color: flow?.pocket_color || '#1ed760',
-                  background: `${flow?.pocket_color || '#1ed760'}1d`,
-                  border: `1px solid ${flow?.pocket_color || '#1ed760'}50`,
-                }}
-              >
-                {flow?.pocket_badge}
-              </span>
-            </div>
+            {localizedFeedbackPoints.slice(0, 2).map((fp, idx) => (
+              <div key={idx}>• {fp}</div>
+            ))}
+          </div>
+        )}
+      </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(115px, 1fr))', gap: '7px' }}>
-              <div style={{ padding: '9px 8px', borderRadius: '9px', background: 'rgba(255,255,255,0.03)', textAlign: 'center' }}>
-                <div style={{ fontSize: '10px', color: '#a1a1aa' }}>{isEn ? 'Ref BPM' : '적용 BPM'}</div>
-                <strong style={{ fontSize: '14px', color: '#ffffff' }}>
-                  {flow?.bpm}
-                  {flow?.halftime_applied ? (
-                    <span style={{ fontSize: '10px', color: '#38bdf8', display: 'block' }}>({flow.effective_bpm} HT)</span>
-                  ) : null}
-                </strong>
-              </div>
-              <div style={{ padding: '9px 8px', borderRadius: '9px', background: 'rgba(255,255,255,0.03)', textAlign: 'center' }}>
-                <div style={{ fontSize: '10px', color: '#a1a1aa' }}>{isEn ? 'Syl / Sec' : '초당 음절'}</div>
-                <strong style={{ fontSize: '14px', color: flow?.pocket_color || '#1ed760' }}>{flow?.syllables_per_sec}</strong>
-              </div>
-              <div style={{ padding: '9px 8px', borderRadius: '9px', background: 'rgba(255,255,255,0.03)', textAlign: 'center' }}>
-                <div style={{ fontSize: '10px', color: '#a1a1aa' }}>{isEn ? 'Avg / Bar' : '마디 평균 음절'}</div>
-                <strong style={{ fontSize: '14px', color: '#e4e4e7' }}>
-                  {flow?.mean_syllables_per_bar}{isEn ? ' syl' : '음절'}
-                </strong>
-              </div>
-              <div style={{ padding: '9px 8px', borderRadius: '9px', background: 'rgba(255,255,255,0.03)', textAlign: 'center' }}>
-                <div style={{ fontSize: '10px', color: '#a1a1aa' }}>{isEn ? 'Cadence Balance' : '마디 음절 균형'}</div>
-                <strong style={{ fontSize: '13.5px', color: (feats?.syllable_count_cv ?? 0) >= 0.28 ? '#fbbf24' : '#1ed760' }}>
-                  {(feats?.syllable_count_cv ?? 0) >= 0.28
-                    ? (isEn ? 'High Variance' : '편차 큼')
-                    : (isEn ? 'Balanced' : '균형 안정')}
-                </strong>
-              </div>
-            </div>
-
-            <div style={{ fontSize: '12px', color: '#d4d4d8', lineHeight: 1.55 }}>
-              {flow?.advice}
-            </div>
-
-            {Array.isArray(result.feedback_points) && result.feedback_points.length > 0 && (
-              <div
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: '10px',
-                  background: 'rgba(30,215,96,0.07)',
-                  border: '1px solid rgba(30,215,96,0.22)',
-                  fontSize: '11.5px',
-                  color: '#e4e4e7',
-                  lineHeight: 1.55,
-                }}
-              >
-                {result.feedback_points.slice(0, 2).map((fp, idx) => (
-                  <div key={idx}>• {fp}</div>
-                ))}
-              </div>
+      {/* ⑤ 하단 기술적 신뢰 장치: 1곡 분석과 동일한 엔지니어링 상세 스펙 접이식 토글 */}
+      <div style={{ marginTop: '4px' }}>
+        <button
+          type="button"
+          className="eng-spec-toggle-btn"
+          onClick={() => setShowFooterEngSpec((prev) => !prev)}
+        >
+          {showFooterEngSpec
+            ? (isEn ? 'Hide Engineering Specs ▴' : '엔지니어링 상세 스펙 접기 ▴')
+            : (isEn ? 'View Engineering Specs ▾' : '엔지니어링 상세 스펙 보기 ▾')}
+        </button>
+        {showFooterEngSpec && (
+          <div className="eng-spec-content">
+            {isEn ? (
+              <>
+                <p>• <strong>82,000-Verse AI Big-Data Training:</strong> Trained on <strong>7,127 curated lyrics &amp; 82,000 verse patterns</strong>.</p>
+                <p>• <strong>KR/EN Phonetic Pronunciation Engine:</strong> Evaluates real spoken pronunciation (<strong>Korean liaison · nasalization · palatalization + English CMU ARPAbet dictionary</strong>) with <strong>32D phoneme embeddings</strong> to catch cross-lingual rhymes.</p>
+                <p>• <strong>Fake-Rhyme Filtering &amp; Word Assist:</strong> Filters out shallow grammatical-ending repeats, diagnoses per-bar syllable cadence, and recommends rhyme words matching surrounding stem phonetics.</p>
+                <p>• <strong>Engine Validation Metrics:</strong> CatBoost 16 length-invariant prosody features · <strong>Holdout R² 0.9958</strong> · 5-Fold Artist-Disjoint CV <strong>R² 0.9950</strong> · Blind Human-Rank <strong>Spearman ρ 0.8407</strong></p>
+              </>
+            ) : (
+              <>
+                <p>• <strong>82,000개 Verse AI 빅데이터 학습:</strong> <strong>7,127곡 정제 가사 · 8.2만 개 벌스 패턴</strong>을 학습했습니다.</p>
+                <p>• <strong>한·영 실제 발음 엔진:</strong> 표기 글자가 아닌 <strong>실제 발음(연음·비음화·구개음화 + 영어 CMU 발음사전)</strong>과 <strong>32차원 음운 임베딩</strong>으로 한·영 교차 라임까지 정밀하게 잡아냅니다.</p>
+                <p>• <strong>가짜 라임 구분 &amp; 단어 추천:</strong> <code>~했어 / ~됐어 / ~거야</code>처럼 <strong>어미·조사만 겹치는 단순 반복을 걸러내고</strong>, 마디별 음절 호흡 진단과 앞뒤 운율에 맞는 라임 단어를 추천합니다.</p>
+                <p>• <strong>엔진 검증 지표:</strong> CatBoost 16개 길이-불변 운율 피처 · <strong>Holdout R² 0.9958</strong> · 아티스트 분리 5-Fold CV <strong>R² 0.9950</strong> · 블라인드 인간 순위 상관 <strong>Spearman ρ 0.8407</strong></p>
+              </>
             )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
