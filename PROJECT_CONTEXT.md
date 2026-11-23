@@ -80,3 +80,14 @@
 - **Android TWA 패키지(`com.kkiriai.app`) 디지털 애셋 링크 & 헤더 정식 연동 (`frontend/public/.well-known/assetlinks.json`, `frontend/public/_headers`, 커밋 `5ae8531`):**
   - Google Play Console 실서비스 패키지명 `com.kkiriai.app`(앱 ID `4972324979843223208`, 버전 코드 `3`)과 Play 앱 서명 키 3종(`3A:FE:...` 현행, `10:91:...` 양자 내성 베타, `7D:E7:...` 이전 서명 키) + 업로드 키(`BC:DA:...`) SHA-256 지문을 `assetlinks.json`에 등록(기존 `app.netlify.kkiri_ai.twa` 병행 유지).
   - `frontend/public/_headers`에 `/.well-known/assetlinks.json` 전용 `Content-Type: application/json; charset=utf-8` 및 `Cache-Control: public, max-age=300` 응답 헤더를 명시하고 Netlify 프로덕션 배포(`6b00fb3d4d9d3057192084b5`, `200 OK`) 및 Play Console 딥 링크 검증(**`모든 링크 작동 중` · `도메인 소유권이 확인됨`**) 통과 확인.
+
+## 9. 2026-11-23 v3.3 한·영 랩 라임 & 플로우 체커(RhymeChecker) 구축 및 4탭·마이페이지 UX 개편 완료
+- **데이터셋 & RTX 4060 GPU 머신러닝 (`rhyme_workspace/` 독립 검증 완료):**
+  - 국힙 85%(8,500곡) + 미힙 라임 장인 15%(1,500곡) 총 10,000곡 후보 중 `7,127곡` 정제 가사를 수집(원시 가사·체크포인트·로컬 워크스페이스는 `.gitignore`로 로컬 격리)하고, 한국어 음운 변동 G2P + 영어 CMU ARPAbet 기반 32차원 음운 임베딩(`phoneme_embeddings_32d.json`)과 CatBoost GPU(`rhyme_tightness_catboost.cbm`, 16개 길이-불변 피처)를 학습.
+  - **Stem-First Rhyme Rule & 블라인드 인간 순위 상관 검증:** `~했어/~됐어/~거야/~잖아` 어미·조사만 겹치는 가짜 라임 및 동일어 반복에 하드 패널티(Holdout `R² = 0.9958`, `RMSE = 1.7531`, 5-Fold Artist-Disjoint `R² = 0.9950 ± 0.0005`, KR→US Zero-Shot `R² = 0.9959`, 30벌스 신규 블라인드 인간 순위 Spearman `ρ = 0.8407`)를 검증.
+- **라이브 백엔드 & 프론트엔드 통합 (`backend/rhyme_engine.py`, `backend/main.py`, `frontend/src/components/RhymeChecker.jsx`, `frontend/src/App.jsx`):**
+  - `backend/rhyme_models/`(약 2.5MB) 승격 및 `POST /api/analyze-rhyme` (`/api/check-rhyme` 별칭) 추가 (`FastAPI TestClient` 검증 통과).
+  - 하단/상단 4탭을 **`1곡 분석 → 라임 체커 → 타이틀 선정 → 앨범 커버`** 작업 흐름 순으로 재배치하고, `TrendAnalyzer`는 마이페이지 내부 **KKIRI TREND LAB** 전용 서브뷰(`← 뒤로가기` 복귀)로 이동.
+  - 점수 UI를 덜어내고 **원클릭 라임 단어 추천 · 8마디 형광펜 & 마디별 음절 배지 · BPM 직접 설정 슬라이더 바(60~180 BPM)** 중심으로 UX를 다듬고, 새소식 모달(`changelogConfig.js`)을 **`UPDATE v1.2 · 2026.11` (사전테스트 2차 업데이트)**로 갱신.
+  - Android TWA 패키지(`com.kkiriai.app`) Google Play 비공개 테스트 중반 업데이트용 서명 `.aab` (`versionCode: 4`, `versionName: "1.1.0"`) 빌드 및 검증 완료.
+  - `npm --prefix frontend run lint` (0 errors) · `npm --prefix frontend run build` (0 errors) 통과 완료.

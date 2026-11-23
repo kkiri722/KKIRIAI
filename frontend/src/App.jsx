@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import SingleAnalyzer, { API_BASE_URL } from './components/SingleAnalyzer';
+import RhymeChecker from './components/RhymeChecker';
 import TitleSelector from './components/TitleSelector';
 import TrendAnalyzer from './components/TrendAnalyzer';
 import AlbumCoverStudio from './components/AlbumCoverStudio';
@@ -79,27 +80,28 @@ const GUIDE_STEPS_KO = [
   {
     id: 'single',
     tab: 'single',
-    title: '🎧 STEP 1 · 1곡 정밀 분석 & 1:1 코칭',
+    title: 'STEP 1 · 1곡 정밀 분석 & 1:1 코칭',
     bullets: [
       '음원을 업로드하면 45초 핵심 하이라이트와 15초 숏폼(릴스/틱톡) 킬링파트를 자동 추적합니다.',
-      "결과 화면 하단의 'KKIRI 1:1 코칭 챗봇'에서 내가 쓰는 DAW(Logic, Cubase, FL Studio, Ableton 등)를 선택하면 실제 플러그인과 노브 조절 수치를 처방받을 수 있습니다.",
-      '우측 상단 [리포트 카드 저장 (PNG)] 버튼으로 인스타 스토리용 인증 카드를 즉시 소장하세요!',
+      "결과 화면 하단의 'KKIRI 1:1 코칭 챗봇'에서 내 DAW(Logic, Cubase, FL, Ableton) 기준 실전 노브 수치를 바로 처방받으세요.",
+      '우측 상단 [리포트 카드 저장 (PNG)] 버튼으로 인스타 스토리용 인증 카드를 소장할 수 있습니다.',
+    ],
+  },
+  {
+    id: 'rhyme',
+    tab: 'rhyme',
+    title: 'STEP 2 · AI 라임 & 플로우 체커',
+    bullets: [
+      '4~8마디 랩 가사를 넣으면 10,000곡 학습 ML 모델이 ~했어/~됐어 어미 반복을 걸러내고 진짜 타격감을 채점합니다.',
+      '분석된 곡의 BPM과 자동 연동해 초당 음절 포켓을 진단하며, 줄 끝에 ? 를 넣으면 어울리는 라임 단어를 즉시 추천합니다.',
     ],
   },
   {
     id: 'title',
     tab: 'title',
-    title: 'STEP 2 · 다중 분석 / 타이틀곡 선정 (A&R 보드)',
+    title: 'STEP 3 · 다중 분석 / 타이틀곡 선정 (A&R 보드)',
     bullets: [
-      '앨범 수록곡이나 여러 버전의 데모(2~10곡)를 한 번에 올려 비교해 보세요. 대중성·사운드 완성도·숏폼 후킹력을 종합 비교해 가장 승률이 높은 1위 타이틀곡을 선정해 드립니다.',
-    ],
-  },
-  {
-    id: 'trend',
-    tab: 'trend',
-    title: 'STEP 3 · 최신 노래 동향 분석 & BPM 계산기',
-    bullets: [
-      '내가 만드는 장르(K-Pop, Hip-Hop, R&B, Band 등)의 최신 차트 흥행 공식과 TOP 5 레퍼런스 사운드 해부, 그리고 내 곡 BPM에 딱 맞는 딜레이·사이드체인(ms) 자동 계산기를 활용하세요.',
+      '앨범 수록곡이나 여러 버전의 데모(2~10곡)를 한 번에 올려 비교해 보세요. 대중성·사운드 완성도·숏폼 후킹력을 종합 비교해 1위 타이틀곡을 선정해 드립니다.',
     ],
   },
   {
@@ -107,7 +109,15 @@ const GUIDE_STEPS_KO = [
     tab: 'cover',
     title: 'STEP 4 · AI 앨범 커버 스튜디오',
     bullets: [
-      '분석된 곡의 장르와 무드에 어울리는 고해상도 정방형 앨범 아트워크를 즉시 생성하고 유통사용(3000px) 및 숏폼용(9:16) PNG로 다운로드할 수 있습니다.',
+      '분석된 곡의 장르와 무드에 어울리는 고해상도 정방형 앨범 아트워크 3종을 생성하고 유통사용(3000px) 및 릴스용(9:16) PNG로 저장하세요.',
+    ],
+  },
+  {
+    id: 'trend',
+    tab: 'trend',
+    title: 'TREND LAB · 최신 음악 동향 & BPM 계산기',
+    bullets: [
+      '마이페이지 내 [KKIRI TREND LAB]에서 장르별 최신 차트 설계도, TOP 5 레퍼런스 사운드 해부, BPM 연동 DAW 계산기를 언제든 열어볼 수 있습니다.',
     ],
   },
 ];
@@ -116,27 +126,28 @@ const GUIDE_STEPS_EN = [
   {
     id: 'single',
     tab: 'single',
-    title: '🎧 STEP 1 · Single Track Analysis & 1:1 Coaching',
+    title: 'STEP 1 · Single Track Analysis & 1:1 Coaching',
     bullets: [
-      'Upload a track to automatically detect the 45s core highlight and 15s short-form (Reels/TikTok) viral hook.',
-      'Pick your DAW (Logic, Cubase, FL Studio, Ableton, Free Plugins) in the KKIRI 1:1 Coaching Room for exact plugin & knob prescriptions.',
-      'Click [Save A&R Report Card (PNG)] at the top right to export a shareable studio card!',
+      'Upload a track to detect the 45s core highlight and 15s short-form viral hook automatically.',
+      'Pick your DAW in the KKIRI 1:1 Coaching Room for exact plugin & knob prescriptions.',
+      'Export a shareable studio card via [Save A&R Report Card (PNG)].',
+    ],
+  },
+  {
+    id: 'rhyme',
+    tab: 'rhyme',
+    title: 'STEP 2 · AI Rhyme & Flow Checker',
+    bullets: [
+      'Paste 4–8 bars of lyrics to score real multisyllabic tightness while penalizing empty grammatical endings.',
+      'Syncs with your recent track BPM for flow pocket diagnostics and recommends instant rhyming words whenever a line ends with "?".',
     ],
   },
   {
     id: 'title',
     tab: 'title',
-    title: 'STEP 2 · Multi-Track Title Picker (A&R Board)',
+    title: 'STEP 3 · Multi-Track Title Picker (A&R Board)',
     bullets: [
-      'Drop 2 to 10 album demos or mix versions at once. AI compares commercial appeal, mix readiness, and short-form hook power to crown your #1 lead single.',
-    ],
-  },
-  {
-    id: 'trend',
-    tab: 'trend',
-    title: 'STEP 3 · Chart Trend Lab & BPM Calculator',
-    bullets: [
-      'Explore genre-specific chart blueprints, Top 5 hit sonic breakdowns, and an instant BPM-synced Sidechain Release, Pre-Delay & Delay (ms) calculator.',
+      'Compare 2 to 10 album demos at once across commercial appeal, mix readiness, and short-form hook power.',
     ],
   },
   {
@@ -144,7 +155,15 @@ const GUIDE_STEPS_EN = [
     tab: 'cover',
     title: 'STEP 4 · AI Cover Art Studio',
     bullets: [
-      'Generate 3 high-resolution album cover concepts matched to your track’s genre & mood DNA, and export in 3000px square or 9:16 vertical PNG.',
+      'Generate 3 high-resolution album cover concepts matched to your audio DNA and export in 3000px square or 9:16 PNG.',
+    ],
+  },
+  {
+    id: 'trend',
+    tab: 'trend',
+    title: 'TREND LAB · Chart Blueprints & BPM Calculator',
+    bullets: [
+      'Open [KKIRI TREND LAB] anytime inside Studio Pass to explore chart sonic breakdowns and BPM-synced DAW settings.',
     ],
   },
 ];
@@ -854,7 +873,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 스튜디오 메인 기능 4탭 스위처 (데스크탑 상단 유지 / 모바일은 CSS로 숨김) */}
+      {/* 스튜디오 메인 기능 4탭 스위처 (뮤지션 워크플로우 순 배치: 1곡 분석 → 라임 체커 → 타이틀 선정 → 앨범 커버) */}
       <div className="desktop-top-tabs">
         <button
           type="button"
@@ -871,7 +890,24 @@ export default function App() {
             transition: 'all 0.15s ease',
           }}
         >
-          {isEn ? 'Single Track Analysis' : '1곡 정밀 분석 & 코칭'}
+          {isEn ? 'Single Analysis' : '1곡 분석'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveStudioTab('rhyme')}
+          style={{
+            padding: '10px 8px',
+            borderRadius: '9px',
+            border: activeStudioTab === 'rhyme' ? '1px solid rgba(56, 189, 248, 0.55)' : '1px solid transparent',
+            background: activeStudioTab === 'rhyme' ? 'rgba(56, 189, 248, 0.16)' : 'transparent',
+            color: activeStudioTab === 'rhyme' ? '#7dd3fc' : '#a1a1aa',
+            fontSize: '12.5px',
+            fontWeight: 850,
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
+          }}
+        >
+          {isEn ? 'Rhyme Checker' : '라임 체커'}
         </button>
         <button
           type="button"
@@ -888,24 +924,7 @@ export default function App() {
             transition: 'all 0.15s ease',
           }}
         >
-          {isEn ? 'Multi-Track Title Picker' : '다중분석 · 타이틀곡 선정'}
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveStudioTab('trend')}
-          style={{
-            padding: '10px 8px',
-            borderRadius: '9px',
-            border: activeStudioTab === 'trend' ? '1px solid rgba(56, 189, 248, 0.55)' : '1px solid transparent',
-            background: activeStudioTab === 'trend' ? 'rgba(56, 189, 248, 0.18)' : 'transparent',
-            color: activeStudioTab === 'trend' ? '#7dd3fc' : '#a1a1aa',
-            fontSize: '12.5px',
-            fontWeight: 850,
-            cursor: 'pointer',
-            transition: 'all 0.15s ease',
-          }}
-        >
-          {isEn ? 'Chart Trend Lab' : '최신노래 동향분석'}
+          {isEn ? 'Title Picker' : '타이틀 선정'}
         </button>
         <button
           type="button"
@@ -922,7 +941,7 @@ export default function App() {
             transition: 'all 0.15s ease',
           }}
         >
-          {isEn ? 'AI Cover Studio (🐚 5)' : 'AI 앨범 커버 (🐚 5개)'}
+          {isEn ? 'Cover Studio (🐚 5)' : '앨범 커버 (🐚 5)'}
         </button>
       </div>
 
@@ -942,12 +961,12 @@ export default function App() {
         />
       </div>
 
-      <div style={{ display: activeStudioTab === 'title' ? 'block' : 'none' }}>
-        <TitleSelector lang={lang} />
+      <div style={{ display: activeStudioTab === 'rhyme' ? 'block' : 'none' }}>
+        <RhymeChecker lang={lang} />
       </div>
 
-      <div style={{ display: activeStudioTab === 'trend' ? 'block' : 'none' }}>
-        <TrendAnalyzer lang={lang} />
+      <div style={{ display: activeStudioTab === 'title' ? 'block' : 'none' }}>
+        <TitleSelector lang={lang} />
       </div>
 
       <div style={{ display: activeStudioTab === 'cover' ? 'block' : 'none' }}>
@@ -999,20 +1018,25 @@ export default function App() {
 
       {myPageOpen && (
         <div className="mypage-modal-backdrop" onClick={closeMyPage}>
-          <div className="mypage-modal-sheet" onClick={(e) => e.stopPropagation()}>
+          <div
+            className={`mypage-modal-sheet ${myPageView === 'trend' ? 'trend-sheet' : ''}`}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="mypage-sheet-handle" />
             <div className="mypage-sheet-head">
               <div>
                 <div style={{ fontSize: '15.5px', fontWeight: 900, color: '#ffffff' }}>
-                  {myPageView === 'tracks'
-                    ? (isEn ? 'Saved Track Archive' : '내 분석 곡 관리 (20곡 아카이브)')
-                    : myPageView === 'faq'
-                      ? (isEn ? 'Frequently Asked Questions' : '자주 묻는 질문 (FAQ)')
-                      : myPageView === 'guide'
-                        ? (isEn ? 'KKIRI AI Studio Guide' : 'KKIRI AI 4대 스튜디오 이용 가이드')
-                        : user
-                          ? (isEn ? 'Studio Pass · Support' : '마이페이지 · 고객지원')
-                          : (isEn ? "Support · What's New" : '고객지원 · 새소식')}
+                  {myPageView === 'trend'
+                    ? (isEn ? 'Chart Trend Lab · KKIRI TREND LAB' : '최신 음악 동향 분석 · KKIRI TREND LAB')
+                    : myPageView === 'tracks'
+                      ? (isEn ? 'Saved Track Archive' : '내 분석 곡 관리 (20곡 아카이브)')
+                      : myPageView === 'faq'
+                        ? (isEn ? 'Frequently Asked Questions' : '자주 묻는 질문 (FAQ)')
+                        : myPageView === 'guide'
+                          ? (isEn ? 'KKIRI AI Studio Guide' : 'KKIRI AI 4대 스튜디오 이용 가이드')
+                          : user
+                            ? (isEn ? 'Studio Pass · Support' : '마이페이지 · 고객지원')
+                            : (isEn ? "Support · What's New" : '고객지원 · 새소식')}
                 </div>
                 <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '2px' }}>
                   KKIRI AI Studio Pass &amp; Help Center
@@ -1030,7 +1054,7 @@ export default function App() {
 
             {myPageView === 'home' && (
               <>
-                {/* 1) 내 스튜디오 패스 */}
+                {/* 1) 내 프로필 & 보유 조개 지갑 */}
                 <div className="mypage-pass-card">
                   <div style={{ fontSize: '11px', fontWeight: 800, color: '#1ed760', marginBottom: '6px' }}>
                     KKIRI AI
@@ -1091,7 +1115,7 @@ export default function App() {
                 >
                   <div>
                     <div style={{ fontSize: '13px', fontWeight: 900, color: '#ffffff' }}>
-                      {isEn ? '🎵 Saved Track Archive & Growth' : '🎵 내 분석 곡 관리 · 성장 트래킹'}
+                      {isEn ? 'Saved Track Archive & Growth' : '내 분석 곡 관리 · 성장 트래킹'}
                     </div>
                     <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '3px' }}>
                       {isEn
@@ -1104,7 +1128,44 @@ export default function App() {
                   </span>
                 </button>
 
-                {/* 2) 새소식 다시보기 미니 배너 */}
+                {/* 2) 최신 음악 동향 분석 (KKIRI TREND LAB) 열기 전용 배너 카드 */}
+                <button
+                  type="button"
+                  className="mypage-trend-entry-card"
+                  onClick={() => setMyPageView('trend')}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: 900,
+                          padding: '2px 7px',
+                          borderRadius: '999px',
+                          background: 'rgba(30, 215, 96, 0.16)',
+                          border: '1px solid rgba(30, 215, 96, 0.45)',
+                          color: '#1ed760',
+                          letterSpacing: '0.4px',
+                        }}
+                      >
+                        KKIRI TREND LAB
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
+                      {isEn ? 'Chart Trend Analysis & BPM Calculator' : '최신 음악 동향 분석 · BPM 계산기'}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '3px' }}>
+                      {isEn
+                        ? 'Genre chart blueprints, Top 5 sonic breakdowns & DAW delay calc'
+                        : '장르별 차트 설계도 · TOP 5 사운드 해부 · BPM 맞춤 DAW 세팅'}
+                    </div>
+                  </div>
+                  <span className="mypage-trend-open-pill">
+                    {isEn ? 'Open →' : '열기 →'}
+                  </span>
+                </button>
+
+                {/* 3) 새소식 다시보기 미니 배너 */}
                 <div className="mypage-news-banner">
                   <span style={{ fontSize: '12px', fontWeight: 700, color: '#e4e4e7' }}>
                     {isEn ? "[What's New] KKIRI AI Studio Release Notes" : '[새소식] KKIRI AI 업데이트 노트 다시보기'}
@@ -1121,7 +1182,7 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* 3) KKIRI 고객센터 ([자주 묻는 질문] · [이용 가이드] · 1:1 오픈카카오톡) */}
+                {/* 3-2) KKIRI 고객센터 ([자주 묻는 질문] · [이용 가이드] · 1:1 오픈카카오톡) */}
                 <div className="mypage-cs-box">
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                     <div className="kkiri-holo-avatar sm">
@@ -1310,8 +1371,12 @@ export default function App() {
                           type="button"
                           className="mypage-guide-jump-btn"
                           onClick={() => {
-                            setActiveStudioTab(step.tab);
-                            closeMyPage();
+                            if (step.tab === 'trend') {
+                              setMyPageView('trend');
+                            } else {
+                              setActiveStudioTab(step.tab);
+                              closeMyPage();
+                            }
                           }}
                         >
                           {isEn ? 'Open →' : '이동 →'}
@@ -1325,6 +1390,24 @@ export default function App() {
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {myPageView === 'trend' && (
+              <div className="mypage-cs-box">
+                <div className="mypage-subview-head">
+                  <button
+                    type="button"
+                    className="mypage-back-btn"
+                    onClick={() => setMyPageView('home')}
+                  >
+                    {isEn ? '← Back' : '← 뒤로가기'}
+                  </button>
+                  <span style={{ fontSize: '11.5px', fontWeight: 900, color: '#1ed760', letterSpacing: '0.3px' }}>
+                    KKIRI TREND LAB
+                  </span>
+                </div>
+                <TrendAnalyzer lang={lang} />
               </div>
             )}
 
@@ -1540,7 +1623,7 @@ export default function App() {
         <a href="/delete-account.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Account & Data Deletion' : '계정 및 데이터 삭제 안내'}</a>
       </footer>
 
-      {/* 모바일 전용 하단 고정 네비게이션 바 (768px 이하) */}
+      {/* 모바일 전용 하단 고정 4탭 네비게이션 바 (768px 이하: 1곡 분석 · 라임 체커 · 타이틀 선정 · 앨범 커버) */}
       <nav className="mobile-bottom-nav" aria-label={isEn ? 'Studio bottom navigation' : '스튜디오 하단 탭 메뉴'}>
         <button
           type="button"
@@ -1550,7 +1633,21 @@ export default function App() {
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 12h2l2-5 3 10 3-14 3 12 2-3h3" />
           </svg>
-          <span>{isEn ? 'Track Analysis' : '1곡 분석'}</span>
+          <span>{isEn ? 'Track' : '1곡 분석'}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeStudioTab === 'rhyme' ? 'active-rhyme' : ''}`}
+          onClick={() => setActiveStudioTab('rhyme')}
+        >
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 7h12" />
+            <path d="M4 12h16" />
+            <path d="M4 17h9" />
+            <circle cx="18.5" cy="17" r="2.5" />
+          </svg>
+          <span>{isEn ? 'Rhyme' : '라임 체커'}</span>
         </button>
 
         <button
@@ -1566,20 +1663,7 @@ export default function App() {
             <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
             <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
           </svg>
-          <span>{isEn ? 'Title Picker' : '타이틀 선정'}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`mobile-nav-item ${activeStudioTab === 'trend' ? 'active-trend' : ''}`}
-          onClick={() => setActiveStudioTab('trend')}
-        >
-          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 3v18h18" />
-            <path d="m19 9-5 5-4-4-3 3" />
-            <path d="M15 9h4v4" />
-          </svg>
-          <span>{isEn ? 'Chart Trends' : '최신 동향'}</span>
+          <span>{isEn ? 'Title' : '타이틀 선정'}</span>
         </button>
 
         <button
@@ -1592,7 +1676,7 @@ export default function App() {
             <circle cx="12" cy="12" r="2.5" />
             <path d="M12 7a5 5 0 0 1 5 5" />
           </svg>
-          <span>{isEn ? 'Cover Art' : '앨범 커버'}</span>
+          <span>{isEn ? 'Cover' : '앨범 커버'}</span>
         </button>
       </nav>
     </div>

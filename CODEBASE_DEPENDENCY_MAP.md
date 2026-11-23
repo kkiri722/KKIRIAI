@@ -20,10 +20,11 @@
 | `frontend/src/utils/predictCache.js` | 1.1KB | 1번·2번 탭 공용 `sessionStorage` 분석 결과 캐시 (`makePredictCacheKey`, `getCachedPrediction`, `setCachedPrediction`) |
 | `frontend/src/components/AuthModal.jsx` | 9.1KB | 로그인/회원가입 모달. Google Identity Services(GSI) SHA-256 Nonce 기반 `signInWithIdToken`, OAuth 폴백(`signInWithOAuth`), 이메일/비밀번호 로그인·가입 |
 | `frontend/src/components/WhatsNewModal.jsx` | ~6.5KB | 부팅 스플래시 대기(`suspendAutoOpen`) 및 해시 기반 1회 자동 업데이트 노트 모달 (탈이모지 모던 카드 레이아웃) |
-| `frontend/src/components/SingleAnalyzer.jsx` | ~85KB | **1번 탭 (`1곡 정밀 분석 & 코칭`)**. `API_BASE_URL` export, `WaveSurfer.js v8` 파형 플레이어, 4단계 Minimum Pacing 로딩, **히스토리 성장 비교 카드 & 수정본 핀 비교 모드**, KKIRI AI Producer 1:1 DAW 코칭 챗봇, 레퍼런스 TOP 5, 오디오 DNA 6대 스펙, Canvas(`1080×1350`) + QR 리포트 카드 PNG 저장 |
-| `frontend/src/components/TitleSelector.jsx` | 55.3KB | **2번 탭 (`다중분석 · 타이틀곡 선정`)**. 2~10곡 다중 드래그 앤 드롭, 1곡씩 `/api/predict` 순차 분석 큐, 4가지 전략(`balanced`, `viral`, `global`, `ready`) 즉시 재선정, 6대 선정 근거, 앨범 역할 배정, 5곡 샘플 앨범 체험 |
-| `frontend/src/components/TrendAnalyzer.jsx` | 43.5KB | **3번 탭 (`최신노래 동향분석`)**. `/api/chart-trends` 연동, 장르×컨셉 AI 설계도, BPM 연동 DAW 세팅값 계산기, KR/GLOBAL TOP 5 차트 해부 |
-| `frontend/src/components/AlbumCoverStudio.jsx` | 43.9KB | **4번 탭 (`AI 앨범 커버 PRO`)**. `anr_last_active_result` / `anr_studio_history` DNA 연동, `/api/cover-trends-stats` & `/api/generate-cover` 연동, 국내(`kr`)/글로벌(`global`) 2분할 마켓 카드, KKIRI 5단계 페인팅 로딩, 스포티파이/멜론 목업, Canvas `3000×3000` & `1080×1920` PNG 저장, `consume_shells` RPC(🐚 5개) |
+| `frontend/src/components/SingleAnalyzer.jsx` | ~85KB | **1번 탭 (`1곡 분석`)**. `API_BASE_URL` export, `WaveSurfer.js v8` 파형 플레이어, 4단계 Minimum Pacing 로딩, **히스토리 성장 비교 카드 & 수정본 핀 비교 모드**, KKIRI AI Producer 1:1 DAW 코칭 챗봇, 레퍼런스 TOP 5, 오디오 DNA 6대 스펙, Canvas(`1080×1350`) + QR 리포트 카드 PNG 저장 |
+| `frontend/src/components/RhymeChecker.jsx` | ~22KB | **2번 탭 (`라임 체커`)**. `/api/analyze-rhyme` 연동, 최대 8마디 입력(`X / 8마디` 카운터·초과 자동 활성화 배너), `?` 와일드카드 원클릭 단어 추천·치환, `anr_studio_history` BPM·장르 자동 연동, 라임 그룹 형광펜 맵 & 플로우 포켓 진단 |
+| `frontend/src/components/TitleSelector.jsx` | 55.3KB | **3번 탭 (`타이틀 선정`)**. 2~10곡 다중 드래그 앤 드롭, 1곡씩 `/api/predict` 순차 분석 큐, 4가지 전략(`balanced`, `viral`, `global`, `ready`) 즉시 재선정, 6대 선정 근거, 앨범 역할 배정, 5곡 샘플 앨범 체험 |
+| `frontend/src/components/TrendAnalyzer.jsx` | 43.5KB | **마이페이지 내 `KKIRI TREND LAB` 서브뷰 (`myPageView === 'trend'`)**. `/api/chart-trends` 연동, 장르×컨셉 AI 설계도, BPM 연동 DAW 세팅값 계산기, KR/GLOBAL TOP 5 차트 해부 |
+| `frontend/src/components/AlbumCoverStudio.jsx` | 43.9KB | **4번 탭 (`앨범 커버 PRO`)**. `anr_last_active_result` / `anr_studio_history` DNA 연동, `/api/cover-trends-stats` & `/api/generate-cover` 연동, 국내(`kr`)/글로벌(`global`) 2분할 마켓 카드, KKIRI 5단계 페인팅 로딩, 스포티파이/멜론 목업, Canvas `3000×3000` & `1080×1920` PNG 저장, `consume_shells` RPC(🐚 5개) |
 | `frontend/src/assets/*` | - | 기본 정적 에셋 (`hero.png`, `react.svg`, `vite.svg`) |
 
 ### 1-2. Backend (`backend/`)
@@ -51,8 +52,9 @@
 * **`App.jsx` 탭 렌더링 방식:** 조건부 언마운트 대신 `style={{ display: activeStudioTab === '...' ? 'block' : 'none' }}`으로 4개 탭을 동시에 마운트 유지(파형·비교 결과 상태 보존).
 * **`SingleAnalyzer`:** `<SingleAnalyzer user={user} paywallActive={false} freeCredits={999} lang={lang} history={history} onSaveHistory={handleSaveHistory} onOpenMyPageTracks={openMyPageTracks} pendingTrackAction={pendingTrackAction} onConsumePendingTrackAction={...} viewStep={singleViewStep} setViewStep={setSingleViewStep} />`
   * `App.jsx`가 20곡 히스토리(`history`)와 `singleViewStep`('input' | 'result'), 마이페이지 곡 관리 연동을 상위에서 통합 제어하며, 단독 사용 시에도 내부 폴백 상태(`localHistory`, `internalViewStep`)로 안전하게 동작합니다.
+* **`RhymeChecker`:** `<RhymeChecker lang={lang} history={history} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, `history` + `localStorage` DNA 연동, `POST /api/analyze-rhyme` 호출)
 * **`TitleSelector`:** `<TitleSelector lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, `predictCache.js` 공용 캐시 공유)
-* **`TrendAnalyzer`:** `<TrendAnalyzer lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import)
+* **`TrendAnalyzer`:** 마이페이지 `myPageView === 'trend'` 내부에서 `<TrendAnalyzer lang={lang} />` 렌더링 (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import)
 * **`AlbumCoverStudio`:** `<AlbumCoverStudio user={user} shellTokens={Number(wallet?.tokens ?? 0)} lang={lang} onOpenAuth={...} onConsumeShells={...} />` (`consume_shells` RPC로 🐚 5개 차감, `VITE_ENABLE_PAYWALL` 및 `localStorage` DNA 연동)
 * **`WhatsNewModal`:** `<WhatsNewModal forceOpen={whatsNewOpen} onCloseForce={...} suspendAutoOpen={splashState !== 'done'} />` (`changelogConfig.js` 해시 기반 1회 자동 노출)
 * **`AuthModal`:** `isOpen={authModalOpen}`, `onClose`, `onAuthSuccess={(loggedInUser) => { setUser(loggedInUser); syncUserProfileAndAttendance(loggedInUser); }}`
@@ -104,6 +106,9 @@
 5. **`POST /api/generate-cover`** (`AlbumCoverStudio.jsx` 호출):
    * 요청(`FormData`): `genre`, `valence`, `energy`, `acousticness`, `tempo`, `album_title`, `artist_name`, `include_typography`, `user_prompt`, `art_style`, `market` (`"kr"` | `"global"`)
    * 응답: `{ status, mode, genre, market, art_style, style_label, palette, signature_colors, trend_sample_count, total_db_count, covers: [{ id, label, image, source, prompt }] }`
+6. **`POST /api/analyze-rhyme`** (별칭 `POST /api/check-rhyme`, `RhymeChecker.jsx` 호출, `backend/rhyme_engine.py` + `backend/rhyme_models/*`):
+   * 요청(`JSON`): `{ lyrics, bpm?, genre?, lang }`
+   * 응답: `{ status, tightness_score, grade_badge, grade_color, active_bar_count, total_lines_submitted, truncated_over_8, features, bars: [{ line_index, text, syllable_count, group_id, group_color, end_rhyme_score, has_wildcard, bar_warning, spans, suggestions, anchor_label }], flow_diagnostics, top_styles, feedback_points }`
 
 ---
 

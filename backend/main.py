@@ -12,6 +12,7 @@ import pandas as pd
 import torch
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 from catboost import CatBoostRegressor
 from transformers import ClapModel, ClapProcessor
 
@@ -2133,6 +2134,31 @@ def generate_cover(
         "total_db_count": _COVER_TRENDS.get("meta", {}).get("total_rows", 15824),
         "covers": covers,
     }
+
+
+class RhymeAnalyzeRequest(BaseModel):
+    lyrics: str
+    bpm: float | None = None
+    genre: str | None = None
+    lang: str = "ko"
+
+
+@app.post("/api/analyze-rhyme")
+@app.post("/api/check-rhyme")
+def analyze_rhyme_endpoint(payload: RhymeAnalyzeRequest, request: Request = None):
+    _check_predict_quota(_get_client_ip(request))
+    try:
+        from rhyme_engine import analyze_rhyme_payload
+        return analyze_rhyme_payload(
+            lyrics=payload.lyrics,
+            bpm=payload.bpm,
+            genre=payload.genre,
+            lang=payload.lang,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"라임 분석 중 오류가 발생했습니다: {exc}")
 
 
 if __name__ == "__main__":

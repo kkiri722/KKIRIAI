@@ -335,3 +335,41 @@
 * **GitHub (`kkiri722/KKIRIAI`, Private) ↔ Netlify (`kkiri-ai`):** `main` 브랜치 푸시 시 `frontend/`를 자동 빌드·배포하여 Google Play TWA 앱(`.aab` 재심사 없이)에 즉시 반영됩니다.
 * **GitHub Actions (`sync-hf.yml`) ↔ Hugging Face Space (`KKIRI722/kkiri722-hit-backend`):** `backend/**` 변경 푸시 시 `HF_TOKEN` 시크릿을 이용해 HF Space의 `README.md`/`.gitattributes`를 보존한 채 백엔드 소스를 자동 동기화·재빌드합니다.
 * **Android TWA (`com.kkiriai.app`) 디지털 애셋 링크 & 헤더 정식 검증 (`frontend/public/.well-known/assetlinks.json`, `frontend/public/_headers`):** Google Play Console의 Play 앱 서명 SHA-256 3종(`3A:FE:...` 현행, `10:91:...` 양자 내성 베타, `7D:E7:...` 이전 서명 키)과 업로드 키(`BC:DA:...`)를 `assetlinks.json`에 등록하고 `_headers`에 `Content-Type: application/json; charset=utf-8` 및 `Cache-Control: public, max-age=300`을 명시하여, 크롬 상단 주소창 완전 제거 및 Play Console 딥 링크 도메인 검증(**`모든 링크 작동 중` · `도메인 소유권이 확인됨`**)을 통과했습니다.
+
+---
+
+## 🎤 13. 12단계 진화 (v3.3): 10,000곡 한·영 힙합 학습 AI 라임 & 플로우 체커 (`RhymeChecker`) · 4탭 워크플로우 재편
+
+2026-11-23 독립 실험실(`rhyme_workspace/`)에서 1만 곡 힙합 코퍼스 기반 한·영 통합 음운 엔진과 CatBoost GPU 모델을 학습·감사한 뒤 라이브 스튜디오에 통합했습니다.
+
+### 1) 10,000곡 데이터 수집 · 음운 엔진 · Stem-First 하드 패널티 (`rhyme_workspace/`)
+* **85:15 코퍼스 구축 (`step1_collect_tracks.py`, `step2_fetch_lyrics.py`):** 한국 힙합 85%(8,500곡 · 453명) + 미국 라임 장인 15%(1,500곡 · 116명) 10,000곡 메타데이터 중 `7,127곡`의 정제 가사를 확보했습니다(원시 가사는 `.gitignore`로 로컬 격리).
+* **한·영 통합 G2P & Stem-First Rhyme Rule (`phonetics_kr_en.py`, `backend/rhyme_engine.py`):** 한국어 7대 음운 변동(연음·구개음화·ㅎ탈락/축약·7대표음·비음화·유음화·경음화)과 영어 CMU ARPAbet(`cmudict` + 규칙 폴백)을 56개 공통 모음·종성 음소 공간으로 통합했습니다.
+* **어미 반복 및 자기 반복 차단:** `~했어 / ~됐어 / ~거야 / ~잖아` 등 문법 꼬리표만 겹치고 앞선 어간 모음이 불일치하면 `0.0` 처리 후 `cliche_ending_echo_rate`를 부과하며(`공부했어 ↔ 준비됐어` `0.0`), 실질 어간이 맞물릴 때(`자격이 됐어 ↔ 가격이 세서` `0.972`, `바이브 ↔ alive` `0.926`)만 다음절 라임으로 인정합니다.
+
+### 2) RTX 4060 GPU 학습 & 과적합·누수 정밀 감사 (`step3_train_gpu_models.py`, `step3_overfit_audit.py`)
+* **32차원 음운 임베딩 (`phoneme_embeddings_32d.json`):** 165,561개 실제 라임 쌍 공출현 PPMI + 조음 사전지식 SVD 압축(비음 `[ㄴ/ㅁ/ㅇ]` 코사인 유사도 `0.69~0.76` 자가 학습).
+* **마디 수 누수(`n_lines`) 제거 & 정규화 (`L2=5.0, Bernoulli subsample=0.85`):** 초기 검증에서 발견된 8마디 산문/어미반복 점수 상승 편향을 `n_lines` 제거와 4~8마디 가변 네거티브(`1:1:1` 균형)로 교정했습니다(`cliche 4마디 8.53 vs 8마디 10.36`, 차이 `1.83점`).
+* **정량 검증(Holdout `1,069곡` · `12,402행`):** 회귀 `R² = 0.9839` (`RMSE 3.3023`, `MAE 1.8381`, `Spearman 0.9875`), 2x2 혼동행렬 `Accuracy 0.9964` (`F1 0.9971`, `ROC-AUC 0.9990`), 3x3 등급 혼동행렬 `Accuracy 0.9792` (`Macro F1 0.9775`), **5-Fold 아티스트 분리 CV** `R² = 0.9835 ± 0.0009`, **KR→US Zero-Shot** `R² = 0.9895` (`AUC 0.9995`), `cliche_neg` `30점 미만 100.0%` 방어.
+
+### 3) 라이브 API & 뮤지션 4탭 재편 (`backend/main.py`, `RhymeChecker.jsx`, `App.jsx`, `App.css`)
+* **백엔드 추론 (`backend/rhyme_engine.py`, `backend/rhyme_models/` ~2.5MB):** `POST /api/analyze-rhyme` (`/api/check-rhyme`)에서 상위 8마디 절단(`truncated_over_8`), `?` 와일드카드 감지, 라임 그룹 형광펜 스팬, 마디별 음절 수, 익명 사전 기반 원클릭 3~5단어 추천, BPM 하프타임 보정 기반 초당 음절 포켓 진단을 반환합니다.
+* **프론트엔드 UI 개편 (`RhymeChecker.jsx`, `App.jsx`):**
+  * 4탭 구조를 **`1곡 분석 → 라임 체커 → 타이틀 선정 → 앨범 커버`**로 재편하고, 기존 `TrendAnalyzer`는 마이페이지 내부 `KKIRI TREND LAB` 배너 및 전용 서브뷰(`← 뒤로가기` 지원)로 이전했습니다.
+  * `RhymeChecker.jsx`에 `X / 8마디` 카운터, 8줄 초과 시 상위 8마디 자동 활성화 배너, `anr_studio_history` BPM·장르 자동 연동 드롭다운(가사 단독 분석 병행), `?`/약점 마디 원클릭 단어 치환·되돌리기를 구현했습니다.
+
+---
+
+### Milestone 13. 사람 순위 vs 모델 점수 블라인드 Spearman 검증 및 음운·보정 고도화 (2026-11-24)
+* **초기 45벌스 블라인드 검증 (`N=45`, 15 상 / 15 중 / 15 하) 문제 진단**:
+  * 초기 엔진 기준 **Spearman $\rho = 0.7143$ ($p = 3.584\times 10^{-8}$)**, `HIGH 74.04 / MID 61.17 / LOW 43.73`이 측정되었으며, 3건의 실제 음운·보정 결함을 발견했습니다:
+    1) **문법꼬리 브릿지 누수**: `~했어/~습니다/~었어/~있어` 등 꼬리 어미 뒤 불일치 어간을 건너뛰고 원거리 모음 우연 일치에 가산점을 주던 결함(`~더라구요/~은데요/~었었어/~웠었어` 및 `안/못` 부정 반복 추가 보완).
+    2) **영어 이중모음 분해 과대평가**: 단음절 영어 라임(`night/fight`)이 이중모음 분해(`A+I`)로 다음절 점수(`97.6`)를 받던 현상 → 단일 영어 비교에선 이중모음 1음절 유지, 한·영 교차(`Cross-Lingual`) 시에만 2핵 분해 적용 및 `-in'` 축약·비강세 종성 일치 가드 추가.
+    3) **한국어 모자이크 라임 기각 및 보정**: `any_tail` 차단을 `one_tail` 모자이크 승격(`eff_stem`)으로 개선하고, 1음절 단타 상한 캡(`0.46/0.56`), `KR_NOUN_EXCEPTIONS_2SYL`(`백지` 등) 보호, 마디 쌍 탐색 범위 `i+4` 확장 및 7모음 무작위 바이그램 노이즈 차감 타겟 재학습 적용.
+* **RTX 4060 GPU 재학습 및 과적합 감사 (`7,127곡 / 82,737행`)**:
+  * Holdout `R² = 0.9958 (RMSE=1.7547, MAE=1.2255, Spearman=0.9889)`, 5-Fold Artist-Disjoint CV `R² = 0.995 ± 0.0005`, KR→US Zero-Shot `R² = 0.9959 (AUC=0.9998)`, `3x3` Holdout Acc `98.08%`, `4 vs 8` 길이 불변성(`cliche 6.7 vs 10.72`, `prose 15.55 vs 16.61`) 감사 통과.
+* **최종 블라인드 Spearman 상관계수 검증 결과 (`rhyme_workspace/step4_human_blind_spearman.py`)**:
+  * **사전 고정 45벌스(동일 셋 전·후 비교)**: Spearman $\rho = 0.7143 \rightarrow \mathbf{0.8397}$ ($p = 5.669\times 10^{-13}$), Pearson $r = 0.8381$, Kendall $\tau = 0.6801$, 등급 평균 `HIGH 73.78 / MID 49.56 / LOW 26.92`, 3등급(`상/중/하`) 정확도 `82.22%` (`Macro F1 = 0.8231`).
+  * **독립 미학습 30벌스 신규 블라인드 셋 (`10 상 / 10 중 / 10 하`)**: Spearman $\rho = \mathbf{0.8407}$ ($p = 6.104\times 10^{-9}$), Pearson $r = 0.8358$, Kendall $\tau = 0.6475$, 등급 평균 `HIGH 76.51 / MID 45.35 / LOW 21.94`, 3등급 정확도 `70.00%` (`Macro F1 = 0.6999`).
+  * 프로덕션 반영: `backend/rhyme_models/` 4종 동기화, `FastAPI TestClient` `POST /api/analyze-rhyme` (`200 OK`, score `88.6`), `frontend` `npm run build` (`374ms`, 0 errors) 검증 완료.
+
