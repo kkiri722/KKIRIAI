@@ -16,29 +16,37 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v4
 
-      - name: Clone Hugging Face Space
+      - name: Install huggingface_hub
+        run: pip install --upgrade huggingface_hub
+
+      - name: Upload backend to Hugging Face Space
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          git clone "https://KKIRI722:${HF_TOKEN}@huggingface.co/spaces/KKIRI722/kkiri722-hit-backend" hf-space
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import HfApi
 
-      - name: Sync backend files to Hugging Face Space
-        run: |
-          rsync -av --delete \
-            --exclude='.git' \
-            --exclude='README.md' \
-            --exclude='.gitattributes' \
-            backend/ hf-space/
+          token = os.environ.get("HF_TOKEN", "").strip()
+          if not token:
+              raise RuntimeError("HF_TOKEN secret is empty or missing")
 
-      - name: Commit and push to Hugging Face Space
-        working-directory: hf-space
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --staged --quiet; then
-            echo "No changes to sync."
-          else
-            git commit -m "Sync backend from GitHub (${{ github.sha }})"
-            git push origin main
-          fi
+          api = HfApi(token=token)
+          commit_info = api.upload_folder(
+              folder_path="backend",
+              repo_id="KKIRI722/kkiri722-hit-backend",
+              repo_type="space",
+              commit_message=f"Sync backend from GitHub ({os.environ.get('GITHUB_SHA', 'manual')[:7]})",
+              ignore_patterns=[
+                  ".env",
+                  ".env.*",
+                  "*.local",
+                  ".gitignore",
+                  "__pycache__",
+                  "**/__pycache__",
+                  "*.pyc",
+                  "dev_*.py",
+              ],
+          )
+          print("Uploaded to HF Space:", commit_info.commit_url)
+          PY
