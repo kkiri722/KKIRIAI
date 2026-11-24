@@ -1006,14 +1006,32 @@ def score_rhyme_pair(line_a: str, line_b: str) -> dict[str, Any]:
     return best
 
 
-def _syl_pair_match(sa: SyllableUnit, sb: SyllableUnit, is_anchor: bool = False) -> tuple[bool, float]:
+_PLOSIVE_CODAS: set[str] = {"K", "T", "P"}
+
+
+def _codas_compatible(ca: str, cb: str) -> bool:
+    return ca == cb or (ca in _PLOSIVE_CODAS and cb in _PLOSIVE_CODAS)
+
+
+def _syl_pair_match(
+    sa: SyllableUnit,
+    sb: SyllableUnit,
+    is_anchor: bool = False,
+    cross_single_beat: bool = False,
+) -> tuple[bool, float]:
     """두 음절의 모음·받침·연음 어간 종성을 함께 비교해 매칭 여부와 유사도를 반환한다."""
     v_sim = vowel_similarity(sa.vowel_cls, sb.vowel_cls)
     if sa.lang == "KR" and sb.lang == "KR" and {sa.raw_jung, sb.raw_jung} == {"ㅟ", "ㅣ"}:
         v_sim = min(v_sim, 0.72)
+    if cross_single_beat and sa.lang != sb.lang:
+        if {sa.vowel_cls, sb.vowel_cls} in ({"EY", "AE"}, {"OW", "O"}):
+            v_sim = max(v_sim, 0.88)
     reduced_a = sa.lang == "EN" and (sa.is_unstressed or sa.is_tail_grammar)
     reduced_b = sb.lang == "EN" and (sb.is_unstressed or sb.is_tail_grammar)
-    if v_sim < 0.70 and reduced_a and reduced_b and sa.coda_cls == sb.coda_cls:
+    if v_sim < 0.70 and sa.coda_cls == sb.coda_cls and (
+        (reduced_a and reduced_b)
+        or (cross_single_beat and sa.lang != sb.lang and (reduced_a or reduced_b) and sa.coda_cls != "OPEN")
+    ):
         if sa.vowel_cls in {"EO", "I", "EU"} and sb.vowel_cls in {"EO", "I", "EU"}:
             v_sim = 0.85
     coda_same = sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls
@@ -1134,48 +1152,53 @@ def _extract_interline_end_span(
         or any(s.is_epenthetic_loan for t in tail_b for s in t.syllables)
     )
 
-    flat_a = [
-        (t.idx, s)
-        for t in tail_a
-        for s in (t.syls_cross if use_cross else t.syls_std)
-    ][-7:]
-    flat_b = [
-        (t.idx, s)
-        for t in tail_b
-        for s in (t.syls_cross if use_cross else t.syls_std)
-    ][-7:]
+    def _run_end_align(use_cross_seq: bool, cross_single: bool) -> tuple[list[int], list[int], int, bool, int]:
+        fa = [
+            (t.idx, s)
+            for t in tail_a
+            for s in (t.syls_cross if use_cross_seq else t.syls_std)
+        ][-7:]
+        fb = [
+            (t.idx, s)
+            for t in tail_b
+            for s in (t.syls_cross if use_cross_seq else t.syls_std)
+        ][-7:]
+        km = min(len(fa), len(fb))
+        m_eidxs: list[int] = []
+        pre_eidxs: list[int] = []
+        m_stem = 0
+        gb = 0
+        cm = 0
+        pg_stem = 0
+        ug = False
+        for off in range(1, km + 1):
+            ea, sa = fa[-off]
+            _, sb = fb[-off]
+            ok, _ = _syl_pair_match(sa, sb, is_anchor=(off == 1), cross_single_beat=cross_single)
+            if not ok:
+                if off == 1 or gb <= 0 or cm > 0:
+                    break
+                gb -= 1
+                cm += 1
+                ug = True
+                continue
+            cm = 0
+            bt = sa.is_tail_grammar and sb.is_tail_grammar
+            cs = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+            if (not bt) or cs:
+                m_stem += 1
+                if ug:
+                    pg_stem += 1
+            m_eidxs.append(ea)
+            if not ug:
+                pre_eidxs.append(ea)
+        return m_eidxs, pre_eidxs, m_stem, ug, pg_stem
 
-    k_max = min(len(flat_a), len(flat_b))
-    matched_eidxs: list[int] = []
-    pre_gap_eidxs: list[int] = []
-    matched_stem_count = 0
-    gap_budget = 0
-    consec_miss = 0
-    post_gap_stem = 0
-    used_gap = False
-
-    for offset in range(1, k_max + 1):
-        eidx_a, sa = flat_a[-offset]
-        _, sb = flat_b[-offset]
-        ok, _ = _syl_pair_match(sa, sb, is_anchor=(offset == 1))
-        if not ok:
-            if offset == 1 or gap_budget <= 0 or consec_miss > 0:
-                break
-            gap_budget -= 1
-            consec_miss += 1
-            used_gap = True
-            continue
-        consec_miss = 0
-        both_tail = sa.is_tail_grammar and sb.is_tail_grammar
-        carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
-        is_stem_hit = (not both_tail) or carried_same
-        if is_stem_hit:
-            matched_stem_count += 1
-            if used_gap:
-                post_gap_stem += 1
-        matched_eidxs.append(eidx_a)
-        if not used_gap:
-            pre_gap_eidxs.append(eidx_a)
+    matched_eidxs, pre_gap_eidxs, matched_stem_count, used_gap, post_gap_stem = _run_end_align(use_cross, False)
+    if matched_stem_count == 0 and langs_a != langs_b:
+        alt_res = _run_end_align(False, True)
+        if alt_res[2] >= 2:
+            matched_eidxs, pre_gap_eidxs, matched_stem_count, used_gap, post_gap_stem = alt_res
 
     # 끝 어절이 달라서 직전 어절(예: 자격이 / 가격이)에서 각운이 성립한 경우 보조 탐색
     if matched_stem_count == 0:
@@ -1448,7 +1471,7 @@ def _score_highlight_end_pair(
     toks_a: list[EojeolToken],
     toks_b: list[EojeolToken],
 ) -> tuple[float, int, int, int]:
-    """하이라이트 Pass A 전용 무갭(gap_budget=0) 엄격 각운 검증."""
+    """하이라이트 Pass A 전용 무갭(gap_budget=0) 엄격 각운 검증 (파열음 종성·한영 1박자 이중정렬 포함)."""
     if not toks_a or not toks_b:
         return 0.0, 0, 0, 0
     if _is_identical_eojeol(toks_a[-1], toks_b[-1]):
@@ -1462,62 +1485,80 @@ def _score_highlight_end_pair(
         or any(s.is_epenthetic_loan for t in tail_a for s in t.syllables)
         or any(s.is_epenthetic_loan for t in tail_b for s in t.syllables)
     )
-    seq_a = [s for t in tail_a for s in (t.syls_cross if use_cross else t.syls_std)][-6:]
-    seq_b = [s for t in tail_b for s in (t.syls_cross if use_cross else t.syls_std)][-6:]
-    k_max = min(len(seq_a), len(seq_b))
-    if k_max == 0:
-        return 0.0, 0, 0, 0
 
-    matched_total = 0
-    matched_stem = 0
-    coda_locks = 0
-    sim_sum = 0.0
-    for offset in range(1, k_max + 1):
-        sa, sb = seq_a[-offset], seq_b[-offset]
-        ok, eff_sim = _syl_pair_match(sa, sb, is_anchor=(offset == 1))
-        if not ok:
-            break
-        matched_total += 1
-        sim_sum += eff_sim
-        both_tail = sa.is_tail_grammar and sb.is_tail_grammar
-        carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
-        if not both_tail or carried_same:
-            matched_stem += 1
-        if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls) or carried_same:
-            coda_locks += 1
-
-    if matched_total == 0 or matched_stem == 0:
-        return 0.0, 0, 0, 0
-
-    sa1, sb1 = seq_a[-1], seq_b[-1]
-    carried_same1 = bool(sa1.carried_stem_coda and sa1.carried_stem_coda == sb1.carried_stem_coda)
-    if sa1.coda_cls != sb1.coda_cls and not carried_same1:
-        v2 = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) if matched_total >= 2 else 0.0
-        if not (matched_total >= 3 and v2 >= 0.85) and not (matched_total == 2 and coda_locks >= 1 and v2 >= 0.85):
+    def _eval_seq(use_cross_seq: bool, cross_single: bool) -> tuple[float, int, int, int]:
+        seq_a = [s for t in tail_a for s in (t.syls_cross if use_cross_seq else t.syls_std)][-6:]
+        seq_b = [s for t in tail_b for s in (t.syls_cross if use_cross_seq else t.syls_std)][-6:]
+        k_max = min(len(seq_a), len(seq_b))
+        if k_max == 0:
             return 0.0, 0, 0, 0
 
-    avg_sim = round(sim_sum / max(1, matched_total), 4)
-    if matched_total >= 3 and (matched_stem >= 2 or (matched_stem >= 1 and coda_locks >= 1)) and avg_sim >= 0.78:
-        return avg_sim, matched_total, matched_stem, coda_locks
-    if matched_total == 2:
-        if matched_stem >= 1 and avg_sim >= 0.80 and (matched_stem >= 2 or coda_locks >= 1):
+        matched_total = 0
+        matched_stem = 0
+        coda_locks = 0
+        sim_sum = 0.0
+        for offset in range(1, k_max + 1):
+            sa, sb = seq_a[-offset], seq_b[-offset]
+            ok, eff_sim = _syl_pair_match(sa, sb, is_anchor=(offset == 1), cross_single_beat=cross_single)
+            if not ok:
+                break
+            matched_total += 1
+            sim_sum += eff_sim
+            both_tail = sa.is_tail_grammar and sb.is_tail_grammar
+            carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+            if not both_tail or carried_same:
+                matched_stem += 1
+            if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls) or carried_same:
+                coda_locks += 1
+
+        if matched_total == 0 or matched_stem == 0:
+            return 0.0, 0, 0, 0
+
+        sa1, sb1 = seq_a[-1], seq_b[-1]
+        carried_same1 = bool(sa1.carried_stem_coda and sa1.carried_stem_coda == sb1.carried_stem_coda)
+        if not _codas_compatible(sa1.coda_cls, sb1.coda_cls) and not carried_same1:
+            v2 = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) if matched_total >= 2 else 0.0
+            cross_l_bridge = cross_single and sa1.lang != sb1.lang and matched_total >= 3 and coda_locks >= 1
+            if not cross_l_bridge and not (matched_total >= 3 and v2 >= 0.85) and not (matched_total == 2 and coda_locks >= 1 and v2 >= 0.85):
+                return 0.0, 0, 0, 0
+        elif sa1.coda_cls != sb1.coda_cls and not carried_same1:
+            # 파열음 종성 호환(K/T/P): 직전 모음 강일치 요구 ('희극' <-> '희끗')
+            v2 = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) if matched_total >= 2 else 0.0
+            if matched_total < 2 or v2 < 0.85:
+                return 0.0, 0, 0, 0
+
+        avg_sim = round(sim_sum / max(1, matched_total), 4)
+        if matched_total >= 3 and (matched_stem >= 2 or (matched_stem >= 1 and coda_locks >= 1)) and avg_sim >= 0.78:
             return avg_sim, matched_total, matched_stem, coda_locks
-        v2_exact = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) >= 0.95
-        if (
-            matched_stem == 1
-            and avg_sim >= 0.95
-            and sa1.coda_cls == sb1.coda_cls
-            and v2_exact
-            and len(toks_a[-1].syls_std) <= 2
-            and len(toks_b[-1].syls_std) <= 2
+        if matched_total == 2:
+            if matched_stem >= 1 and avg_sim >= 0.80 and (matched_stem >= 2 or coda_locks >= 1):
+                return avg_sim, matched_total, matched_stem, coda_locks
+            v2_exact = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) >= 0.95
+            if (
+                matched_stem == 1
+                and avg_sim >= 0.95
+                and _codas_compatible(sa1.coda_cls, sb1.coda_cls)
+                and v2_exact
+                and len(toks_a[-1].syls_std) <= 2
+                and len(toks_b[-1].syls_std) <= 2
+            ):
+                return avg_sim, matched_total, matched_stem, coda_locks
+        if matched_total == 1 and matched_stem == 1 and avg_sim >= 0.92 and (
+            coda_locks >= 1
+            or (len(toks_a[-1].syls_std) == 1 and len(toks_b[-1].syls_std) == 1)
         ):
             return avg_sim, matched_total, matched_stem, coda_locks
-    if matched_total == 1 and matched_stem == 1 and avg_sim >= 0.92 and (
-        coda_locks >= 1
-        or (len(toks_a[-1].syls_std) == 1 and len(toks_b[-1].syls_std) == 1)
-    ):
-        return avg_sim, matched_total, matched_stem, coda_locks
-    return 0.0, 0, 0, 0
+        return 0.0, 0, 0, 0
+
+    cand_modes = [(use_cross, False)]
+    if langs_a != langs_b:
+        cand_modes.append((False, True))
+    best = (0.0, 0, 0, 0)
+    for uc, csb in cand_modes:
+        cur = _eval_seq(uc, csb)
+        if (cur[1], cur[2], cur[0]) > (best[1], best[2], best[0]):
+            best = cur
+    return best
 
 
 def _is_head_tail_mosaic_rhyme(ta: EojeolToken, tb: EojeolToken) -> bool:
@@ -1592,6 +1633,7 @@ def _compute_features_and_highlights(
 
     pair_sims: list[float] = []
     slant_hits = 0
+    line_tail_langs = [{lg for t in line_eojeols[k][-3:] for lg in t.langs} for k in range(n_lines)]
 
     for i in range(n_lines):
         for j in range(i + 1, min(n_lines, i + 4)):
@@ -1626,9 +1668,10 @@ def _compute_features_and_highlights(
                     multi_stem_hits += 1
                 if res["is_cross_lingual"]:
                     cross_pairs += 1
-            if sc >= 0.52 or ms >= 2:
-                hl_sim, _, hl_stem, _ = _score_highlight_end_pair(line_eojeols[i], line_eojeols[j])
-                if hl_sim > 0.0:
+            cross_langs = bool(line_tail_langs[i] and line_tail_langs[j] and line_tail_langs[i] != line_tail_langs[j])
+            if sc >= 0.52 or ms >= 2 or cross_langs:
+                hl_sim, hl_tot, hl_stem, _ = _score_highlight_end_pair(line_eojeols[i], line_eojeols[j])
+                if hl_sim > 0.0 and (sc >= 0.52 or ms >= 2 or (hl_sim >= 0.82 and hl_tot >= 3)):
                     hl_rank = max(sc, hl_sim)
                     eff_hl_ms = max(ms, hl_stem)
                     if hl_rank > highlight_partner_score[i]:
@@ -2105,20 +2148,22 @@ def _compute_features_and_highlights(
                 group_occurrences.setdefault(int(sp["group_id"]), []).append((idx, sp))
         norm_spans_by_line.append(clean_spans)
 
-    # 2개 이상 스팬이 연결된 유효 그룹만 채택하고 각운(end) 전부 + 상위 비각운을 합산 최대 3그룹까지 노출
-    def _group_rank_key(old_g: int) -> tuple[int, int, int, tuple[int, int]]:
-        items = group_occurrences[old_g]
-        is_non_end = 0 if any(sp.get("kind") == "end" for _, sp in items) else 1
-        sum_syl_len = sum(
+    # 2개 이상 스팬이 연결된 유효 그룹만 채택하고 각운(end) 전부 + 상위 비각운(빈 마디 강한 라임 구제 포함) 노출
+    def _group_syl_len(old_g: int) -> int:
+        return sum(
             sum(
                 len(tk.syllables)
                 for tk in line_eojeols[b_i]
                 if not (tk.end <= sp["start"] or tk.start >= sp["end"])
             )
-            for b_i, sp in items
+            for b_i, sp in group_occurrences[old_g]
         )
+
+    def _group_rank_key(old_g: int) -> tuple[int, int, int, tuple[int, int]]:
+        items = group_occurrences[old_g]
+        is_non_end = 0 if any(sp.get("kind") == "end" for _, sp in items) else 1
         first_pos = min((b_i, sp["start"]) for b_i, sp in items)
-        return (is_non_end, -sum_syl_len, -len(items), first_pos)
+        return (is_non_end, -_group_syl_len(old_g), -len(items), first_pos)
 
     valid_gids = [
         old_g for old_g, items in group_occurrences.items()
@@ -2129,6 +2174,21 @@ def _compute_features_and_highlights(
     non_end_gids = [g for g in valid_gids if g not in end_gids]
     max_groups = max(4 if n_lines >= 6 else 3, len(end_gids))
     kept_gids = end_gids + non_end_gids[: max(0, max_groups - len(end_gids))]
+    covered_bars = {b_i for g in kept_gids for b_i, _ in group_occurrences[g]}
+    rescue_cands = sorted(
+        (g for g in non_end_gids if g not in kept_gids),
+        key=lambda g: (
+            0 if len({b_i for b_i, _ in group_occurrences[g]}) >= 2 else 1,
+            -_group_syl_len(g),
+        ),
+    )
+    for g in rescue_cands:
+        if len(kept_gids) >= 5:
+            break
+        g_bars = {b_i for b_i, _ in group_occurrences[g]}
+        if g_bars and g_bars.isdisjoint(covered_bars) and _group_syl_len(g) >= 6:
+            kept_gids.append(g)
+            covered_bars |= g_bars
     kept_gids.sort(
         key=lambda old_g: (
             0 if any(sp.get("kind") == "end" for _, sp in group_occurrences[old_g]) else 1,

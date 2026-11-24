@@ -514,12 +514,39 @@ export default function RhymeChecker({ lang = 'ko' }) {
             </div>
           </div>
 
-          {/* 입력 라벨 & 빠른 샘플 버튼 */}
+          {/* 입력 라벨 & 빠른 샘플 / 지우기 버튼 */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
             <label className="control-label" style={{ marginBottom: 0 }}>
-              {isEn ? 'Lyrics Input (1 bar per line · max 8 bars)' : '가사 입력 (한 줄당 1마디 · 최대 8마디)'}
+              {isEn ? 'Lyrics Input (max 8 bars)' : '가사 입력 (최대 8마디)'}
             </label>
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center' }}>
+              {lyrics.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLyrics('');
+                    setUndoLyrics('');
+                    setError('');
+                    setTimeout(() => {
+                      if (textareaRef.current) {
+                        textareaRef.current.focus();
+                      }
+                    }, 20);
+                  }}
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    padding: '4px 9px',
+                    borderRadius: '999px',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    background: 'rgba(255,255,255,0.06)',
+                    color: '#a1a1aa',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {isEn ? 'Clear' : '지우기'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
