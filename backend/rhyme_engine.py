@@ -199,6 +199,7 @@ KR_PARTICLES: tuple[str, ...] = tuple(
             "으로부터", "로부터", "에서는", "에게는", "한테는", "에서도", "에게도",
             "으로는", "으로만", "으로도", "에서", "에게", "한테", "처럼", "만큼",
             "마다", "까지", "부터", "조차", "마저", "이랑", "이나", "으로",
+            "들의", "들이", "들을", "들은", "들에", "들도",
             "은", "는", "이", "가", "을", "를", "에", "의", "도", "만",
             "로", "와", "과", "랑", "나", "쯤", "께",
         },
@@ -1008,6 +1009,8 @@ def score_rhyme_pair(line_a: str, line_b: str) -> dict[str, Any]:
 def _syl_pair_match(sa: SyllableUnit, sb: SyllableUnit, is_anchor: bool = False) -> tuple[bool, float]:
     """두 음절의 모음·받침·연음 어간 종성을 함께 비교해 매칭 여부와 유사도를 반환한다."""
     v_sim = vowel_similarity(sa.vowel_cls, sb.vowel_cls)
+    if sa.lang == "KR" and sb.lang == "KR" and {sa.raw_jung, sb.raw_jung} == {"ㅟ", "ㅣ"}:
+        v_sim = min(v_sim, 0.72)
     reduced_a = sa.lang == "EN" and (sa.is_unstressed or sa.is_tail_grammar)
     reduced_b = sb.lang == "EN" and (sb.is_unstressed or sb.is_tail_grammar)
     if v_sim < 0.70 and reduced_a and reduced_b and sa.coda_cls == sb.coda_cls:
@@ -1360,6 +1363,12 @@ def _phrase_pair_score(
     )
     seq_a = pa.syls_cross if has_loan_or_cross else pa.syls_std
     seq_b = pb.syls_cross if has_loan_or_cross else pb.syls_std
+    if (
+        len(seq_a) >= 3
+        and len(seq_a) == len(seq_b)
+        and [s.surface for s in seq_a[:-1]] == [s.surface for s in seq_b[:-1]]
+    ):
+        return 0.0, 0, 0, 0
 
     k_max = min(len(seq_a), len(seq_b))
     matched_total = 0
@@ -1414,6 +1423,13 @@ def _phrase_pair_score(
             return 0.0, 0, 0, 0
     if pb.eidx_start < pb.eidx_end and not start_b_non_tail and not start_b_coda:
         if not (matched_total >= 3 and coda_locks >= 2):
+            return 0.0, 0, 0, 0
+
+    sa1, sb1 = seq_a[-1], seq_b[-1]
+    carried_same1 = bool(sa1.carried_stem_coda and sa1.carried_stem_coda == sb1.carried_stem_coda)
+    if sa1.coda_cls != sb1.coda_cls and not carried_same1:
+        v2 = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) if matched_total >= 2 else 0.0
+        if not (matched_total >= 3 and v2 >= 0.85) and not (matched_total == 2 and coda_locks >= 1 and v2 >= 0.85):
             return 0.0, 0, 0, 0
 
     avg_sim = round(sim_sum / max(1, matched_total), 4)
@@ -1474,15 +1490,28 @@ def _score_highlight_end_pair(
         return 0.0, 0, 0, 0
 
     sa1, sb1 = seq_a[-1], seq_b[-1]
-    if (sa1.coda_cls == "OPEN") != (sb1.coda_cls == "OPEN"):
-        if matched_total < 2 or vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) < 0.85:
+    carried_same1 = bool(sa1.carried_stem_coda and sa1.carried_stem_coda == sb1.carried_stem_coda)
+    if sa1.coda_cls != sb1.coda_cls and not carried_same1:
+        v2 = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) if matched_total >= 2 else 0.0
+        if not (matched_total >= 3 and v2 >= 0.85) and not (matched_total == 2 and coda_locks >= 1 and v2 >= 0.85):
             return 0.0, 0, 0, 0
 
     avg_sim = round(sim_sum / max(1, matched_total), 4)
     if matched_total >= 3 and (matched_stem >= 2 or (matched_stem >= 1 and coda_locks >= 1)) and avg_sim >= 0.78:
         return avg_sim, matched_total, matched_stem, coda_locks
-    if matched_total == 2 and matched_stem >= 1 and avg_sim >= 0.80 and (matched_stem >= 2 or coda_locks >= 1):
-        return avg_sim, matched_total, matched_stem, coda_locks
+    if matched_total == 2:
+        if matched_stem >= 1 and avg_sim >= 0.80 and (matched_stem >= 2 or coda_locks >= 1):
+            return avg_sim, matched_total, matched_stem, coda_locks
+        v2_exact = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) >= 0.95
+        if (
+            matched_stem == 1
+            and avg_sim >= 0.95
+            and sa1.coda_cls == sb1.coda_cls
+            and v2_exact
+            and len(toks_a[-1].syls_std) <= 2
+            and len(toks_b[-1].syls_std) <= 2
+        ):
+            return avg_sim, matched_total, matched_stem, coda_locks
     if matched_total == 1 and matched_stem == 1 and avg_sim >= 0.92 and (
         coda_locks >= 1
         or (len(toks_a[-1].syls_std) == 1 and len(toks_b[-1].syls_std) == 1)
@@ -1777,49 +1806,95 @@ def _compute_features_and_highlights(
                     {"start": pb.start, "end": pb.end, "group_id": gid_ch, "color": ch_color, "kind": kind_lbl}
                 )
 
-    # Pass B: 인접 줄 간 중간운(mid) 스팬 & 앞+끝 모자이크 라임
+    def _coda_sym_ok(tk_a: EojeolToken, tk_b: EojeolToken, m_tot_v: int, coda_locks_v: int) -> bool:
+        """중간운/내부운 끝 음절 받침 유무·종성이 어긋날 때 최소 1개 이상 잠금과 직전 모음 일치를 요구한다."""
+        sa1, sb1 = tk_a.syllables[-1], tk_b.syllables[-1]
+        carried1 = bool(sa1.carried_stem_coda and sa1.carried_stem_coda == sb1.carried_stem_coda)
+        if sa1.coda_cls == sb1.coda_cls or carried1:
+            return True
+        if coda_locks_v < 1 or sa1.is_tail_grammar != sb1.is_tail_grammar:
+            return False
+        if m_tot_v >= 2 and len(tk_a.syllables) >= 2 and len(tk_b.syllables) >= 2:
+            if vowel_similarity(tk_a.syllables[-2].vowel_cls, tk_b.syllables[-2].vowel_cls) < 0.85:
+                return False
+        return True
+
+    # Pass B: 줄 간 중간운(mid) 스팬 (인접 마디 모자이크/중간운 + 2~3마디 간 3음절 정밀 중간운)
     for i in range(n_lines - 1):
-        j = i + 1
-        if wildcard_flags[i] or wildcard_flags[j] or len(line_eojeols[i]) < 2 or len(line_eojeols[j]) < 2:
+        if wildcard_flags[i] or len(line_eojeols[i]) < 2:
             continue
         for ta in line_eojeols[i]:
             if ta.is_all_tail or _is_filler_or_repeated(i, ta) or _overlaps_existing(i, ta.start, ta.end):
                 continue
+            best_j = -1
             best_tb = None
             best_pair = (0.0, 0, 0)
-            for tb in line_eojeols[j]:
-                if tb.is_all_tail or _is_filler_or_repeated(j, tb) or _overlaps_existing(j, tb.start, tb.end):
+            for j in range(i + 1, min(n_lines, i + 4)):
+                if wildcard_flags[j] or len(line_eojeols[j]) < 2:
                     continue
-                is_mosaic = _is_head_tail_mosaic_rhyme(ta, tb)
-                if not is_mosaic and abs(ta.idx - tb.idx) > 2:
-                    continue
-                if is_mosaic and abs(ta.idx - tb.idx) > 3:
-                    continue
-                if is_mosaic:
-                    cand_tuple = (0.95, min(len(ta.syllables), len(tb.syllables)), 3)
-                    if (cand_tuple[2], cand_tuple[0], cand_tuple[1]) > (best_pair[2], best_pair[0], best_pair[1]):
-                        best_pair = cand_tuple
-                        best_tb = tb
-                else:
-                    end_ok = _syl_pair_match(ta.syllables[-1], tb.syllables[-1], is_anchor=True)[0] or (
-                        ta.syllables[-1].is_tail_grammar and tb.syllables[-1].is_tail_grammar
-                    )
-                    if not end_ok:
+                for tb in line_eojeols[j]:
+                    if tb.is_all_tail or _is_filler_or_repeated(j, tb) or _overlaps_existing(j, tb.start, tb.end):
                         continue
-                    sc, m_tot, m_stem = _eojeol_pair_score(ta, tb)
-                    cov = m_tot / max(1, len(ta.syllables), len(tb.syllables))
-                    if m_stem >= 2 and sc >= 0.88 and cov >= 0.60:
-                        if (m_stem, sc, m_tot) > (best_pair[2], best_pair[0], best_pair[1]):
-                            best_pair = (sc, m_tot, m_stem)
+                    is_mosaic = (j == i + 1) and _is_head_tail_mosaic_rhyme(ta, tb)
+                    if j > i + 1:
+                        # 원거리 줄 간 중간운은 3음절 이상 정밀 일치만 허용
+                        if abs(ta.idx - tb.idx) > 2:
+                            continue
+                        end_ok = _syl_pair_match(ta.syllables[-1], tb.syllables[-1], is_anchor=True)[0] or (
+                            ta.syllables[-1].is_tail_grammar and tb.syllables[-1].is_tail_grammar
+                        )
+                        if not end_ok:
+                            continue
+                        sc, m_tot, m_stem = _eojeol_pair_score(ta, tb)
+                        cov = m_tot / max(1, len(ta.syllables), len(tb.syllables))
+                        c_locks = sum(
+                            1
+                            for sa, sb in zip(ta.syllables[-m_tot:], tb.syllables[-m_tot:])
+                            if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls)
+                            or (sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+                        )
+                        if m_tot >= 3 and m_stem >= 2 and sc >= 0.92 and cov >= 0.75 and _coda_sym_ok(ta, tb, m_tot, c_locks):
+                            if (m_stem, sc, m_tot) > (best_pair[2], best_pair[0], best_pair[1]):
+                                best_pair = (sc, m_tot, m_stem)
+                                best_tb = tb
+                                best_j = j
+                    elif is_mosaic:
+                        if abs(ta.idx - tb.idx) > 3:
+                            continue
+                        cand_tuple = (0.95, min(len(ta.syllables), len(tb.syllables)), 3)
+                        if (cand_tuple[2], cand_tuple[0], cand_tuple[1]) > (best_pair[2], best_pair[0], best_pair[1]):
+                            best_pair = cand_tuple
                             best_tb = tb
-            if best_tb is not None:
+                            best_j = j
+                    else:
+                        if abs(ta.idx - tb.idx) > 2:
+                            continue
+                        end_ok = _syl_pair_match(ta.syllables[-1], tb.syllables[-1], is_anchor=True)[0] or (
+                            ta.syllables[-1].is_tail_grammar and tb.syllables[-1].is_tail_grammar
+                        )
+                        if not end_ok:
+                            continue
+                        sc, m_tot, m_stem = _eojeol_pair_score(ta, tb)
+                        cov = m_tot / max(1, len(ta.syllables), len(tb.syllables))
+                        c_locks = sum(
+                            1
+                            for sa, sb in zip(ta.syllables[-m_tot:], tb.syllables[-m_tot:])
+                            if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls)
+                            or (sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+                        )
+                        if m_stem >= 2 and sc >= 0.88 and cov >= 0.60 and _coda_sym_ok(ta, tb, m_tot, c_locks):
+                            if (m_stem, sc, m_tot) > (best_pair[2], best_pair[0], best_pair[1]):
+                                best_pair = (sc, m_tot, m_stem)
+                                best_tb = tb
+                                best_j = j
+            if best_tb is not None and best_j >= 0:
                 gid_mid = next_gid
                 next_gid += 1
                 mid_color = RHYME_PALETTE[gid_mid % len(RHYME_PALETTE)]
                 raw_spans_by_line[i].append(
                     {"start": ta.start, "end": ta.end, "group_id": gid_mid, "color": mid_color, "kind": "mid"}
                 )
-                raw_spans_by_line[j].append(
+                raw_spans_by_line[best_j].append(
                     {"start": best_tb.start, "end": best_tb.end, "group_id": gid_mid, "color": mid_color, "kind": "mid"}
                 )
 
@@ -1895,6 +1970,13 @@ def _compute_features_and_highlights(
             for b_i in range(a_i + 1, min(len(toks), a_i + 5)):
                 if toks[b_i].is_all_tail or _is_filler_or_repeated(idx, toks[b_i]):
                     continue
+                if _is_head_tail_mosaic_rhyme(toks[a_i], toks[b_i]):
+                    overlaps_end_a = any(not (toks[a_i].end <= esp["start"] or toks[a_i].start >= esp["end"]) for esp in end_spans_here)
+                    overlaps_end_b = any(not (toks[b_i].end <= esp["start"] or toks[b_i].start >= esp["end"]) for esp in end_spans_here)
+                    if not overlaps_end_a and not overlaps_end_b:
+                        intra_adj[a_i].append(b_i)
+                        intra_adj[b_i].append(a_i)
+                        continue
                 sc, m_tot, m_stem = _eojeol_pair_score(toks[a_i], toks[b_i])
                 max_len = max(len(toks[a_i].syllables), len(toks[b_i].syllables))
                 if toks[a_i].langs != toks[b_i].langs and max_len >= 4 and m_tot < 3:
@@ -1924,7 +2006,7 @@ def _compute_features_and_highlights(
                     and last_coda_locks == 0
                     and (toks[a_i].syllables[-1].is_tail_grammar or toks[b_i].syllables[-1].is_tail_grammar)
                 )
-                if ok_intra and not asym_tail_open:
+                if ok_intra and not asym_tail_open and _coda_sym_ok(toks[a_i], toks[b_i], m_tot, last_coda_locks):
                     if (
                         _inside_end_span_allow(toks[a_i], sc, m_tot, toks[b_i])
                         and _inside_end_span_allow(toks[b_i], sc, m_tot, toks[a_i])
@@ -2676,9 +2758,9 @@ def analyze_rhyme_payload(
     wildcard_flags: list[bool] = []
     eval_lines: list[str] = []
     for ln in active_raw:
-        has_q = bool(re.search(r"\?\s*$", ln))
+        has_q = bool(re.search(r"(?:^|\s)\?+\s*$", ln))
         wildcard_flags.append(has_q)
-        stripped = re.sub(r"\?\s*$", "", ln).strip()
+        stripped = re.sub(r"(?:^|\s)\?+\s*$", "", ln).strip() if has_q else ln.strip()
         eval_lines.append(stripped if stripped else "음")
 
     computed = _compute_features_and_highlights(active_raw, eval_lines, wildcard_flags, bundle["emb_map"], lang=lang)
