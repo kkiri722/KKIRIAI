@@ -160,13 +160,15 @@ function renderHighlightedBar(text, spans, showBadges = true) {
         <span
           key={`hi_${idx}`}
           style={{
-            background: `${sp.color}2b`,
+            background: `${sp.color}22`,
             color: '#ffffff',
-            borderBottom: `2px solid ${sp.color}`,
-            borderRadius: '3px',
+            borderBottom: `1.5px solid ${sp.color}cc`,
+            borderRadius: '4px',
             margin: 0,
-            padding: '0 1px',
-            fontWeight: 800,
+            padding: '1px 3px',
+            fontWeight: 750,
+            boxDecorationBreak: 'clone',
+            WebkitBoxDecorationBreak: 'clone',
           }}
         >
           {showBadges && sp.groupLabel ? (
@@ -236,7 +238,7 @@ export default function RhymeChecker({ lang = 'ko' }) {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [selectedBarIdx, setSelectedBarIdx] = useState(0);
-  const [showGroupBadges, setShowGroupBadges] = useState(true);
+  const [showGroupBadges, setShowGroupBadges] = useState(false);
 
   const parsedLines = useMemo(
     () => lyrics.split(/\r?\n/).map((ln) => ln.trim()).filter(Boolean),
@@ -804,7 +806,7 @@ export default function RhymeChecker({ lang = 'ko' }) {
       </div>
 
       {/* 2-1. 최상단: 라임 설계도 · 형광펜 맵 & 살릴 포인트("아!") */}
-      <div className="glass-panel" style={{ padding: '16px 18px', borderRadius: '14px', border: '1px solid rgba(255,255,255,0.12)' }}>
+      <div className="glass-panel" style={{ padding: '14px 16px', borderRadius: '14px', border: '1px solid rgba(255,255,255,0.1)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
           <div style={{ fontSize: '13.5px', fontWeight: 900, color: '#ffffff' }}>
             {isEn ? 'Rhyme Blueprint & Color Map' : '라임 설계도 & 형광펜 맵'}
@@ -818,17 +820,17 @@ export default function RhymeChecker({ lang = 'ko' }) {
                 fontWeight: 800,
                 padding: '3px 9px',
                 borderRadius: '999px',
-                border: showGroupBadges ? '1px solid rgba(30,215,96,0.45)' : '1px solid rgba(255,255,255,0.14)',
-                background: showGroupBadges ? 'rgba(30,215,96,0.12)' : 'rgba(255,255,255,0.04)',
+                border: showGroupBadges ? '1px solid rgba(30,215,96,0.45)' : '1px solid rgba(255,255,255,0.12)',
+                background: showGroupBadges ? 'rgba(30,215,96,0.12)' : 'rgba(255,255,255,0.035)',
                 color: showGroupBadges ? '#1ed760' : '#a1a1aa',
                 cursor: 'pointer',
               }}
             >
               {isEn
                 ? `A·B Badges ${showGroupBadges ? 'ON' : 'OFF'}`
-                : `A·B 라임 배지 ${showGroupBadges ? 'ON' : 'OFF'}`}
+                : `A·B 배지 ${showGroupBadges ? 'ON' : 'OFF'}`}
             </button>
-            <span style={{ fontSize: '11px', color: '#a1a1aa' }}>
+            <span style={{ fontSize: '11px', color: '#71717a' }}>
               {isEn
                 ? 'Tap a bar to edit below'
                 : '마디 클릭 시 아래에서 바로 수정'}
@@ -836,35 +838,29 @@ export default function RhymeChecker({ lang = 'ko' }) {
           </div>
         </div>
 
-        {/* 점수 없는 스타일 & 가사 인용 플로우 코멘트 배너 */}
+        {/* 점수 없는 스타일 & 가사 인용 플로우 코멘트 스트립 */}
         <div
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            flexWrap: 'wrap',
-            padding: '10px 12px',
-            borderRadius: '10px',
-            background: 'rgba(30,215,96,0.08)',
-            border: '1px solid rgba(30,215,96,0.26)',
+            padding: '8px 11px',
+            borderRadius: '8px',
+            background: 'rgba(255,255,255,0.03)',
+            borderLeft: '2.5px solid #1ed760',
             marginBottom: '10px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '3px',
           }}
         >
           <span
             style={{
               fontSize: '11.5px',
               fontWeight: 900,
-              padding: '3px 10px',
-              borderRadius: '999px',
-              background: 'rgba(30,215,96,0.16)',
-              border: '1px solid rgba(30,215,96,0.42)',
               color: '#1ed760',
-              flexShrink: 0,
             }}
           >
             {result?.rhyme_style || (isEn ? 'Narrative Groove Flow' : '서사 · 리듬 중심 플로우')}
           </span>
-          <span style={{ fontSize: '12px', fontWeight: 650, color: '#e4e4e7', lineHeight: 1.48, flex: 1, minWidth: '200px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 550, color: '#d4d4d8', lineHeight: 1.45 }}>
             {result?.rhyme_comment ||
               (isEn
                 ? 'Your rhyme layout and bar cadence are mapped below — tap any bar to explore matching words.'
@@ -872,9 +868,9 @@ export default function RhymeChecker({ lang = 'ko' }) {
           </span>
         </div>
 
-        {/* 라임 그룹 모음 설계도 칩 ([A · ㅏ-ㅕ-ㅣ] 자격이 됐어 ↔ 가격이 세서) */}
+        {/* 라임 그룹 모음 설계도 칩 ([ㅏ-ㅕ-ㅣ] 자격이 됐어 · 가격이 세서) */}
         {Array.isArray(result.rhyme_groups) && result.rhyme_groups.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '10px' }}>
             {result.rhyme_groups.map((grp) => (
               <div
                 key={grp.group_id}
@@ -883,29 +879,38 @@ export default function RhymeChecker({ lang = 'ko' }) {
                   alignItems: 'center',
                   gap: '6px',
                   fontSize: '11px',
-                  padding: '4px 9px',
+                  padding: '3px 8px',
                   borderRadius: '999px',
-                  background: `${grp.color}16`,
-                  border: `1px solid ${grp.color}4d`,
+                  background: 'rgba(255,255,255,0.035)',
+                  border: '1px solid rgba(255,255,255,0.08)',
                   color: '#f4f4f5',
                 }}
               >
-                <strong style={{ color: grp.color, fontWeight: 950 }}>
-                  {grp.label}{grp.vowel_pattern ? ` · [${grp.vowel_pattern}]` : ''}
+                <span
+                  style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    background: grp.color,
+                    flexShrink: 0,
+                  }}
+                />
+                <strong style={{ color: grp.color, fontWeight: 850 }}>
+                  {showGroupBadges ? `${grp.label} · ` : ''}
+                  {grp.vowel_pattern ? `[${grp.vowel_pattern}]` : ''}
                 </strong>
                 <span style={{ color: '#d4d4d8' }}>
-                  {(grp.examples || []).slice(0, 2).join(' ↔ ')}
+                  {(grp.examples || []).slice(0, 2).join(' · ')}
                 </span>
               </div>
             ))}
           </div>
         )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
           {(result.bars || []).map((bar) => {
             const isSelected = selectedBarIdx === bar.line_index;
             const isCliche = bar.bar_warning === 'cliche' || bar.bar_warning === 'self_rhyme';
-            const hasSpot = (result.upgrade_spots || []).some((sp) => sp.bar_index === bar.line_index);
 
             return (
               <button
@@ -918,30 +923,31 @@ export default function RhymeChecker({ lang = 'ko' }) {
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  gap: '10px',
-                  padding: '10px 12px',
-                  borderRadius: '11px',
+                  gap: '8px',
+                  padding: '9px 11px',
+                  borderRadius: '10px',
                   cursor: 'pointer',
                   background: isSelected
-                    ? 'rgba(30,215,96,0.10)'
-                    : 'rgba(255,255,255,0.03)',
+                    ? 'rgba(30,215,96,0.08)'
+                    : 'rgba(255,255,255,0.02)',
                   border: isSelected
-                    ? '1.5px solid rgba(30,215,96,0.6)'
+                    ? '1px solid rgba(30,215,96,0.55)'
                     : bar.has_wildcard
-                      ? '1px dashed rgba(244,114,182,0.55)'
-                      : '1px solid rgba(255,255,255,0.08)',
+                      ? '1px dashed rgba(244,114,182,0.5)'
+                      : '1px solid rgba(255,255,255,0.06)',
                   color: '#f4f4f5',
                   transition: 'all 0.14s ease',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0, flex: 1 }}>
                   <span
                     style={{
                       fontSize: '10.5px',
-                      fontWeight: 900,
+                      fontWeight: 850,
                       color: bar.group_color || '#71717a',
-                      minWidth: '20px',
+                      minWidth: '18px',
                       flexShrink: 0,
+                      fontVariantNumeric: 'tabular-nums',
                     }}
                   >
                     {String(bar.line_index + 1).padStart(2, '0')}
@@ -953,29 +959,21 @@ export default function RhymeChecker({ lang = 'ko' }) {
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                   {bar.has_wildcard && (
-                    <span style={{ fontSize: '10px', fontWeight: 900, padding: '2px 7px', borderRadius: '999px', background: 'rgba(244,114,182,0.18)', color: '#f9a8d4', border: '1px solid rgba(244,114,182,0.45)' }}>
+                    <span style={{ fontSize: '9.5px', fontWeight: 800, padding: '1px 6px', borderRadius: '999px', background: 'rgba(244,114,182,0.16)', color: '#f9a8d4' }}>
                       {isEn ? '? Pick' : '? 단어추천'}
                     </span>
                   )}
                   {isCliche && !bar.has_wildcard && (
-                    <span style={{ fontSize: '10px', fontWeight: 900, padding: '2px 7px', borderRadius: '999px', background: 'rgba(244,114,182,0.16)', color: '#f9a8d4', border: '1px solid rgba(244,114,182,0.4)' }}>
+                    <span style={{ fontSize: '9.5px', fontWeight: 800, padding: '1px 6px', borderRadius: '999px', background: 'rgba(244,114,182,0.14)', color: '#f9a8d4' }}>
                       {bar.bar_warning === 'self_rhyme' ? (isEn ? 'Repeat' : '동일어반복') : (isEn ? 'Tail Only' : '어미반복')}
-                    </span>
-                  )}
-                  {!bar.has_wildcard && !isCliche && hasSpot && (
-                    <span style={{ fontSize: '10px', fontWeight: 800, padding: '2px 7px', borderRadius: '999px', background: 'rgba(56,189,248,0.14)', color: '#7dd3fc', border: '1px solid rgba(56,189,248,0.35)' }}>
-                      {isEn ? 'Idea' : '포인트'}
                     </span>
                   )}
                   <span
                     style={{
-                      fontSize: '10.5px',
-                      fontWeight: 850,
-                      padding: '3px 8px',
-                      borderRadius: '999px',
-                      background: 'rgba(0,0,0,0.4)',
-                      border: '1px solid rgba(255,255,255,0.12)',
-                      color: '#d4d4d8',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#71717a',
+                      fontVariantNumeric: 'tabular-nums',
                     }}
                   >
                     {bar.syllable_count}{isEn ? ' syl' : '음절'}
@@ -990,14 +988,14 @@ export default function RhymeChecker({ lang = 'ko' }) {
         {Array.isArray(result.upgrade_spots) && result.upgrade_spots.length > 0 && (
           <div
             style={{
-              marginTop: '11px',
-              padding: '11px 13px',
-              borderRadius: '11px',
-              background: 'rgba(56,189,248,0.07)',
-              border: '1px solid rgba(56,189,248,0.28)',
+              marginTop: '10px',
+              padding: '10px 12px',
+              borderRadius: '10px',
+              background: 'rgba(255,255,255,0.025)',
+              border: '1px solid rgba(56,189,248,0.2)',
               display: 'flex',
               flexDirection: 'column',
-              gap: '8px',
+              gap: '7px',
             }}
           >
             <div style={{ fontSize: '12px', fontWeight: 900, color: '#7dd3fc' }}>

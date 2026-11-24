@@ -979,7 +979,7 @@ def score_rhyme_pair(line_a: str, line_b: str) -> dict[str, Any]:
     return best
 
 
-def _syl_pair_match(sa: SyllableUnit, sb: SyllableUnit) -> tuple[bool, float]:
+def _syl_pair_match(sa: SyllableUnit, sb: SyllableUnit, is_anchor: bool = False) -> tuple[bool, float]:
     """두 음절의 모음·받침·연음 어간 종성을 함께 비교해 매칭 여부와 유사도를 반환한다."""
     v_sim = vowel_similarity(sa.vowel_cls, sb.vowel_cls)
     reduced_a = sa.lang == "EN" and (sa.is_unstressed or sa.is_tail_grammar)
@@ -990,6 +990,8 @@ def _syl_pair_match(sa: SyllableUnit, sb: SyllableUnit) -> tuple[bool, float]:
     coda_same = sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls
     carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
     eff_sim = min(1.0, v_sim + (0.18 if coda_same else 0.0) + (0.22 if carried_same else 0.0))
+    if is_anchor:
+        return v_sim >= 0.85, eff_sim
     matched = v_sim >= 0.70 or (eff_sim >= 0.60 and (coda_same or carried_same))
     return matched, eff_sim
 
@@ -1020,7 +1022,7 @@ def _eval_eojeol_seq_pair(seq_a: list[SyllableUnit], seq_b: list[SyllableUnit]) 
 
     for offset in range(1, k_max + 1):
         sa, sb = seq_a[-offset], seq_b[-offset]
-        ok, eff_sim = _syl_pair_match(sa, sb)
+        ok, eff_sim = _syl_pair_match(sa, sb, is_anchor=(offset == 1))
         if not ok:
             if offset == 1 or gap_budget <= 0 or consec_miss > 0:
                 break
@@ -1126,7 +1128,7 @@ def _extract_interline_end_span(
     for offset in range(1, k_max + 1):
         eidx_a, sa = flat_a[-offset]
         _, sb = flat_b[-offset]
-        ok, _ = _syl_pair_match(sa, sb)
+        ok, _ = _syl_pair_match(sa, sb, is_anchor=(offset == 1))
         if not ok:
             if offset == 1 or gap_budget <= 0 or consec_miss > 0:
                 break
@@ -1340,10 +1342,14 @@ def _phrase_pair_score(
     sim_sum = 0.0
     touched_a: set[int] = set()
     touched_b: set[int] = set()
+    start_a_non_tail = False
+    start_a_coda = False
+    start_b_non_tail = False
+    start_b_coda = False
 
     for offset in range(1, k_max + 1):
         sa, sb = seq_a[-offset], seq_b[-offset]
-        ok, eff_sim = _syl_pair_match(sa, sb)
+        ok, eff_sim = _syl_pair_match(sa, sb, is_anchor=(offset == 1))
         if not ok:
             break
         matched_total += 1
@@ -1352,10 +1358,21 @@ def _phrase_pair_score(
         touched_b.add(sb.word_idx)
         both_tail = sa.is_tail_grammar and sb.is_tail_grammar
         carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+        coda_locked = (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls) or carried_same
         if not both_tail or carried_same:
             matched_stem += 1
-        if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls) or carried_same:
+        if coda_locked:
             coda_locks += 1
+        if sa.word_idx == pa.eidx_start:
+            if not sa.is_tail_grammar or carried_same:
+                start_a_non_tail = True
+            if coda_locked:
+                start_a_coda = True
+        if sb.word_idx == pb.eidx_start:
+            if not sb.is_tail_grammar or carried_same:
+                start_b_non_tail = True
+            if coda_locked:
+                start_b_coda = True
 
     # 시작 어절까지 실제로 음운 매칭에 참여했을 때만 해당 구문 길이 인정 (쓸데없는 앞단어 팽창 방지)
     if pa.eidx_start not in touched_a or pb.eidx_start not in touched_b:
@@ -1364,11 +1381,23 @@ def _phrase_pair_score(
         return 0.0, 0, 0, 0
     if same_last_tok and matched_total <= len(toks_a[pa.eidx_end].syllables):
         return 0.0, 0, 0, 0
+    if matched_total == 2 and (len(seq_a) > 3 or len(seq_b) > 3):
+        return 0.0, 0, 0, 0
+    if pa.eidx_start < pa.eidx_end and not start_a_non_tail and not start_a_coda:
+        if not (matched_total >= 3 and coda_locks >= 2):
+            return 0.0, 0, 0, 0
+    if pb.eidx_start < pb.eidx_end and not start_b_non_tail and not start_b_coda:
+        if not (matched_total >= 3 and coda_locks >= 2):
+            return 0.0, 0, 0, 0
 
     avg_sim = round(sim_sum / max(1, matched_total), 4)
-    if matched_total >= 3 and matched_stem >= 2 and avg_sim >= 0.72:
+    coverage = matched_total / max(1, len(seq_a), len(seq_b))
+    if matched_total >= 3 and matched_stem >= 2 and avg_sim >= 0.78 and (coda_locks >= 2 or coverage >= 0.60):
         return avg_sim, matched_total, matched_stem, coda_locks
-    if matched_total >= 2 and matched_stem >= 2 and avg_sim >= 0.78 and (coda_locks >= 1 or avg_sim >= 0.90):
+    if matched_total == 2 and matched_stem >= 2 and (
+        (avg_sim >= 0.80 and coda_locks >= 2)
+        or (avg_sim >= 0.92 and len(seq_a) <= 2 and len(seq_b) <= 2)
+    ):
         return avg_sim, matched_total, matched_stem, coda_locks
     return 0.0, 0, 0, 0
 
@@ -1397,9 +1426,13 @@ def _compute_features_and_highlights(
     best_partner_score = [0.0] * n_lines
     best_partner_stem = [0] * n_lines
     best_partner_idx = [-1] * n_lines
+    highlight_partner_score = [0.0] * n_lines
+    highlight_partner_stem = [0] * n_lines
+    highlight_partner_idx = [-1] * n_lines
     bar_cliche_hits = [False] * n_lines
     bar_self_hits = [False] * n_lines
     rhyme_adj: dict[int, list[int]] = {i: [] for i in range(n_lines)}
+    highlight_adj: dict[int, list[int]] = {i: [] for i in range(n_lines)}
 
     # 32차원 임베딩 말미 벡터 준비
     line_vecs: list[np.ndarray | None] = []
@@ -1450,6 +1483,17 @@ def _compute_features_and_highlights(
                     multi_stem_hits += 1
                 if res["is_cross_lingual"]:
                     cross_pairs += 1
+            if sc >= 0.52 or ms >= 2:
+                if sc > highlight_partner_score[i]:
+                    highlight_partner_score[i] = sc
+                    highlight_partner_idx[i] = j
+                if sc > highlight_partner_score[j]:
+                    highlight_partner_score[j] = sc
+                    highlight_partner_idx[j] = i
+                highlight_partner_stem[i] = max(highlight_partner_stem[i], ms)
+                highlight_partner_stem[j] = max(highlight_partner_stem[j], ms)
+                highlight_adj[i].append(j)
+                highlight_adj[j].append(i)
 
             if res["is_cliche_tail_echo"] or res["is_self_rhyme"] or ms == 0:
                 pair_sims.append(0.0)
@@ -1507,12 +1551,12 @@ def _compute_features_and_highlights(
     line_group_ids = [-1] * n_lines
     gid = 0
     for i in range(n_lines):
-        if line_group_ids[i] == -1 and rhyme_adj[i]:
+        if line_group_ids[i] == -1 and highlight_adj[i]:
             stack = [i]
             line_group_ids[i] = gid
             while stack:
                 cur = stack.pop()
-                for nxt in rhyme_adj[cur]:
+                for nxt in highlight_adj[cur]:
                     if line_group_ids[nxt] == -1:
                         line_group_ids[nxt] = gid
                         stack.append(nxt)
@@ -1544,7 +1588,7 @@ def _compute_features_and_highlights(
     # Pass A: 줄 간 각운(end) 스팬
     for idx in range(n_lines):
         g = line_group_ids[idx]
-        partner = best_partner_idx[idx]
+        partner = highlight_partner_idx[idx]
         if wildcard_flags[idx] or g < 0 or partner < 0:
             continue
         color = RHYME_PALETTE[g % len(RHYME_PALETTE)]
@@ -1553,7 +1597,7 @@ def _compute_features_and_highlights(
             line_eojeols[partner],
             group_id=g,
             color=color,
-            matched_stem_syllables=best_partner_stem[idx],
+            matched_stem_syllables=highlight_partner_stem[idx],
         )
         if end_span is not None and end_span["end"] > end_span["start"]:
             # 반복 조사/부사 어절(예: '위를')이 앞쪽에 함께 묶인 경우 끝 어절만 깔끔하게 유지
@@ -1568,86 +1612,85 @@ def _compute_features_and_highlights(
 
     # Pass A2: 띄어쓰기 초월 구문(1~3어절) & 인접 마디 꼬리물기(chain) 라임 스팬
     line_phrases = [_build_phrase_windows(line_eojeols[i], raw_lines[i]) for i in range(n_lines)]
-    for i in range(n_lines):
-        if wildcard_flags[i] or not line_phrases[i]:
+    for i in range(n_lines - 1):
+        j = i + 1
+        if wildcard_flags[i] or wildcard_flags[j] or not line_phrases[i] or not line_phrases[j]:
             continue
-        for j in range(i + 1, min(n_lines, i + 3)):
-            if wildcard_flags[j] or not line_phrases[j]:
-                continue
-            cands: list[tuple[tuple[int, int, int, float], PhraseWindow, PhraseWindow]] = []
-            for pa in line_phrases[i]:
-                for pb in line_phrases[j]:
-                    is_multi = (pa.eidx_end > pa.eidx_start) or (pb.eidx_end > pb.eidx_start)
-                    near_end = (pa.eidx_end >= len(line_eojeols[i]) - 1) or (pb.eidx_end >= len(line_eojeols[j]) - 1)
-                    if j != i + 1 and abs(pa.eidx_start - pb.eidx_start) > 3 and not near_end:
-                        continue
-                    avg_sim, m_tot, m_stem, coda_locks = _phrase_pair_score(
-                        pa, pb, line_eojeols[i], line_eojeols[j]
-                    )
-                    if avg_sim > 0.0 and (is_multi or (j == i + 1 and m_tot >= 2 and m_stem >= 2)):
-                        cands.append(((m_tot, m_stem, coda_locks, avg_sim), pa, pb))
-            cands.sort(key=lambda x: x[0], reverse=True)
-            for _, pa, pb in cands:
-                sp_a = _find_overlapping_span(i, pa.start, pa.end)
-                sp_b = _find_overlapping_span(j, pb.start, pb.end)
-                if sp_a is not None and sp_b is not None:
+        cands: list[tuple[tuple[int, int, int, float], PhraseWindow, PhraseWindow]] = []
+        for pa in line_phrases[i]:
+            for pb in line_phrases[j]:
+                is_multi = (pa.eidx_end > pa.eidx_start) or (pb.eidx_end > pb.eidx_start)
+                avg_sim, m_tot, m_stem, coda_locks = _phrase_pair_score(
+                    pa, pb, line_eojeols[i], line_eojeols[j]
+                )
+                if avg_sim <= 0.0:
                     continue
-                if sp_a is not None:
-                    if not (pa.start == sp_a["start"] and pa.end == sp_a["end"]):
-                        continue
-                    raw_spans_by_line[j].append(
-                        {"start": pb.start, "end": pb.end, "group_id": sp_a["group_id"], "color": sp_a["color"], "kind": "chain"}
-                    )
-                elif sp_b is not None:
-                    if not (pb.start == sp_b["start"] and pb.end == sp_b["end"]):
-                        continue
-                    raw_spans_by_line[i].append(
-                        {"start": pa.start, "end": pa.end, "group_id": sp_b["group_id"], "color": sp_b["color"], "kind": "chain"}
-                    )
-                else:
-                    gid_ch = next_gid
-                    next_gid += 1
-                    ch_color = RHYME_PALETTE[gid_ch % len(RHYME_PALETTE)]
-                    kind_lbl = "chain" if (pa.eidx_end >= len(line_eojeols[i]) - 1 or pb.eidx_end >= len(line_eojeols[j]) - 1) else "mid"
-                    raw_spans_by_line[i].append(
-                        {"start": pa.start, "end": pa.end, "group_id": gid_ch, "color": ch_color, "kind": kind_lbl}
-                    )
-                    raw_spans_by_line[j].append(
-                        {"start": pb.start, "end": pb.end, "group_id": gid_ch, "color": ch_color, "kind": kind_lbl}
-                    )
+                if not is_multi and m_tot < 3:
+                    continue
+                if not is_multi and (len(pa.syls_std) >= 4 or len(pb.syls_std) >= 4) and m_stem < 3:
+                    continue
+                cands.append(((m_tot, m_stem, coda_locks, avg_sim), pa, pb))
+        cands.sort(key=lambda x: x[0], reverse=True)
+        for _, pa, pb in cands:
+            sp_a = _find_overlapping_span(i, pa.start, pa.end)
+            sp_b = _find_overlapping_span(j, pb.start, pb.end)
+            if sp_a is not None and sp_b is not None:
+                continue
+            if sp_a is not None:
+                if not (pa.start == sp_a["start"] and pa.end == sp_a["end"]):
+                    continue
+                raw_spans_by_line[j].append(
+                    {"start": pb.start, "end": pb.end, "group_id": sp_a["group_id"], "color": sp_a["color"], "kind": "chain"}
+                )
+            elif sp_b is not None:
+                if not (pb.start == sp_b["start"] and pb.end == sp_b["end"]):
+                    continue
+                raw_spans_by_line[i].append(
+                    {"start": pa.start, "end": pa.end, "group_id": sp_b["group_id"], "color": sp_b["color"], "kind": "chain"}
+                )
+            else:
+                gid_ch = next_gid
+                next_gid += 1
+                ch_color = RHYME_PALETTE[gid_ch % len(RHYME_PALETTE)]
+                kind_lbl = "chain" if (pa.eidx_end >= len(line_eojeols[i]) - 1 or pb.eidx_end >= len(line_eojeols[j]) - 1) else "mid"
+                raw_spans_by_line[i].append(
+                    {"start": pa.start, "end": pa.end, "group_id": gid_ch, "color": ch_color, "kind": kind_lbl}
+                )
+                raw_spans_by_line[j].append(
+                    {"start": pb.start, "end": pb.end, "group_id": gid_ch, "color": ch_color, "kind": kind_lbl}
+                )
 
-    # Pass B: 줄 간 중간운(mid) 스팬
-    for i in range(n_lines):
-        if wildcard_flags[i] or len(line_eojeols[i]) < 2:
+    # Pass B: 인접 줄 간 중간운(mid) 스팬
+    for i in range(n_lines - 1):
+        j = i + 1
+        if wildcard_flags[i] or wildcard_flags[j] or len(line_eojeols[i]) < 2 or len(line_eojeols[j]) < 2:
             continue
-        for j in range(i + 1, min(n_lines, i + 3)):
-            if wildcard_flags[j] or len(line_eojeols[j]) < 2:
+        for ta in line_eojeols[i]:
+            if ta.is_all_tail or _is_filler_or_repeated(i, ta) or _overlaps_existing(i, ta.start, ta.end):
                 continue
-            for ta in line_eojeols[i]:
-                if ta.is_all_tail or _is_filler_or_repeated(i, ta) or _overlaps_existing(i, ta.start, ta.end):
+            best_tb = None
+            best_pair = (0.0, 0, 0)
+            for tb in line_eojeols[j]:
+                if tb.is_all_tail or _is_filler_or_repeated(j, tb) or _overlaps_existing(j, tb.start, tb.end):
                     continue
-                best_tb = None
-                best_pair = (0.0, 0, 0)
-                for tb in line_eojeols[j]:
-                    if tb.is_all_tail or _is_filler_or_repeated(j, tb) or _overlaps_existing(j, tb.start, tb.end):
-                        continue
-                    if abs(ta.idx - tb.idx) > 2:
-                        continue
-                    sc, m_tot, m_stem = _eojeol_pair_score(ta, tb)
-                    if (m_stem >= 2 and sc >= 0.80) or (m_tot >= 2 and m_stem >= 1 and sc >= 0.88):
-                        if (m_stem, sc, m_tot) > (best_pair[2], best_pair[0], best_pair[1]):
-                            best_pair = (sc, m_tot, m_stem)
-                            best_tb = tb
-                if best_tb is not None:
-                    gid_mid = next_gid
-                    next_gid += 1
-                    mid_color = RHYME_PALETTE[gid_mid % len(RHYME_PALETTE)]
-                    raw_spans_by_line[i].append(
-                        {"start": ta.start, "end": ta.end, "group_id": gid_mid, "color": mid_color, "kind": "mid"}
-                    )
-                    raw_spans_by_line[j].append(
-                        {"start": best_tb.start, "end": best_tb.end, "group_id": gid_mid, "color": mid_color, "kind": "mid"}
-                    )
+                if abs(ta.idx - tb.idx) > 2:
+                    continue
+                sc, m_tot, m_stem = _eojeol_pair_score(ta, tb)
+                cov = m_tot / max(1, len(ta.syllables), len(tb.syllables))
+                if m_stem >= 2 and sc >= 0.88 and cov >= 0.60:
+                    if (m_stem, sc, m_tot) > (best_pair[2], best_pair[0], best_pair[1]):
+                        best_pair = (sc, m_tot, m_stem)
+                        best_tb = tb
+            if best_tb is not None:
+                gid_mid = next_gid
+                next_gid += 1
+                mid_color = RHYME_PALETTE[gid_mid % len(RHYME_PALETTE)]
+                raw_spans_by_line[i].append(
+                    {"start": ta.start, "end": ta.end, "group_id": gid_mid, "color": mid_color, "kind": "mid"}
+                )
+                raw_spans_by_line[j].append(
+                    {"start": best_tb.start, "end": best_tb.end, "group_id": gid_mid, "color": mid_color, "kind": "mid"}
+                )
 
     # Pass C: 한 줄 내 구문(2~3어절) + 단일 어절 연속/내부 라임(internal) 스팬
     intra_rhyme_pairs = 0
@@ -1698,12 +1741,18 @@ def _compute_features_and_highlights(
 
         end_spans_here = [sp for sp in raw_spans_by_line[idx] if sp.get("kind") == "end"]
 
-        def _inside_end_span_allow(tk: EojeolToken, sc_val: float, m_stem_val: int) -> bool:
-            """기존 각운 스팬과 겹칠 때는 각운의 마지막 핵심 어절과 맞물릴 때만 같은 그룹으로 병합."""
+        def _inside_end_span_allow(tk: EojeolToken, sc_val: float, m_tot_val: int, partner: EojeolToken) -> bool:
+            """기존 각운 스팬과 겹칠 때는 각운의 마지막 핵심 어절과 2음절 이상+모음결이 맞물릴 때만 같은 그룹으로 병합."""
             for esp in end_spans_here:
                 if not (tk.end <= esp["start"] or tk.start >= esp["end"]):
                     cov = [t for t in toks if not (t.end <= esp["start"] or t.start >= esp["end"])]
-                    return bool(cov and tk.idx == cov[-1].idx)
+                    if not cov or tk.idx != cov[-1].idx or m_tot_val < 2:
+                        return False
+                    if len(tk.syllables) >= 2 and len(partner.syllables) >= 2:
+                        v1 = vowel_similarity(tk.syllables[-1].vowel_cls, partner.syllables[-1].vowel_cls)
+                        v2 = vowel_similarity(tk.syllables[-2].vowel_cls, partner.syllables[-2].vowel_cls)
+                        return v1 >= 0.85 and v2 >= 0.70
+                    return True
             return True
 
         intra_adj: dict[int, list[int]] = {k: [] for k in range(len(toks))}
@@ -1714,9 +1763,37 @@ def _compute_features_and_highlights(
                 if toks[b_i].is_all_tail or _is_filler_or_repeated(idx, toks[b_i]):
                     continue
                 sc, m_tot, m_stem = _eojeol_pair_score(toks[a_i], toks[b_i])
+                max_len = max(len(toks[a_i].syllables), len(toks[b_i].syllables))
                 syl_len_diff = abs(len(toks[a_i].syllables) - len(toks[b_i].syllables))
-                if (m_stem >= 2 and sc >= 0.78) or (m_tot >= 2 and m_stem >= 1 and sc >= 0.88 and syl_len_diff <= 2):
-                    if _inside_end_span_allow(toks[a_i], sc, m_stem) and _inside_end_span_allow(toks[b_i], sc, m_stem):
+                cov = m_tot / max(1, max_len)
+                ok_intra = (
+                    (m_stem >= 2 and sc >= 0.85 and cov >= 0.55)
+                    or (
+                        m_tot >= 2
+                        and m_stem >= 1
+                        and sc >= 0.92
+                        and len(toks[a_i].syllables) <= 3
+                        and len(toks[b_i].syllables) <= 3
+                        and syl_len_diff <= 1
+                    )
+                )
+                last_coda_locks = sum(
+                    1
+                    for sa, sb in zip(toks[a_i].syllables[-m_tot:], toks[b_i].syllables[-m_tot:])
+                    if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls)
+                    or (sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+                )
+                asym_tail_open = (
+                    m_tot <= 2
+                    and max_len >= 3
+                    and last_coda_locks == 0
+                    and (toks[a_i].syllables[-1].is_tail_grammar or toks[b_i].syllables[-1].is_tail_grammar)
+                )
+                if ok_intra and not asym_tail_open:
+                    if (
+                        _inside_end_span_allow(toks[a_i], sc, m_tot, toks[b_i])
+                        and _inside_end_span_allow(toks[b_i], sc, m_tot, toks[a_i])
+                    ):
                         intra_adj[a_i].append(b_i)
                         intra_adj[b_i].append(a_i)
 
@@ -1811,18 +1888,37 @@ def _compute_features_and_highlights(
                 group_occurrences.setdefault(int(sp["group_id"]), []).append((idx, sp))
         norm_spans_by_line.append(clean_spans)
 
-    # 2개 이상 스팬이 연결된 유효 그룹만 채택하고 end 우선 -> 등장 순서 순으로 A/B/C 재부여
+    # 2개 이상 스팬이 연결된 유효 그룹만 채택하고 각운(end) 전부 + 상위 비각운을 합산 최대 3그룹까지 노출
+    def _group_rank_key(old_g: int) -> tuple[int, int, int, tuple[int, int]]:
+        items = group_occurrences[old_g]
+        is_non_end = 0 if any(sp.get("kind") == "end" for _, sp in items) else 1
+        sum_syl_len = sum(
+            sum(
+                len(tk.syllables)
+                for tk in line_eojeols[b_i]
+                if not (tk.end <= sp["start"] or tk.start >= sp["end"])
+            )
+            for b_i, sp in items
+        )
+        first_pos = min((b_i, sp["start"]) for b_i, sp in items)
+        return (is_non_end, -sum_syl_len, -len(items), first_pos)
+
     valid_gids = [
         old_g for old_g, items in group_occurrences.items()
         if len(items) >= 2
     ]
-    valid_gids.sort(
+    valid_gids.sort(key=_group_rank_key)
+    end_gids = [g for g in valid_gids if any(sp.get("kind") == "end" for _, sp in group_occurrences[g])]
+    non_end_gids = [g for g in valid_gids if g not in end_gids]
+    max_groups = max(3, len(end_gids))
+    kept_gids = end_gids + non_end_gids[: max(0, max_groups - len(end_gids))]
+    kept_gids.sort(
         key=lambda old_g: (
             0 if any(sp.get("kind") == "end" for _, sp in group_occurrences[old_g]) else 1,
             min((b_i, sp["start"]) for b_i, sp in group_occurrences[old_g]),
         )
     )
-    gid_remap = {old_g: new_i for new_i, old_g in enumerate(valid_gids)}
+    gid_remap = {old_g: new_i for new_i, old_g in enumerate(kept_gids)}
 
     rhyme_groups: list[dict[str, Any]] = []
     group_meta_map: dict[int, dict[str, Any]] = {}
