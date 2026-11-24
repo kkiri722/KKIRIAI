@@ -646,6 +646,20 @@ def text_to_syllables(text: str, line_idx: int = 0) -> list[SyllableUnit]:
 
 _EDGE_PUNCT_RE = re.compile(r"^[^0-9A-Za-z가-힣]+|[^0-9A-Za-z가-힣]+$")
 
+_COMPOUND_LOCATIVE_SUFFIXES: tuple[str, ...] = tuple(
+    sorted(
+        {
+            "사이에서", "가운데서", "속에서", "속으로", "위에서", "안에서", "안으로",
+            "앞에서", "앞으로", "뒤에서", "뒤로", "밑에서", "옆에서",
+            "가운데", "사이에", "속에", "속을", "속은", "속이",
+            "위에", "위를", "위로", "안에", "안을",
+            "앞에", "앞을", "뒤에", "뒤를", "밑에", "옆에",
+        },
+        key=len,
+        reverse=True,
+    )
+)
+
 
 @dataclass
 class EojeolToken:
@@ -662,7 +676,7 @@ class EojeolToken:
 
 
 def tokenize_eojeols(raw_line: str, line_idx: int = 0) -> list[EojeolToken]:
-    """원문을 공백 어절 단위로 분리하고 각 어절별 음절/음운 시퀀스를 원문 인덱스와 1:1 매핑한다."""
+    """원문을 공백 어절 단위로 분리하고(필요 시 복합 처소 조사 분리) 각 어절별 음절 시퀀스를 원문 인덱스와 매핑한다."""
     tokens: list[EojeolToken] = []
     for m in re.finditer(r"\S+", raw_line):
         raw_tok = m.group(0)
@@ -676,58 +690,70 @@ def tokenize_eojeols(raw_line: str, line_idx: int = 0) -> list[EojeolToken]:
         if end <= start:
             continue
         clean_text = raw_line[start:end]
-        syls = text_to_syllables(clean_text, line_idx=line_idx)
-        if not syls:
-            continue
-        eidx = len(tokens)
-        shifted: list[SyllableUnit] = []
-        for s in syls:
-            shifted.append(
-                SyllableUnit(
-                    surface=s.surface,
-                    pron=s.pron,
-                    vowel_cls=s.vowel_cls,
-                    coda_cls=s.coda_cls,
-                    lang=s.lang,
-                    is_tail_grammar=s.is_tail_grammar,
-                    word_idx=eidx,
-                    norm_word=s.norm_word,
-                    raw_cho=s.raw_cho,
-                    raw_jung=s.raw_jung,
-                    raw_orig_jong=s.raw_orig_jong,
-                    carried_stem_coda=s.carried_stem_coda,
-                    line_idx=line_idx,
-                    char_start=start + s.char_start,
-                    char_end=start + s.char_end,
-                    is_epenthetic_loan=s.is_epenthetic_loan,
-                    is_unstressed=s.is_unstressed,
+        slices: list[tuple[str, int, int]] = [(clean_text, start, end)]
+        if len(clean_text) >= 5 and all(is_hangul_syllable(ch) for ch in clean_text):
+            for suf in _COMPOUND_LOCATIVE_SUFFIXES:
+                if clean_text.endswith(suf) and (len(clean_text) - len(suf)) >= 3:
+                    split_pt = len(clean_text) - len(suf)
+                    slices = [
+                        (clean_text[:split_pt], start, start + split_pt),
+                        (suf, start + split_pt, end),
+                    ]
+                    break
+
+        for seg_text, seg_start, seg_end in slices:
+            syls = text_to_syllables(seg_text, line_idx=line_idx)
+            if not syls:
+                continue
+            eidx = len(tokens)
+            shifted: list[SyllableUnit] = []
+            for s in syls:
+                shifted.append(
+                    SyllableUnit(
+                        surface=s.surface,
+                        pron=s.pron,
+                        vowel_cls=s.vowel_cls,
+                        coda_cls=s.coda_cls,
+                        lang=s.lang,
+                        is_tail_grammar=s.is_tail_grammar,
+                        word_idx=eidx,
+                        norm_word=s.norm_word,
+                        raw_cho=s.raw_cho,
+                        raw_jung=s.raw_jung,
+                        raw_orig_jong=s.raw_orig_jong,
+                        carried_stem_coda=s.carried_stem_coda,
+                        line_idx=line_idx,
+                        char_start=seg_start + s.char_start,
+                        char_end=seg_start + s.char_end,
+                        is_epenthetic_loan=s.is_epenthetic_loan,
+                        is_unstressed=s.is_unstressed,
+                    )
+                )
+            syls_std = _effective_syllable_seq(shifted, cross_lingual=False)
+            syls_cross = _effective_syllable_seq(shifted, cross_lingual=True)
+            langs = {s.lang for s in shifted}
+            is_all_tail = all(s.is_tail_grammar for s in shifted)
+            stem_words: list[str] = []
+            for s in shifted:
+                if not s.is_tail_grammar and s.norm_word:
+                    w = s.norm_word.lower()
+                    if not stem_words or stem_words[-1] != w:
+                        stem_words.append(w)
+            norm_key = "".join(stem_words) if stem_words else seg_text.lower()
+            tokens.append(
+                EojeolToken(
+                    idx=eidx,
+                    text=seg_text,
+                    start=seg_start,
+                    end=seg_end,
+                    syllables=shifted,
+                    syls_std=syls_std,
+                    syls_cross=syls_cross,
+                    langs=langs,
+                    is_all_tail=is_all_tail,
+                    norm_key=norm_key,
                 )
             )
-        syls_std = _effective_syllable_seq(shifted, cross_lingual=False)
-        syls_cross = _effective_syllable_seq(shifted, cross_lingual=True)
-        langs = {s.lang for s in shifted}
-        is_all_tail = all(s.is_tail_grammar for s in shifted)
-        stem_words: list[str] = []
-        for s in shifted:
-            if not s.is_tail_grammar and s.norm_word:
-                w = s.norm_word.lower()
-                if not stem_words or stem_words[-1] != w:
-                    stem_words.append(w)
-        norm_key = "".join(stem_words) if stem_words else clean_text.lower()
-        tokens.append(
-            EojeolToken(
-                idx=eidx,
-                text=clean_text,
-                start=start,
-                end=end,
-                syllables=shifted,
-                syls_std=syls_std,
-                syls_cross=syls_cross,
-                langs=langs,
-                is_all_tail=is_all_tail,
-                norm_key=norm_key,
-            )
-        )
     return tokens
 
 
@@ -1120,7 +1146,7 @@ def _extract_interline_end_span(
     matched_eidxs: list[int] = []
     pre_gap_eidxs: list[int] = []
     matched_stem_count = 0
-    gap_budget = 1
+    gap_budget = 0
     consec_miss = 0
     post_gap_stem = 0
     used_gap = False
@@ -1402,6 +1428,93 @@ def _phrase_pair_score(
     return 0.0, 0, 0, 0
 
 
+def _score_highlight_end_pair(
+    toks_a: list[EojeolToken],
+    toks_b: list[EojeolToken],
+) -> tuple[float, int, int, int]:
+    """하이라이트 Pass A 전용 무갭(gap_budget=0) 엄격 각운 검증."""
+    if not toks_a or not toks_b:
+        return 0.0, 0, 0, 0
+    if _is_identical_eojeol(toks_a[-1], toks_b[-1]):
+        return 0.0, 0, 0, 0
+    tail_a = toks_a[-3:]
+    tail_b = toks_b[-3:]
+    langs_a = {lg for t in tail_a for lg in t.langs}
+    langs_b = {lg for t in tail_b for lg in t.langs}
+    use_cross = (
+        langs_a != langs_b
+        or any(s.is_epenthetic_loan for t in tail_a for s in t.syllables)
+        or any(s.is_epenthetic_loan for t in tail_b for s in t.syllables)
+    )
+    seq_a = [s for t in tail_a for s in (t.syls_cross if use_cross else t.syls_std)][-6:]
+    seq_b = [s for t in tail_b for s in (t.syls_cross if use_cross else t.syls_std)][-6:]
+    k_max = min(len(seq_a), len(seq_b))
+    if k_max == 0:
+        return 0.0, 0, 0, 0
+
+    matched_total = 0
+    matched_stem = 0
+    coda_locks = 0
+    sim_sum = 0.0
+    for offset in range(1, k_max + 1):
+        sa, sb = seq_a[-offset], seq_b[-offset]
+        ok, eff_sim = _syl_pair_match(sa, sb, is_anchor=(offset == 1))
+        if not ok:
+            break
+        matched_total += 1
+        sim_sum += eff_sim
+        both_tail = sa.is_tail_grammar and sb.is_tail_grammar
+        carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+        if not both_tail or carried_same:
+            matched_stem += 1
+        if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls) or carried_same:
+            coda_locks += 1
+
+    if matched_total == 0 or matched_stem == 0:
+        return 0.0, 0, 0, 0
+
+    sa1, sb1 = seq_a[-1], seq_b[-1]
+    if (sa1.coda_cls == "OPEN") != (sb1.coda_cls == "OPEN"):
+        if matched_total < 2 or vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) < 0.85:
+            return 0.0, 0, 0, 0
+
+    avg_sim = round(sim_sum / max(1, matched_total), 4)
+    if matched_total >= 3 and (matched_stem >= 2 or (matched_stem >= 1 and coda_locks >= 1)) and avg_sim >= 0.78:
+        return avg_sim, matched_total, matched_stem, coda_locks
+    if matched_total == 2 and matched_stem >= 1 and avg_sim >= 0.80 and (matched_stem >= 2 or coda_locks >= 1):
+        return avg_sim, matched_total, matched_stem, coda_locks
+    if matched_total == 1 and matched_stem == 1 and avg_sim >= 0.92 and (
+        coda_locks >= 1
+        or (len(toks_a[-1].syls_std) == 1 and len(toks_b[-1].syls_std) == 1)
+    ):
+        return avg_sim, matched_total, matched_stem, coda_locks
+    return 0.0, 0, 0, 0
+
+
+def _is_head_tail_mosaic_rhyme(ta: EojeolToken, tb: EojeolToken) -> bool:
+    """앞 2음절 어간(받침 잠금 포함)과 끝 모음이 동시에 맞물리는 다음절 모자이크 라임 판별 ('자존심' <-> '자본주의')."""
+    sa, sb = ta.syls_std, tb.syls_std
+    if not (3 <= len(sa) <= 5 and 3 <= len(sb) <= 5):
+        return False
+    if _is_identical_eojeol(ta, tb) or ta.is_all_tail or tb.is_all_tail:
+        return False
+    if sa[0].is_tail_grammar or sb[0].is_tail_grammar or sa[1].is_tail_grammar or sb[1].is_tail_grammar:
+        return False
+    if vowel_similarity(sa[0].vowel_cls, sb[0].vowel_cls) < 0.90:
+        return False
+    if vowel_similarity(sa[1].vowel_cls, sb[1].vowel_cls) < 0.90:
+        return False
+    coda_locked_head = any(
+        sa[k].coda_cls != "OPEN" and sa[k].coda_cls == sb[k].coda_cls
+        for k in (0, 1)
+    )
+    if not coda_locked_head:
+        return False
+    if vowel_similarity(sa[-1].vowel_cls, sb[-1].vowel_cls) < 0.85:
+        return False
+    return True
+
+
 def _compute_features_and_highlights(
     raw_lines: list[str],
     eval_lines: list[str],
@@ -1410,6 +1523,7 @@ def _compute_features_and_highlights(
     lang: str = "ko",
 ) -> dict[str, Any]:
     n_lines = len(eval_lines)
+    line_eojeols = [tokenize_eojeols(raw_lines[i], line_idx=i) for i in range(n_lines)]
     line_syllables = [text_to_syllables(ln, line_idx=idx) for idx, ln in enumerate(eval_lines)]
     syl_counts = [0 if wildcard_flags[idx] and raw_lines[idx].strip() == "?" else max(1, len(line_syllables[idx])) for idx in range(n_lines)]
     valid_counts = [c for c in syl_counts if c > 0] or [1]
@@ -1484,16 +1598,20 @@ def _compute_features_and_highlights(
                 if res["is_cross_lingual"]:
                     cross_pairs += 1
             if sc >= 0.52 or ms >= 2:
-                if sc > highlight_partner_score[i]:
-                    highlight_partner_score[i] = sc
-                    highlight_partner_idx[i] = j
-                if sc > highlight_partner_score[j]:
-                    highlight_partner_score[j] = sc
-                    highlight_partner_idx[j] = i
-                highlight_partner_stem[i] = max(highlight_partner_stem[i], ms)
-                highlight_partner_stem[j] = max(highlight_partner_stem[j], ms)
-                highlight_adj[i].append(j)
-                highlight_adj[j].append(i)
+                hl_sim, _, hl_stem, _ = _score_highlight_end_pair(line_eojeols[i], line_eojeols[j])
+                if hl_sim > 0.0:
+                    hl_rank = max(sc, hl_sim)
+                    eff_hl_ms = max(ms, hl_stem)
+                    if hl_rank > highlight_partner_score[i]:
+                        highlight_partner_score[i] = hl_rank
+                        highlight_partner_idx[i] = j
+                    if hl_rank > highlight_partner_score[j]:
+                        highlight_partner_score[j] = hl_rank
+                        highlight_partner_idx[j] = i
+                    highlight_partner_stem[i] = max(highlight_partner_stem[i], eff_hl_ms)
+                    highlight_partner_stem[j] = max(highlight_partner_stem[j], eff_hl_ms)
+                    highlight_adj[i].append(j)
+                    highlight_adj[j].append(i)
 
             if res["is_cliche_tail_echo"] or res["is_self_rhyme"] or ms == 0:
                 pair_sims.append(0.0)
@@ -1563,7 +1681,6 @@ def _compute_features_and_highlights(
             gid += 1
 
     # 각 마디 어절 단위 다중 하이라이트 스팬 추출 (Pass A: 줄 간 각운 / Pass B: 줄 간 중간운 / Pass C: 한 줄 내 연속·내부 라임)
-    line_eojeols = [tokenize_eojeols(raw_lines[i], line_idx=i) for i in range(n_lines)]
     line_tok_counts = [Counter(t.text.lower() for t in toks) for toks in line_eojeols]
     raw_spans_by_line: list[list[dict[str, Any]]] = [[] for _ in range(n_lines)]
     next_gid = max((g for g in line_group_ids if g >= 0), default=-1) + 1
@@ -1660,7 +1777,7 @@ def _compute_features_and_highlights(
                     {"start": pb.start, "end": pb.end, "group_id": gid_ch, "color": ch_color, "kind": kind_lbl}
                 )
 
-    # Pass B: 인접 줄 간 중간운(mid) 스팬
+    # Pass B: 인접 줄 간 중간운(mid) 스팬 & 앞+끝 모자이크 라임
     for i in range(n_lines - 1):
         j = i + 1
         if wildcard_flags[i] or wildcard_flags[j] or len(line_eojeols[i]) < 2 or len(line_eojeols[j]) < 2:
@@ -1673,14 +1790,28 @@ def _compute_features_and_highlights(
             for tb in line_eojeols[j]:
                 if tb.is_all_tail or _is_filler_or_repeated(j, tb) or _overlaps_existing(j, tb.start, tb.end):
                     continue
-                if abs(ta.idx - tb.idx) > 2:
+                is_mosaic = _is_head_tail_mosaic_rhyme(ta, tb)
+                if not is_mosaic and abs(ta.idx - tb.idx) > 2:
                     continue
-                sc, m_tot, m_stem = _eojeol_pair_score(ta, tb)
-                cov = m_tot / max(1, len(ta.syllables), len(tb.syllables))
-                if m_stem >= 2 and sc >= 0.88 and cov >= 0.60:
-                    if (m_stem, sc, m_tot) > (best_pair[2], best_pair[0], best_pair[1]):
-                        best_pair = (sc, m_tot, m_stem)
+                if is_mosaic and abs(ta.idx - tb.idx) > 3:
+                    continue
+                if is_mosaic:
+                    cand_tuple = (0.95, min(len(ta.syllables), len(tb.syllables)), 3)
+                    if (cand_tuple[2], cand_tuple[0], cand_tuple[1]) > (best_pair[2], best_pair[0], best_pair[1]):
+                        best_pair = cand_tuple
                         best_tb = tb
+                else:
+                    end_ok = _syl_pair_match(ta.syllables[-1], tb.syllables[-1], is_anchor=True)[0] or (
+                        ta.syllables[-1].is_tail_grammar and tb.syllables[-1].is_tail_grammar
+                    )
+                    if not end_ok:
+                        continue
+                    sc, m_tot, m_stem = _eojeol_pair_score(ta, tb)
+                    cov = m_tot / max(1, len(ta.syllables), len(tb.syllables))
+                    if m_stem >= 2 and sc >= 0.88 and cov >= 0.60:
+                        if (m_stem, sc, m_tot) > (best_pair[2], best_pair[0], best_pair[1]):
+                            best_pair = (sc, m_tot, m_stem)
+                            best_tb = tb
             if best_tb is not None:
                 gid_mid = next_gid
                 next_gid += 1
@@ -1742,17 +1873,19 @@ def _compute_features_and_highlights(
         end_spans_here = [sp for sp in raw_spans_by_line[idx] if sp.get("kind") == "end"]
 
         def _inside_end_span_allow(tk: EojeolToken, sc_val: float, m_tot_val: int, partner: EojeolToken) -> bool:
-            """기존 각운 스팬과 겹칠 때는 각운의 마지막 핵심 어절과 2음절 이상+모음결이 맞물릴 때만 같은 그룹으로 병합."""
+            """기존 각운 스팬과 겹칠 때는 각운 핵심 어절과 2음절 이상+모음결이 맞물릴 때만 같은 그룹으로 병합."""
             for esp in end_spans_here:
                 if not (tk.end <= esp["start"] or tk.start >= esp["end"]):
                     cov = [t for t in toks if not (t.end <= esp["start"] or t.start >= esp["end"])]
-                    if not cov or tk.idx != cov[-1].idx or m_tot_val < 2:
+                    if not cov or m_tot_val < 2 or len(tk.syllables) < 2 or len(partner.syllables) < 2:
                         return False
-                    if len(tk.syllables) >= 2 and len(partner.syllables) >= 2:
-                        v1 = vowel_similarity(tk.syllables[-1].vowel_cls, partner.syllables[-1].vowel_cls)
-                        v2 = vowel_similarity(tk.syllables[-2].vowel_cls, partner.syllables[-2].vowel_cls)
+                    v1 = vowel_similarity(tk.syllables[-1].vowel_cls, partner.syllables[-1].vowel_cls)
+                    v2 = vowel_similarity(tk.syllables[-2].vowel_cls, partner.syllables[-2].vowel_cls)
+                    if tk.idx == cov[-1].idx:
                         return v1 >= 0.85 and v2 >= 0.70
-                    return True
+                    if len(cov) >= 2 and len(cov[-1].syllables) == 1 and tk.idx in {t.idx for t in cov[:-1] if not t.is_all_tail}:
+                        return v1 >= 0.85 and v2 >= 0.85
+                    return False
             return True
 
         intra_adj: dict[int, list[int]] = {k: [] for k in range(len(toks))}
@@ -1764,6 +1897,8 @@ def _compute_features_and_highlights(
                     continue
                 sc, m_tot, m_stem = _eojeol_pair_score(toks[a_i], toks[b_i])
                 max_len = max(len(toks[a_i].syllables), len(toks[b_i].syllables))
+                if toks[a_i].langs != toks[b_i].langs and max_len >= 4 and m_tot < 3:
+                    continue
                 syl_len_diff = abs(len(toks[a_i].syllables) - len(toks[b_i].syllables))
                 cov = m_tot / max(1, max_len)
                 ok_intra = (
@@ -1910,7 +2045,7 @@ def _compute_features_and_highlights(
     valid_gids.sort(key=_group_rank_key)
     end_gids = [g for g in valid_gids if any(sp.get("kind") == "end" for _, sp in group_occurrences[g])]
     non_end_gids = [g for g in valid_gids if g not in end_gids]
-    max_groups = max(3, len(end_gids))
+    max_groups = max(4 if n_lines >= 6 else 3, len(end_gids))
     kept_gids = end_gids + non_end_gids[: max(0, max_groups - len(end_gids))]
     kept_gids.sort(
         key=lambda old_g: (

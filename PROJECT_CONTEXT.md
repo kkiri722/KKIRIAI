@@ -41,10 +41,11 @@
    - **⚠️ 배포 빌드 전 필수 확인:** `frontend/.env.local`에 로컬 테스트용 `VITE_COVER_API_URL=http://localhost:7861`이 남아 있으면 프로덕션 빌드(`npm run build`) 시 `localhost:7861`이 번들에 포함되므로, **프로덕션 빌드 전에 반드시 `frontend/.env.local`을 삭제하거나 비활성화한 뒤 빌드**할 것!
    - 정식 유료 잠금(Paywall)을 켤 때는 `frontend/.env`의 `VITE_ENABLE_PAYWALL=true`로 설정 후 빌드할 것.
 
-## 5. 산출물 & 백업 현황 (2026-11-18 기준)
+## 5. 산출물 & 백업 현황 (2026-11-24 기준)
 - **계산식 정리 문서:** `KKIRI_AI_앨범커버_계산식_정리.pdf`, `KKIRI_AI_계산식_정리.pdf`
-- **발표/포트폴리오 마스터 문서:** `PROJECT_EVOLUTION_MASTER.md` (초창기 모델링 실패·개선 스토리 ~ v3.2 다국어·네이티브 UX 상세)
-- **Google Drive 최신 백업:** `hitsong_backup_2026-11-18_v3.2.zip` (Drive ID: `1vezqJgw7N1vWvRDjx7p6nqOU4zo40zGA`, 폴더 `히트송판별기/백업` ID `1BLb3fCAtbpkN923PtPYh_yLmrG7HGsuq`, `.env`·`node_modules`·`.venv` 등 불필요 파일 제외)
+- **발표/포트폴리오 마스터 문서:** `PROJECT_EVOLUTION_MASTER.md` (초창기 모델링 실패·개선 스토리 ~ v3.4 라임 스튜디오 상세)
+- **Google Drive 최신 백업:** `hitsong_backup_2026-11-24_v3.4.zip` (Drive ID: `1yZR8gzSi82PtYXRT1vcmtixROV7w0zqs`, 149개 파일 · 232.20 MB, 폴더 `히트송판별기/백업` ID `1BLb3fCAtbpkN923PtPYh_yLmrG7HGsuq`, `.venv`·`node_modules`·`.git`·`.env`·`dist` 제외)
+- *(이전 백업: `hitsong_backup_2026-11-18_v3.2.zip` · Drive ID `1vezqJgw7N1vWvRDjx7p6nqOU4zo40zGA`)*
 ## 6. 2026-11-18 v3.0 2단 분리 엔진 & X-Ray 시각화 통합 완료 (`v3_workspace/` → 라이브 통합)
 - **핵심 아키텍처 전환 (서버 추가 부담 0%):** 무거운 외부 모델 추가 없이 기존 `librosa` + `LAION-CLAP(48kHz)`만 재사용하여 3초대 추론 속도를 유지하면서, **엔진 A(작곡·편곡 포텐셜)**와 **엔진 B(믹싱·사운드 완성도)**를 물리적으로 분리 평가.
   - **엔진 A (`engine_a_score` · 75%):** `RMS=0.18` 볼륨 정규화 + 4kHz 이내 4-Band 스펙트럼 대역폭 채움률(엔트로피) + `liveness` 변동계수(CV) + 장르 표준 상업 음압 치환을 적용해, 볼륨·고역 손실에 흔들리지 않는 순수 구조 점수를 `best_catboost_regressor.cbm`($R^2=0.6868$, Spearman $\rho=0.8289$, Precision $85.7\%$) 스케일로 산출.
@@ -90,4 +91,9 @@
   - 하단/상단 4탭을 **`1곡 분석 → 라임 체커 → 타이틀 선정 → 앨범 커버`** 작업 흐름 순으로 재배치하고, `TrendAnalyzer`는 마이페이지 내부 **KKIRI TREND LAB** 전용 서브뷰(`← 뒤로가기` 복귀)로 이동.
   - 점수 UI를 덜어내고 **원클릭 라임 단어 추천 · 8마디 형광펜 & 마디별 음절 배지 · BPM 직접 설정 슬라이더 바(60~180 BPM)** 중심으로 UX를 다듬고, 새소식 모달(`changelogConfig.js`)을 **`UPDATE v1.2 · 2026.11` (사전테스트 2차 업데이트)**로 갱신.
   - **2차 배포 & Android `.aab` v4 완료 (`2026-11-24`):** `.github/workflows/sync-hf.yml`을 `huggingface_hub` `upload_folder`로 개선해 HF Space(`d6e49a29`) 바이너리 `.cbm` 업로드 및 `/api/analyze-rhyme` `200 OK` 복구, Netlify(`6b045f5bddd871967a223dcf`) 배포 완료. `@bubblewrap/core` + JDK 17 + Android SDK 36으로 `com.kkiriai.app` (`versionCode: 4`, `versionName: "1.1.0"`, `minSdkVersion: 24`) 서명 `.aab` 빌드 및 `signing.keystore`(`BC:DA:88:...`) 검증 완료 (`1.85MB` Play Console 업로드).
-  - **3차 비공개 업데이트용 로컬 선반영 (미배포 대기분):** `RhymeChecker.jsx`에서 상단 카드/`STEP 1` 태그 제거, 1곡 분석과 동일한 `viewStep`('input'/'result') 분리 및 하단 접이식 엔지니어링 상세 스펙(`82,000개 Verse 학습` 등) 적용, 첫 사용자용 `? 단어 추천` 가이드 + `+ 줄 끝에 ? 넣기` 버튼 강화, 전체 `EN` 모드 및 `_suggest_words_for_bar(lang="en")` 완벽 호환 구현 (`npm run lint` 0 errors, `npm run build` 280ms 0 errors).
+  - **3차 비공개 업데이트용 로컬 선반영 (커밋 `a2621b0` 라이브 반영):** `RhymeChecker.jsx`에서 상단 카드/`STEP 1` 태그 제거, 1곡 분석과 동일한 `viewStep`('input'/'result') 분리 및 하단 접이식 엔지니어링 상세 스펙(`82,000개 벌스 학습` 등) 적용, 첫 사용자용 `? 단어 추천` 가이드 + `+ 줄 끝에 ? 넣기` 버튼 강화, 전체 `EN` 모드 및 `_suggest_words_for_bar(lang="en")` 완벽 호환 구현.
+  - **v3.4 라임 엔진 정밀화 & 네이티브 스튜디오 UX 고도화 (2026-11-24 커밋 `58b7993` → `874bfc3` → `50cc7f4` 라이브 배포 완료):**
+    1. **온전 어절·구문·꼬리물기 라임 & 점수 없는 작사 코칭 (`58b7993`):** `EojeolToken`/`PhraseWindow` 기반 어절 경계 보존 및 띄어쓰기 초월·인접 마디 체인(`배를 벌건`↔`몇백억을 벌건`↔`재미를 볼 건`) 지원, 모음 설계도(`rhyme_groups`), 점수(`rhyme_score`)·부정확한 회귀 지표 제거 및 `_build_pinpoint_coaching`(`rhyme_style`, `rhyme_comment`, `upgrade_spots`)·`_SUGGESTION_BLOCKLIST` 적용.
+    2. **모바일 어거지 오매칭 제거 & UI 경량화 (`874bfc3`):** 끝 기준 음절(`is_anchor` `v_sim >= 0.85`), 구문 커버리지·허약한 조사 필터, Pass A2/B 인접 마디(`i↔i+1`) 제한, Pass C 열린 어미 방어, 그룹 상한(최대 3그룹 `A~C`)으로 노이즈 차단; 프론트는 `A·B 배지` 기본 OFF, 줄바꿈 `boxDecorationBreak: 'clone'`, 미니멀 다크 칩·캡슐 없는 음절 수 표기로 모바일 시인성 개선.
+    3. **BPM UI 과감 제거 & 인라인 수정·1탭 전체 복사 (`50cc7f4`):** 입력 BPM 슬라이더·결과 BPM/음절 균형 진단 카드·빈 `[? 단어추천]` 태그 및 요청 바디의 `bpm: 96`까지 제거해 라임 전용 스튜디오로 집중하고, 결과 화면 상단 `가사 복사` 1탭 클립보드 복사 및 선택 마디 `수정`→`적용`/`취소` 인라인 편집·즉시 재분석 추가 (`eslint` 0 errors, `vite build` 411ms 0 errors, 12개 라임 테스트 케이스 통과).
+    4. **복합 처소 조사 분리 · 무갭 각운 · 앞+끝 모자이크 라임 고도화 (`rhyme_engine.py`):** 5음절 이상 붙여 쓴 처소 조사(`자본주의속에서`→`자본주의`+`속에서`)를 어절 토큰 단계(`_COMPOUND_LOCATIVE_SUFFIXES`)에서 분리하고, 하이라이트 Pass A 전용 `_score_highlight_end_pair` 및 `_extract_interline_end_span` 무갭(`gap_budget=0`)·종성 대칭 체크로 `어제의↔어지럽게해`·`자존심↔구걸하듯이/살아남던지` 억지 각운을 차단했으며, Pass B `_is_head_tail_mosaic_rhyme`(`자존심↔자본주의`) 및 Pass C `_inside_end_span_allow`(`담배`+`한대 펴`↔`반대편`, `쳐진↔늘어진`)와 6마디 이상 최대 4그룹 확장을 적용해 12종 회귀 테스트 + 20벌스(Drive 실가사 포함) 검증 완료.

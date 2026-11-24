@@ -21,7 +21,7 @@
 | `frontend/src/components/AuthModal.jsx` | 9.1KB | 로그인/회원가입 모달. Google Identity Services(GSI) SHA-256 Nonce 기반 `signInWithIdToken`, OAuth 폴백(`signInWithOAuth`), 이메일/비밀번호 로그인·가입 |
 | `frontend/src/components/WhatsNewModal.jsx` | ~6.5KB | 부팅 스플래시 대기(`suspendAutoOpen`) 및 해시 기반 1회 자동 업데이트 노트 모달 (탈이모지 모던 카드 레이아웃) |
 | `frontend/src/components/SingleAnalyzer.jsx` | ~85KB | **1번 탭 (`1곡 분석`)**. `API_BASE_URL` export, `WaveSurfer.js v8` 파형 플레이어, 4단계 Minimum Pacing 로딩, **히스토리 성장 비교 카드 & 수정본 핀 비교 모드**, KKIRI AI Producer 1:1 DAW 코칭 챗봇, 레퍼런스 TOP 5, 오디오 DNA 6대 스펙, Canvas(`1080×1350`) + QR 리포트 카드 PNG 저장 |
-| `frontend/src/components/RhymeChecker.jsx` | ~27KB | **2번 탭 (`라임 체커`)**. `/api/analyze-rhyme` 연동, `viewStep`('input'\|'result') 2단 전환, 최대 8마디 입력(`X / 8마디` 카운터·초과 자동 활성화 배너), `? 단어 추천` 가이드 & `+ 줄 끝에 ? 넣기`·원클릭 치환/되돌리기, 직접 설정 BPM 슬라이더(`60~180 BPM` 실시간 포켓 진단), 8마디 형광펜 & 음절 맵, 하단 접이식 엔지니어링 상세 스펙, 전체 KR/EN 호환 |
+| `frontend/src/components/RhymeChecker.jsx` | ~29KB | **2번 탭 (`라임 체커`)**. `/api/analyze-rhyme` 연동 (`bpm` UI·진단 제거, `{ lyrics, genre, lang }` 전송), `viewStep`('input'\|'result') 2단 전환, 최대 8마디 입력(`X / 8마디` 카운터·초과 자동 활성화 배너), `?` 마디 원클릭 단어 추천/치환·되돌리기, **결과 화면 선택 마디 인라인 수정(`수정`→`적용`/`취소`) & 1탭 가사 전체 복사(`가사 복사`)**, 어절 단위 다중 형광펜(`A·B 배지` 기본 OFF, 줄바꿈 클론), `[모음결]` 요약 칩, 점수 없는 스타일/핀포인트 코멘트·선택적 `여기서 라임을 더 살려볼 수도 있어요` 점프 카드, 하단 접이식 82k벌스 엔지니어링 스펙, 전체 KR/EN 호환 |
 | `frontend/src/components/TitleSelector.jsx` | 55.3KB | **3번 탭 (`타이틀 선정`)**. 2~10곡 다중 드래그 앤 드롭, 1곡씩 `/api/predict` 순차 분석 큐, 4가지 전략(`balanced`, `viral`, `global`, `ready`) 즉시 재선정, 6대 선정 근거, 앨범 역할 배정, 5곡 샘플 앨범 체험 |
 | `frontend/src/components/TrendAnalyzer.jsx` | 43.5KB | **마이페이지 내 `KKIRI TREND LAB` 서브뷰 (`myPageView === 'trend'`)**. `/api/chart-trends` 연동, 장르×컨셉 AI 설계도, BPM 연동 DAW 세팅값 계산기, KR/GLOBAL TOP 5 차트 해부 |
 | `frontend/src/components/AlbumCoverStudio.jsx` | 43.9KB | **4번 탭 (`앨범 커버 PRO`)**. `anr_last_active_result` / `anr_studio_history` DNA 연동, `/api/cover-trends-stats` & `/api/generate-cover` 연동, 국내(`kr`)/글로벌(`global`) 2분할 마켓 카드, KKIRI 5단계 페인팅 로딩, 스포티파이/멜론 목업, Canvas `3000×3000` & `1080×1920` PNG 저장, `consume_shells` RPC(🐚 5개) |
@@ -41,7 +41,7 @@
 | `backend/cover_trends.csv` | 1.37MB | 15,824곡 차트 커버 색상·명도·채도 실측 DB |
 | `backend/dev_cover_server.py` | 1.3KB | 로컬 개발 시 `torch`/`librosa` 없이 4번 탭(`/api/generate-cover`, `/api/cover-trends-stats`)만 포트 `7861`에서 단독 테스트하기 위한 경량 서버 |
 | `backend/dev_rhyme_server.py` | 1.6KB | 로컬 개발 시 무거운 오디오 모델 로드 없이 2번 탭(`/api/analyze-rhyme`, `/api/check-rhyme`)만 포트 `7862`에서 단독 테스트하기 위한 경량 서버 |
-| `backend/rhyme_engine.py` | ~60KB | 한·영 통합 음운 G2P(한국어 7대 음운 변동 + 영어 `cmudict`), 32D 음운 임베딩, CatBoost 추론, 원클릭 단어 추천(`_suggest_words_for_bar`), BPM 플로우 진단을 수행하는 라임 엔진 |
+| `backend/rhyme_engine.py` | ~85KB | 한·영 통합 음운 G2P(한국어 7대 음운 변동 + 영어 `cmudict`), 32D 음운 임베딩, CatBoost 추론, `EojeolToken` 온전 어절·`PhraseWindow` 띄어쓰기 초월/꼬리물기 매칭, `is_anchor`(`v_sim >= 0.85`)·커버리지·인접 마디 전용(Pass A2/B)·열린 어미 방어(Pass C)·최대 3그룹(`A~C`) 정밀 필터, 점수 없는 `_build_pinpoint_coaching`(`rhyme_style`, `rhyme_comment`, `upgrade_spots`), `_SUGGESTION_BLOCKLIST` 적용 원클릭 단어 추천(`_suggest_words_for_bar`) |
 | `backend/rhyme_models/*` | ~2.5MB | 라임 엔진 모델 아티팩트 4종 (`rhyme_tightness_catboost.cbm`, `phoneme_embeddings_32d.json`, `rhyme_lexicon_anonymized.json`, `rapper_style_profiles.json`) |
 | `backend/requirements.txt` | 187B | Python 의존성 (`fastapi`, `uvicorn`, `librosa`, `catboost`, `torch`, `transformers`, `ytmusicapi`, `Pillow` 등) |
 | `backend/Dockerfile` | 450B | Hugging Face Spaces / Docker 배포용 이미지 정의 (`python:3.10-slim`, `ffmpeg`, `libsndfile1`, 포트 `7860`) |
@@ -55,7 +55,7 @@
 * **`App.jsx` 탭 렌더링 방식:** 조건부 언마운트 대신 `style={{ display: activeStudioTab === '...' ? 'block' : 'none' }}`으로 4개 탭을 동시에 마운트 유지(파형·비교 결과 상태 보존).
 * **`SingleAnalyzer`:** `<SingleAnalyzer user={user} paywallActive={false} freeCredits={999} lang={lang} history={history} onSaveHistory={handleSaveHistory} onOpenMyPageTracks={openMyPageTracks} pendingTrackAction={pendingTrackAction} onConsumePendingTrackAction={...} viewStep={singleViewStep} setViewStep={setSingleViewStep} />`
   * `App.jsx`가 20곡 히스토리(`history`)와 `singleViewStep`('input' | 'result'), 마이페이지 곡 관리 연동을 상위에서 통합 제어하며, 단독 사용 시에도 내부 폴백 상태(`localHistory`, `internalViewStep`)로 안전하게 동작합니다.
-* **`RhymeChecker`:** `<RhymeChecker lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, 직접 설정 BPM 슬라이더 `60~180 BPM`, `POST /api/analyze-rhyme` 호출)
+* **`RhymeChecker`:** `<RhymeChecker lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, `POST /api/analyze-rhyme`에 `{ lyrics, genre, lang }` 전송, 결과 화면 인라인 마디 수정·1탭 전체 복사)
 * **`TitleSelector`:** `<TitleSelector lang={lang} />` (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import, `predictCache.js` 공용 캐시 공유)
 * **`TrendAnalyzer`:** 마이페이지 `myPageView === 'trend'` 내부에서 `<TrendAnalyzer lang={lang} />` 렌더링 (`SingleAnalyzer.jsx`에서 `API_BASE_URL` import)
 * **`AlbumCoverStudio`:** `<AlbumCoverStudio user={user} shellTokens={Number(wallet?.tokens ?? 0)} lang={lang} onOpenAuth={...} onConsumeShells={...} />` (`consume_shells` RPC로 🐚 5개 차감, `VITE_ENABLE_PAYWALL` 및 `localStorage` DNA 연동)
@@ -110,8 +110,8 @@
    * 요청(`FormData`): `genre`, `valence`, `energy`, `acousticness`, `tempo`, `album_title`, `artist_name`, `include_typography`, `user_prompt`, `art_style`, `market` (`"kr"` | `"global"`)
    * 응답: `{ status, mode, genre, market, art_style, style_label, palette, signature_colors, trend_sample_count, total_db_count, covers: [{ id, label, image, source, prompt }] }`
 6. **`POST /api/analyze-rhyme`** (별칭 `POST /api/check-rhyme`, `RhymeChecker.jsx` 호출, `backend/rhyme_engine.py` + `backend/rhyme_models/*`):
-   * 요청(`JSON`): `{ lyrics, bpm?, genre?, lang }`
-   * 응답: `{ status, tightness_score, grade_badge, grade_color, active_bar_count, total_lines_submitted, truncated_over_8, features, bars: [{ line_index, text, syllable_count, group_id, group_color, end_rhyme_score, has_wildcard, bar_warning, spans, suggestions, anchor_label }], flow_diagnostics, top_styles, feedback_points }`
+   * 요청(`JSON`): `{ lyrics, bpm?, genre?, lang }` (프론트엔드는 `{ lyrics, genre, lang }` 전송, 백엔드 미전달 시 `96.0` 폴백)
+   * 응답: `{ status, rhyme_comment, rhyme_style, rhyme_groups: [{ group_id, label, color, vowel_pattern, syllable_depth, kind, examples, bar_indices }], upgrade_spots: [{ bar_index, tag, focus_text, target_vowel, aha_message }], active_bar_count, total_lines_submitted, truncated_over_8, features, bars: [{ line_index, text, syllable_count, group_id, group_label, group_color, end_rhyme_score, has_wildcard, bar_warning, spans, suggestions, anchor_label }], flow_diagnostics, top_styles, feedback_points }`
 
 ---
 
