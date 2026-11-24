@@ -1022,7 +1022,7 @@ def generate_sound_doctor(
         "status": "warning",
         "delta_badge": f"내 곡 {int(tempo)}BPM · 그루브 {my_dance}% (레퍼런스 {ref_groove}%)",
         "expected_gain": "+4.3%p",
-        "ar_summary": f"여러분의 곡과 가장 근접한 히트곡 [{ref_title}](그루브 {ref_groove}%)의 경우 대비 리듬이 정박에 정직하게 머물러 있습니다. 미세한 스윙과 고스트 노트를 더하면 몸이 먼저 반응하는 트렌디한 바운스가 완성됩니다.",
+        "ar_summary": f"상업 차트 기준(그루브 {ref_groove}%) 대비 리듬이 정박에 정직하게 머물러 있습니다. 미세한 스윙과 고스트 노트를 더하면 몸이 먼저 반응하는 트렌디한 바운스가 완성됩니다.",
         "text": f"{int(tempo)} BPM 템포에서 퍼커션 아티큘레이션({my_dance}%)이 레퍼런스({ref_groove}%) 대비 {abs(groove_vs_ref)}%p 낮게 측정되었습니다.",
         "pro_prescription": {
             "step1": "벨로시티 그루브: 16분음표 하이햇·셰이커에 강약 편차(70~118)와 6~10% 스윙(Swing) 적용",
@@ -1099,7 +1099,7 @@ def generate_sound_doctor(
         "status": "good",
         "delta_badge": f"저역 {low_sum}% · 보컬 존재감 {presence_pct}% · Crest {crest_db}dB",
         "expected_gain": "최상 유지 (+2.0%p 디테일 여지)",
-        "ar_summary": f"여러분의 곡과 가장 근접한 히트곡 [{ref_title}]과 비교했을 때 사운드 밀도, 주파수 밸런스, {int(tempo)}BPM 그루브가 상업 차트 기준선에 안정적으로 들어와 있습니다. 15초 숏폼 구간을 중심으로 즉시 프로모션이 가능한 체급입니다.",
+        "ar_summary": f"사운드 밀도, 주파수 밸런스, {int(tempo)}BPM 그루브가 상업 차트 기준선에 안정적으로 들어와 있습니다. 15초 숏폼 구간을 중심으로 즉시 프로모션이 가능한 체급입니다.",
         "text": "물리 스펙과 48kHz 청취 분석 결과, 전체 주파수 밸런스와 음압 정합도가 상업 발매 기준에 부합합니다.",
         "pro_prescription": {
             "step1": f"후렴 공간 디테일: 킬링파트 진입 시 {predelay_ms}ms 프리딜레이 리버브와 Side +1.0dB 오토메이션으로 입체감 극대화",

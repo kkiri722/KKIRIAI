@@ -609,6 +609,11 @@ def english_word_to_syllables(
         _flush(curr_v, curr_coda)
     if not raw_syllables:
         raw_syllables = [("EO", "OPEN", False)]
+    elif not variants and len(raw_syllables) >= 2 and clean.endswith(
+        ("in'", "in", "ing", "en", "on", "an", "er", "or", "ar", "al", "el", "le")
+    ):
+        v_last, c_last, _ = raw_syllables[-1]
+        raw_syllables[-1] = (v_last, c_last, True)
 
     return [
         SyllableUnit(
@@ -790,6 +795,23 @@ def _effective_syllable_seq(syls: list[SyllableUnit], cross_lingual: bool) -> li
                 char_end=s.char_end,
                 is_unstressed=prev.is_unstressed,
             )
+        elif s.lang == "EN" and s.vowel_cls == "OW" and s.is_unstressed and s.coda_cls == "OPEN":
+            out.append(
+                SyllableUnit(
+                    surface=s.surface,
+                    pron="O:OPEN",
+                    vowel_cls="O",
+                    coda_cls="OPEN",
+                    lang="EN",
+                    is_tail_grammar=s.is_tail_grammar,
+                    word_idx=s.word_idx,
+                    norm_word=s.norm_word,
+                    line_idx=s.line_idx,
+                    char_start=s.char_start,
+                    char_end=s.char_end,
+                    is_unstressed=s.is_unstressed,
+                )
+            )
         elif s.lang == "EN" and s.vowel_cls in EN_DIPHTHONG_SPLIT:
             v1, v2 = EN_DIPHTHONG_SPLIT[s.vowel_cls]
             out.append(
@@ -948,6 +970,8 @@ def score_rhyme_pair(line_a: str, line_b: str) -> dict[str, Any]:
                 matched_stem = 1
 
         eff_stem = matched_stem + (matched_one_tail if matched_stem >= 1 else 0)
+        if eff_stem == 0 and matched_one_tail >= 2 and one_tail_weight >= 1.4:
+            eff_stem = matched_one_tail
         if eff_stem == 1 and weak_schwa_only and coda_matches == 0:
             eff_stem = 0
             matched_stem = 0
@@ -956,7 +980,7 @@ def score_rhyme_pair(line_a: str, line_b: str) -> dict[str, Any]:
                 eff_stem = 0
                 matched_stem = 0
 
-        eff_stem_weight = stem_weight + (one_tail_weight if matched_stem >= 1 else 0.0)
+        eff_stem_weight = stem_weight + (one_tail_weight if (matched_stem >= 1 or eff_stem >= 2) else 0.0)
         total_tail = matched_both_tail + (matched_one_tail if matched_stem == 0 else 0)
 
         if eff_stem == 0:
@@ -1003,10 +1027,19 @@ def score_rhyme_pair(line_a: str, line_b: str) -> dict[str, Any]:
                 best["matched_tail_syllables"] >= 2 and stem_res["matched_stem_syllables"] < 2
             ):
                 best = stem_res
+    if not is_cross and (
+        any(s.is_epenthetic_loan for s in syl_a[-4:]) or any(s.is_epenthetic_loan for s in syl_b[-4:])
+    ):
+        loan_a = _effective_syllable_seq(syl_a, cross_lingual=True)[-6:]
+        loan_b = _effective_syllable_seq(syl_b, cross_lingual=True)[-6:]
+        loan_res = _eval_right_anchored(loan_a, loan_b, allow_bridge=False)
+        if loan_res["matched_stem_syllables"] >= 2 and loan_res["rhyme_score"] > best["rhyme_score"]:
+            best = loan_res
     return best
 
 
 _PLOSIVE_CODAS: set[str] = {"K", "T", "P"}
+_NASAL_CODAS: set[str] = {"N", "M", "NG"}
 
 
 def _codas_compatible(ca: str, cb: str) -> bool:
@@ -1070,6 +1103,17 @@ def _eval_eojeol_seq_pair(seq_a: list[SyllableUnit], seq_b: list[SyllableUnit]) 
     for offset in range(1, k_max + 1):
         sa, sb = seq_a[-offset], seq_b[-offset]
         ok, eff_sim = _syl_pair_match(sa, sb, is_anchor=(offset == 1))
+        if (
+            not ok
+            and offset == 2
+            and matched_total == 1
+            and seq_a[-1].coda_cls in _NASAL_CODAS
+            and seq_b[-1].coda_cls in _NASAL_CODAS
+            and seq_a[-1].vowel_cls == seq_b[-1].vowel_cls
+            and sa.vowel_cls in {"O", "U"}
+            and sb.vowel_cls in {"O", "U"}
+        ):
+            ok, eff_sim = True, 0.78
         if not ok:
             if offset == 1 or gap_budget <= 0 or consec_miss > 0:
                 break
@@ -1408,6 +1452,17 @@ def _phrase_pair_score(
     for offset in range(1, k_max + 1):
         sa, sb = seq_a[-offset], seq_b[-offset]
         ok, eff_sim = _syl_pair_match(sa, sb, is_anchor=(offset == 1))
+        if (
+            not ok
+            and offset == 2
+            and matched_total == 1
+            and seq_a[-1].coda_cls in _NASAL_CODAS
+            and seq_b[-1].coda_cls in _NASAL_CODAS
+            and seq_a[-1].vowel_cls == seq_b[-1].vowel_cls
+            and sa.vowel_cls in {"O", "U"}
+            and sb.vowel_cls in {"O", "U"}
+        ):
+            ok, eff_sim = True, 0.78
         if not ok:
             break
         matched_total += 1
@@ -1496,6 +1551,7 @@ def _score_highlight_end_pair(
         matched_total = 0
         matched_stem = 0
         coda_locks = 0
+        compat_locks = 0
         sim_sum = 0.0
         for offset in range(1, k_max + 1):
             sa, sb = seq_a[-offset], seq_b[-offset]
@@ -1510,16 +1566,35 @@ def _score_highlight_end_pair(
                 matched_stem += 1
             if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls) or carried_same:
                 coda_locks += 1
+                compat_locks += 1
+            elif sa.coda_cls != "OPEN" and sb.coda_cls != "OPEN" and _codas_compatible(sa.coda_cls, sb.coda_cls):
+                compat_locks += 1
 
         if matched_total == 0 or matched_stem == 0:
             return 0.0, 0, 0, 0
 
         sa1, sb1 = seq_a[-1], seq_b[-1]
+        if (
+            sa1.lang == "EN"
+            and sb1.lang == "EN"
+            and sa1.is_unstressed
+            and sb1.is_unstressed
+            and sa1.coda_cls != sb1.coda_cls
+        ):
+            return 0.0, 0, 0, 0
         carried_same1 = bool(sa1.carried_stem_coda and sa1.carried_stem_coda == sb1.carried_stem_coda)
         if not _codas_compatible(sa1.coda_cls, sb1.coda_cls) and not carried_same1:
+            v1 = vowel_similarity(sa1.vowel_cls, sb1.vowel_cls)
             v2 = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) if matched_total >= 2 else 0.0
             cross_l_bridge = cross_single and sa1.lang != sb1.lang and matched_total >= 3 and coda_locks >= 1
-            if not cross_l_bridge and not (matched_total >= 3 and v2 >= 0.85) and not (matched_total == 2 and coda_locks >= 1 and v2 >= 0.85):
+            two_syl_plosive_bridge = (
+                matched_total >= 2
+                and matched_stem >= 2
+                and compat_locks >= 1
+                and v1 >= 0.90
+                and v2 >= 0.90
+            )
+            if not cross_l_bridge and not two_syl_plosive_bridge and not (matched_total >= 3 and v2 >= 0.85) and not (matched_total == 2 and coda_locks >= 1 and v2 >= 0.85):
                 return 0.0, 0, 0, 0
         elif sa1.coda_cls != sb1.coda_cls and not carried_same1:
             # 파열음 종성 호환(K/T/P): 직전 모음 강일치 요구 ('희극' <-> '희끗')
@@ -1532,7 +1607,7 @@ def _score_highlight_end_pair(
             return avg_sim, matched_total, matched_stem, coda_locks
         if matched_total == 2:
             if matched_stem >= 1 and avg_sim >= 0.80 and (matched_stem >= 2 or coda_locks >= 1):
-                return avg_sim, matched_total, matched_stem, coda_locks
+                return avg_sim, matched_total, matched_stem, max(coda_locks, compat_locks)
             v2_exact = vowel_similarity(seq_a[-2].vowel_cls, seq_b[-2].vowel_cls) >= 0.95
             if (
                 matched_stem == 1
@@ -1583,6 +1658,37 @@ def _is_head_tail_mosaic_rhyme(ta: EojeolToken, tb: EojeolToken) -> bool:
     if vowel_similarity(sa[-1].vowel_cls, sb[-1].vowel_cls) < 0.85:
         return False
     return True
+
+
+def _bar_end_bend_key(tok: EojeolToken) -> tuple[str, str, str] | None:
+    """각운 위치에서 모음 벤딩(ㅗ/ㅓ/ㅜ)과 자음 조음 위치 브리지를 공유하는 2음절+ 체인 키."""
+    if tok.is_all_tail or not tok.syllables or tok.syllables[-1].is_tail_grammar:
+        return None
+    if tok.text.lower() in _WEAK_INTERNAL_FILLERS:
+        return None
+    seq = tok.syls_cross
+    if len(seq) < 2:
+        return None
+    s_prev, s_last = seq[-2], seq[-1]
+    if s_last.vowel_cls not in {"O", "EO", "U", "OW"}:
+        return None
+    bend_fam = "BACK_BEND"
+
+    kr_chos = {s.raw_cho for s in tok.syllables[1:] if s.lang == "KR" and s.raw_cho}
+    codas = {s.coda_cls for s in seq[-2:] if s.coda_cls != "OPEN"}
+    en_word = re.sub(r"[^a-z]", "", tok.text.lower())
+    m_v = re.search(r"[aeiouy]+(.*)", en_word)
+    en_tail_cons = set(re.sub(r"[aeiouy]", "", m_v.group(1))) if m_v else set()
+
+    if (kr_chos & {"ㅂ", "ㅃ", "ㅍ", "ㅁ"}) or (codas & {"P", "M"}) or (en_tail_cons & {"p", "b", "f", "v", "m"}):
+        bridge_cls = "LABIAL"
+    elif (kr_chos & {"ㄱ", "ㄲ", "ㅋ"}) or (codas & {"K", "NG"}) or (en_tail_cons & {"k", "g", "c", "x"}):
+        bridge_cls = "VELAR"
+    elif (kr_chos & {"ㄷ", "ㄸ", "ㅌ", "ㅅ", "ㅆ", "ㅈ", "ㅉ", "ㅊ", "ㄴ", "ㄹ"}) or (codas & {"T", "N", "L"}) or (en_tail_cons & {"t", "d", "s", "z", "n", "l", "r"}):
+        bridge_cls = "CORONAL"
+    else:
+        return None
+    return (s_prev.vowel_cls, bend_fam, bridge_cls)
 
 
 def _compute_features_and_highlights(
@@ -1795,9 +1901,58 @@ def _compute_features_and_highlights(
                 if not (tk.end <= end_span["start"] or tk.start >= end_span["end"])
             ]
             while len(covered) >= 2 and _is_filler_or_repeated(idx, covered[0]):
+                if len(covered) == 2 and covered[0].langs == {"EN"} and covered[1].langs == {"EN"}:
+                    break
                 covered.pop(0)
                 end_span["start"] = covered[0].start
             raw_spans_by_line[idx].append(end_span)
+
+    # Pass A_slant: 연속 4마디 끝자리 한정 모음 벤딩(ㅗ/ㅓ/ㅜ) · 조음 브리지 3마디+ 체인
+    bend_keys = [
+        _bar_end_bend_key(line_eojeols[i][-1]) if (not wildcard_flags[i] and line_eojeols[i]) else None
+        for i in range(n_lines)
+    ]
+    for w0 in range(max(1, n_lines - 2)):
+        w_end = min(n_lines, w0 + 4)
+        key_buckets: dict[tuple[str, str, str], list[int]] = {}
+        for b_i in range(w0, w_end):
+            bk = bend_keys[b_i]
+            if bk is not None:
+                key_buckets.setdefault(bk, []).append(b_i)
+        for idxs in key_buckets.values():
+            if len(idxs) < 3:
+                continue
+            distinct_norms = {line_eojeols[b_i][-1].norm_key for b_i in idxs if line_eojeols[b_i]}
+            if len(distinct_norms) < 2:
+                continue
+            existing_gid = next((line_group_ids[b_i] for b_i in idxs if line_group_ids[b_i] >= 0), -1)
+            if existing_gid >= 0:
+                gid_slant = existing_gid
+            else:
+                gid_slant = next_gid
+                next_gid += 1
+            color_slant = RHYME_PALETTE[gid_slant % len(RHYME_PALETTE)]
+            for b_i in idxs:
+                if line_group_ids[b_i] < 0:
+                    line_group_ids[b_i] = gid_slant
+                best_partner_score[b_i] = max(best_partner_score[b_i], 0.58)
+                if best_partner_idx[b_i] < 0:
+                    others = [o for o in idxs if o != b_i]
+                    if others:
+                        best_partner_idx[b_i] = min(others, key=lambda o: abs(o - b_i))
+                last_tk = line_eojeols[b_i][-1]
+                if not _overlaps_existing(b_i, last_tk.start, last_tk.end):
+                    raw_spans_by_line[b_i].append(
+                        {
+                            "start": last_tk.start,
+                            "end": last_tk.end,
+                            "group_id": gid_slant,
+                            "color": color_slant,
+                            "kind": "slant",
+                            "matched_stem_syllables": 2,
+                        }
+                    )
+                    slant_hits += 1
 
     # Pass A2: 띄어쓰기 초월 구문(1~3어절) & 인접 마디 꼬리물기(chain) 라임 스팬
     line_phrases = [_build_phrase_windows(line_eojeols[i], raw_lines[i]) for i in range(n_lines)]
@@ -1854,6 +2009,8 @@ def _compute_features_and_highlights(
         sa1, sb1 = tk_a.syllables[-1], tk_b.syllables[-1]
         carried1 = bool(sa1.carried_stem_coda and sa1.carried_stem_coda == sb1.carried_stem_coda)
         if sa1.coda_cls == sb1.coda_cls or carried1:
+            return True
+        if sa1.coda_cls in _NASAL_CODAS and sb1.coda_cls in _NASAL_CODAS and vowel_similarity(sa1.vowel_cls, sb1.vowel_cls) >= 0.90:
             return True
         if coda_locks_v < 1 or sa1.is_tail_grammar != sb1.is_tail_grammar:
             return False
@@ -1988,7 +2145,7 @@ def _compute_features_and_highlights(
                 )
                 intra_rhyme_pairs += 1
 
-        end_spans_here = [sp for sp in raw_spans_by_line[idx] if sp.get("kind") == "end"]
+        end_spans_here = [sp for sp in raw_spans_by_line[idx] if sp.get("kind") in {"end", "slant"}]
 
         def _inside_end_span_allow(tk: EojeolToken, sc_val: float, m_tot_val: int, partner: EojeolToken) -> bool:
             """기존 각운 스팬과 겹칠 때는 각운 핵심 어절과 2음절 이상+모음결이 맞물릴 때만 같은 그룹으로 병합."""
@@ -2042,6 +2199,7 @@ def _compute_features_and_highlights(
                     for sa, sb in zip(toks[a_i].syllables[-m_tot:], toks[b_i].syllables[-m_tot:])
                     if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls)
                     or (sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+                    or (sa.coda_cls != "OPEN" and sb.coda_cls != "OPEN" and _codas_compatible(sa.coda_cls, sb.coda_cls))
                 )
                 asym_tail_open = (
                     m_tot <= 2
@@ -2161,7 +2319,7 @@ def _compute_features_and_highlights(
 
     def _group_rank_key(old_g: int) -> tuple[int, int, int, tuple[int, int]]:
         items = group_occurrences[old_g]
-        is_non_end = 0 if any(sp.get("kind") == "end" for _, sp in items) else 1
+        is_non_end = 0 if any(sp.get("kind") in {"end", "slant"} for _, sp in items) else 1
         first_pos = min((b_i, sp["start"]) for b_i, sp in items)
         return (is_non_end, -_group_syl_len(old_g), -len(items), first_pos)
 
@@ -2170,7 +2328,7 @@ def _compute_features_and_highlights(
         if len(items) >= 2
     ]
     valid_gids.sort(key=_group_rank_key)
-    end_gids = [g for g in valid_gids if any(sp.get("kind") == "end" for _, sp in group_occurrences[g])]
+    end_gids = [g for g in valid_gids if any(sp.get("kind") in {"end", "slant"} for _, sp in group_occurrences[g])]
     non_end_gids = [g for g in valid_gids if g not in end_gids]
     max_groups = max(4 if n_lines >= 6 else 3, len(end_gids))
     kept_gids = end_gids + non_end_gids[: max(0, max_groups - len(end_gids))]
@@ -2191,7 +2349,7 @@ def _compute_features_and_highlights(
             covered_bars |= g_bars
     kept_gids.sort(
         key=lambda old_g: (
-            0 if any(sp.get("kind") == "end" for _, sp in group_occurrences[old_g]) else 1,
+            0 if any(sp.get("kind") in {"end", "slant"} for _, sp in group_occurrences[old_g]) else 1,
             min((b_i, sp["start"]) for b_i, sp in group_occurrences[old_g]),
         )
     )
@@ -2207,7 +2365,7 @@ def _compute_features_and_highlights(
         examples: list[str] = []
         seen_ex: set[str] = set()
         bar_indices: list[int] = []
-        for b_i, sp in sorted(items, key=lambda x: (0 if x[1].get("kind") == "end" else 1, x[0], x[1]["start"])):
+        for b_i, sp in sorted(items, key=lambda x: (0 if x[1].get("kind") in {"end", "slant"} else 1, x[0], x[1]["start"])):
             seg = raw_lines[b_i][sp["start"]:sp["end"]]
             if seg and seg.lower() not in seen_ex:
                 seen_ex.add(seg.lower())
@@ -2215,7 +2373,7 @@ def _compute_features_and_highlights(
             if b_i not in bar_indices:
                 bar_indices.append(b_i)
         kinds = {sp.get("kind", "end") for _, sp in items}
-        g_kind = "end" if "end" in kinds else ("chain" if "chain" in kinds else ("mid" if "mid" in kinds else "internal"))
+        g_kind = "end" if "end" in kinds else ("slant" if "slant" in kinds else ("chain" if "chain" in kinds else ("mid" if "mid" in kinds else "internal")))
         meta = {
             "group_id": new_g,
             "label": label,
@@ -2249,7 +2407,7 @@ def _compute_features_and_highlights(
                 }
             )
 
-        end_sp = next((sp for sp in spans if sp.get("kind") == "end"), None)
+        end_sp = next((sp for sp in spans if sp.get("kind") in {"end", "slant"}), None)
         if end_sp is not None:
             g = end_sp["group_id"]
             color = end_sp["color"]
@@ -2261,7 +2419,8 @@ def _compute_features_and_highlights(
             color = None
 
         has_intra_or_mid = any(sp.get("kind") in {"internal", "mid", "chain"} for sp in spans)
-        if bar_self_hits[idx] and best_partner_score[idx] < 0.45:
+        has_multi_word_span = any(" " in raw_ln[sp["start"]:sp["end"]].strip() for sp in spans)
+        if bar_self_hits[idx] and best_partner_score[idx] < 0.45 and not has_intra_or_mid and not has_multi_word_span:
             warn = "self_rhyme"
         elif bar_cliche_hits[idx] and best_partner_score[idx] < 0.45:
             warn = "cliche"
