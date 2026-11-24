@@ -2161,6 +2161,42 @@ def analyze_rhyme_endpoint(payload: RhymeAnalyzeRequest, request: Request = None
         raise HTTPException(status_code=500, detail=f"라임 분석 중 오류가 발생했습니다: {exc}")
 
 
+def _warmup_audio_pipeline() -> None:
+    """서버 기동 직후 백그라운드에서 3초 더미 WAV로 librosa JIT 및 CLAP 첫 추론을 1회 예열한다."""
+    import wave
+
+    tmp_wav = None
+    try:
+        sr = 48000
+        t = np.linspace(0.0, 3.0, sr * 3, endpoint=False)
+        sig = (0.15 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+        pcm = np.clip(sig * 32767.0, -32768, 32767).astype(np.int16)
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as f:
+            tmp_wav = f.name
+        with wave.open(tmp_wav, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())
+
+        audio_feats, _, _, hl_offset, y_clap = extract_full_audio_features(tmp_wav)
+        run_clap_and_genre_brain(tmp_wav, hl_offset, "auto", audio_feats, y_48k=y_clap)
+        print("🔥 [Warm-up] librosa JIT & LAION-CLAP 첫 추론 예열 완료!")
+    except Exception as exc:
+        print(f"⚠️ [Warm-up] 예열 생략(기능 영향 없음): {exc}")
+    finally:
+        if tmp_wav and os.path.exists(tmp_wav):
+            try:
+                os.remove(tmp_wav)
+            except OSError:
+                pass
+
+
+@app.on_event("startup")
+def _schedule_audio_warmup() -> None:
+    threading.Thread(target=_warmup_audio_pipeline, daemon=True).start()
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=7860)
