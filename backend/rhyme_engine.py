@@ -75,6 +75,13 @@ VOWEL_DISPLAY_KR: dict[str, str] = {
     "AY": "아이", "EY": "에이", "AW": "아우", "OW": "오우", "OY": "오이",
 }
 
+VOWEL_DISPLAY_EN: dict[str, str] = {
+    "A": "AH", "AE": "EH", "EO": "UH", "O": "OH", "U": "OO", "EU": "EU", "I": "EE",
+    "AY": "AY", "EY": "EY", "AW": "AW", "OW": "OW", "OY": "OY",
+}
+
+GROUP_LABELS: list[str] = list("ABCDEFGH")
+
 KR_CODA_CLASS: dict[str, str] = {
     "": "OPEN",
     "ㄱ": "K", "ㄲ": "K", "ㅋ": "K",
@@ -215,6 +222,22 @@ EN_STOPWORDS: set[str] = {
     "ayy", "oh", "yo", "hey", "na", "la",
     "it's", "that's", "there's", "he's", "she's", "what's", "who's", "i'm", "you're",
     "we're", "they're", "i've", "you've", "we've", "i'll", "you'll", "don't", "can't", "won't", "didn't",
+}
+
+# 한 줄 내 단순 연결어/부사/조사형 어절이 내부 라임으로 과잉 하이라이트되는 것을 방지
+_WEAK_INTERNAL_FILLERS: set[str] = {
+    "위를", "속을", "안을", "앞을", "뒤를", "위로", "속으로", "앞에", "앞엔", "뒤에",
+    "에서", "으로", "처럼", "같이", "너무", "정말", "진짜", "그냥", "다시", "계속",
+    "모든", "항상", "매우", "아주", "조금", "많이",
+    "every", "single", "always", "never", "really", "very", "just", "like",
+    "into", "over", "under", "about", "around",
+}
+
+# 추천 칩에서 부적절하거나 뜬금없는 단어를 걸러내기 위한 필터
+_SUGGESTION_BLOCKLIST: set[str] = {
+    "suicide", "murder", "rape", "nigger", "nigga", "fuck", "fucking",
+    "shit", "bitch", "cunt", "whore", "slut",
+    "자살", "시발", "씨발", "병신", "개새끼", "존나",
 }
 
 FEATURE_COLS = [
@@ -621,6 +644,93 @@ def text_to_syllables(text: str, line_idx: int = 0) -> list[SyllableUnit]:
     return units
 
 
+_EDGE_PUNCT_RE = re.compile(r"^[^0-9A-Za-z가-힣]+|[^0-9A-Za-z가-힣]+$")
+
+
+@dataclass
+class EojeolToken:
+    idx: int
+    text: str
+    start: int
+    end: int
+    syllables: list[SyllableUnit]
+    syls_std: list[SyllableUnit]
+    syls_cross: list[SyllableUnit]
+    langs: set[str]
+    is_all_tail: bool
+    norm_key: str
+
+
+def tokenize_eojeols(raw_line: str, line_idx: int = 0) -> list[EojeolToken]:
+    """원문을 공백 어절 단위로 분리하고 각 어절별 음절/음운 시퀀스를 원문 인덱스와 1:1 매핑한다."""
+    tokens: list[EojeolToken] = []
+    for m in re.finditer(r"\S+", raw_line):
+        raw_tok = m.group(0)
+        start, end = m.span()
+        lead_m = re.match(r"^[^0-9A-Za-z가-힣]+", raw_tok)
+        trail_m = re.search(r"[^0-9A-Za-z가-힣]+$", raw_tok)
+        if lead_m:
+            start += len(lead_m.group(0))
+        if trail_m:
+            end -= len(trail_m.group(0))
+        if end <= start:
+            continue
+        clean_text = raw_line[start:end]
+        syls = text_to_syllables(clean_text, line_idx=line_idx)
+        if not syls:
+            continue
+        eidx = len(tokens)
+        shifted: list[SyllableUnit] = []
+        for s in syls:
+            shifted.append(
+                SyllableUnit(
+                    surface=s.surface,
+                    pron=s.pron,
+                    vowel_cls=s.vowel_cls,
+                    coda_cls=s.coda_cls,
+                    lang=s.lang,
+                    is_tail_grammar=s.is_tail_grammar,
+                    word_idx=eidx,
+                    norm_word=s.norm_word,
+                    raw_cho=s.raw_cho,
+                    raw_jung=s.raw_jung,
+                    raw_orig_jong=s.raw_orig_jong,
+                    carried_stem_coda=s.carried_stem_coda,
+                    line_idx=line_idx,
+                    char_start=start + s.char_start,
+                    char_end=start + s.char_end,
+                    is_epenthetic_loan=s.is_epenthetic_loan,
+                    is_unstressed=s.is_unstressed,
+                )
+            )
+        syls_std = _effective_syllable_seq(shifted, cross_lingual=False)
+        syls_cross = _effective_syllable_seq(shifted, cross_lingual=True)
+        langs = {s.lang for s in shifted}
+        is_all_tail = all(s.is_tail_grammar for s in shifted)
+        stem_words: list[str] = []
+        for s in shifted:
+            if not s.is_tail_grammar and s.norm_word:
+                w = s.norm_word.lower()
+                if not stem_words or stem_words[-1] != w:
+                    stem_words.append(w)
+        norm_key = "".join(stem_words) if stem_words else clean_text.lower()
+        tokens.append(
+            EojeolToken(
+                idx=eidx,
+                text=clean_text,
+                start=start,
+                end=end,
+                syllables=shifted,
+                syls_std=syls_std,
+                syls_cross=syls_cross,
+                langs=langs,
+                is_all_tail=is_all_tail,
+                norm_key=norm_key,
+            )
+        )
+    return tokens
+
+
 def vowel_similarity(v1: str, v2: str) -> float:
     if v1 == v2:
         return 1.0
@@ -869,11 +979,406 @@ def score_rhyme_pair(line_a: str, line_b: str) -> dict[str, Any]:
     return best
 
 
+def _syl_pair_match(sa: SyllableUnit, sb: SyllableUnit) -> tuple[bool, float]:
+    """두 음절의 모음·받침·연음 어간 종성을 함께 비교해 매칭 여부와 유사도를 반환한다."""
+    v_sim = vowel_similarity(sa.vowel_cls, sb.vowel_cls)
+    reduced_a = sa.lang == "EN" and (sa.is_unstressed or sa.is_tail_grammar)
+    reduced_b = sb.lang == "EN" and (sb.is_unstressed or sb.is_tail_grammar)
+    if v_sim < 0.70 and reduced_a and reduced_b and sa.coda_cls == sb.coda_cls:
+        if sa.vowel_cls in {"EO", "I", "EU"} and sb.vowel_cls in {"EO", "I", "EU"}:
+            v_sim = 0.85
+    coda_same = sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls
+    carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+    eff_sim = min(1.0, v_sim + (0.18 if coda_same else 0.0) + (0.22 if carried_same else 0.0))
+    matched = v_sim >= 0.70 or (eff_sim >= 0.60 and (coda_same or carried_same))
+    return matched, eff_sim
+
+
+def _is_identical_eojeol(a: EojeolToken, b: EojeolToken) -> bool:
+    la, lb = a.text.lower(), b.text.lower()
+    if la == lb:
+        return True
+    if a.norm_key and b.norm_key and not a.is_all_tail and not b.is_all_tail:
+        if a.norm_key == b.norm_key:
+            return True
+        if b.norm_key in {"못" + a.norm_key, "안" + a.norm_key} or a.norm_key in {"못" + b.norm_key, "안" + b.norm_key}:
+            return True
+    return False
+
+
+def _eval_eojeol_seq_pair(seq_a: list[SyllableUnit], seq_b: list[SyllableUnit]) -> tuple[float, int, int]:
+    k_max = min(len(seq_a), len(seq_b))
+    if k_max == 0:
+        return 0.0, 0, 0
+    matched_total = 0
+    matched_stem = 0
+    sim_sum = 0.0
+    # 단일 어절 내부 비교에서는 중간 불일치 모음을 건너뛰지 않도록 연속 매칭만 허용 (거리를/어둠을 병합 방지)
+    gap_budget = 0
+    consec_miss = 0
+    strict_match_exists = False
+
+    for offset in range(1, k_max + 1):
+        sa, sb = seq_a[-offset], seq_b[-offset]
+        ok, eff_sim = _syl_pair_match(sa, sb)
+        if not ok:
+            if offset == 1 or gap_budget <= 0 or consec_miss > 0:
+                break
+            gap_budget -= 1
+            consec_miss += 1
+            continue
+        consec_miss = 0
+        matched_total += 1
+        sim_sum += eff_sim
+        both_tail = sa.is_tail_grammar and sb.is_tail_grammar
+        carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+        if not both_tail or carried_same:
+            matched_stem += 1
+        if vowel_similarity(sa.vowel_cls, sb.vowel_cls) >= 0.85:
+            strict_match_exists = True
+
+    if matched_stem == 0:
+        return 0.0, 0, 0
+    if matched_total == 1:
+        sa, sb = seq_a[-1], seq_b[-1]
+        coda_same = sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls
+        carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+        if not (min(len(seq_a), len(seq_b)) == 1 and (coda_same or carried_same) and sim_sum >= 0.95):
+            return 0.0, 0, 0
+    elif not strict_match_exists and matched_stem < 2:
+        return 0.0, 0, 0
+
+    avg_sim = round(sim_sum / max(1, matched_total), 4)
+    return avg_sim, matched_total, matched_stem
+
+
+def _eojeol_pair_score(a: EojeolToken, b: EojeolToken) -> tuple[float, int, int]:
+    """두 어절 토큰 사이의 라임 유사도(점수, 총 매칭 음절, 어간 매칭 음절)를 반환한다."""
+    if _is_identical_eojeol(a, b) or (a.is_all_tail and b.is_all_tail):
+        return 0.0, 0, 0
+    if a.text.lower() in _WEAK_INTERNAL_FILLERS or b.text.lower() in _WEAK_INTERNAL_FILLERS:
+        return 0.0, 0, 0
+
+    has_loan_or_cross = (
+        a.langs != b.langs
+        or any(s.is_epenthetic_loan for s in a.syllables)
+        or any(s.is_epenthetic_loan for s in b.syllables)
+    )
+    candidates: list[tuple[list[SyllableUnit], list[SyllableUnit]]] = [(a.syls_std, b.syls_std)]
+    if has_loan_or_cross:
+        candidates.append((a.syls_cross, b.syls_cross))
+
+    # 끝 조사/어미 1음절을 제외한 어간 정렬도 보조 평가 (예: 자격이 / 가격은, 바닥을 / 사라져)
+    for seq_a, seq_b in list(candidates):
+        sa_trim = seq_a[:-1] if len(seq_a) >= 2 and seq_a[-1].is_tail_grammar else seq_a
+        sb_trim = seq_b[:-1] if len(seq_b) >= 2 and seq_b[-1].is_tail_grammar else seq_b
+        if len(sa_trim) != len(seq_a) or len(sb_trim) != len(seq_b):
+            candidates.append((sa_trim, sb_trim))
+
+    best = (0.0, 0, 0)
+    for seq_a, seq_b in candidates:
+        res = _eval_eojeol_seq_pair(seq_a, seq_b)
+        if (res[2], res[0], res[1]) > (best[2], best[0], best[1]):
+            best = res
+    return best
+
+
+def _extract_interline_end_span(
+    toks_a: list[EojeolToken],
+    toks_b: list[EojeolToken],
+    group_id: int,
+    color: str,
+    matched_stem_syllables: int,
+) -> dict[str, Any] | None:
+    """줄 간 각운 매칭에서 음절이 중간에 잘리지 않도록 어절 경계 단위로 스팬을 추출한다."""
+    if not toks_a or not toks_b:
+        return None
+    tail_a = toks_a[-3:]
+    tail_b = toks_b[-3:]
+    langs_a = {lg for t in tail_a for lg in t.langs}
+    langs_b = {lg for t in tail_b for lg in t.langs}
+    use_cross = (
+        langs_a != langs_b
+        or any(s.is_epenthetic_loan for t in tail_a for s in t.syllables)
+        or any(s.is_epenthetic_loan for t in tail_b for s in t.syllables)
+    )
+
+    flat_a = [
+        (t.idx, s)
+        for t in tail_a
+        for s in (t.syls_cross if use_cross else t.syls_std)
+    ][-7:]
+    flat_b = [
+        (t.idx, s)
+        for t in tail_b
+        for s in (t.syls_cross if use_cross else t.syls_std)
+    ][-7:]
+
+    k_max = min(len(flat_a), len(flat_b))
+    matched_eidxs: list[int] = []
+    pre_gap_eidxs: list[int] = []
+    matched_stem_count = 0
+    gap_budget = 1
+    consec_miss = 0
+    post_gap_stem = 0
+    used_gap = False
+
+    for offset in range(1, k_max + 1):
+        eidx_a, sa = flat_a[-offset]
+        _, sb = flat_b[-offset]
+        ok, _ = _syl_pair_match(sa, sb)
+        if not ok:
+            if offset == 1 or gap_budget <= 0 or consec_miss > 0:
+                break
+            gap_budget -= 1
+            consec_miss += 1
+            used_gap = True
+            continue
+        consec_miss = 0
+        both_tail = sa.is_tail_grammar and sb.is_tail_grammar
+        carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+        is_stem_hit = (not both_tail) or carried_same
+        if is_stem_hit:
+            matched_stem_count += 1
+            if used_gap:
+                post_gap_stem += 1
+        matched_eidxs.append(eidx_a)
+        if not used_gap:
+            pre_gap_eidxs.append(eidx_a)
+
+    # 끝 어절이 달라서 직전 어절(예: 자격이 / 가격이)에서 각운이 성립한 경우 보조 탐색
+    if matched_stem_count == 0:
+        best_tok_idx = -1
+        best_sc = (0.0, 0, 0)
+        for ta in reversed(tail_a):
+            for tb in reversed(tail_b):
+                sc = _eojeol_pair_score(ta, tb)
+                if sc[2] >= 1 and sc[0] >= 0.72 and (sc[2], sc[0], sc[1]) > (best_sc[2], best_sc[0], best_sc[1]):
+                    best_sc = sc
+                    best_tok_idx = ta.idx
+        if best_tok_idx >= 0:
+            t_hit = toks_a[best_tok_idx]
+            return {
+                "start": t_hit.start,
+                "end": t_hit.end,
+                "group_id": group_id,
+                "color": color,
+                "kind": "end",
+                "matched_stem_syllables": matched_stem_syllables,
+            }
+        return None
+
+    # 브리지 갭을 넘었으나 갭 너머에 유효 어간 매칭이 없으면 갭 이전 매칭 어절까지만 유지
+    if used_gap and post_gap_stem == 0:
+        matched_eidxs = pre_gap_eidxs or [toks_a[-1].idx]
+
+    min_eidx = min(matched_eidxs)
+    max_eidx = max(matched_eidxs)
+    # 3어절 초과 시 최근 2어절로 컴팩트하게 정규화
+    if max_eidx - min_eidx >= 2:
+        min_eidx = max(min_eidx, max_eidx - 1)
+
+    return {
+        "start": toks_a[min_eidx].start,
+        "end": toks_a[max_eidx].end,
+        "group_id": group_id,
+        "color": color,
+        "kind": "end",
+        "matched_stem_syllables": matched_stem_syllables,
+    }
+
+
+def _compute_group_vowel_pattern(
+    group_items: list[tuple[int, dict[str, Any]]],
+    line_eojeols: list[list[EojeolToken]],
+    lang: str,
+) -> tuple[str, int]:
+    """그룹에 속한 스팬들의 공통 모음 패턴(예: ㅏ-ㅕ-ㅣ)과 음절 깊이를 계산한다."""
+    seqs: list[list[str]] = []
+    langs_in_group: set[str] = set()
+    for b_idx, sp in group_items:
+        toks = [
+            tk for tk in line_eojeols[b_idx]
+            if not (tk.end <= sp["start"] or tk.start >= sp["end"])
+        ]
+        for tk in toks:
+            langs_in_group |= tk.langs
+
+    use_cross = len(langs_in_group) > 1
+    for b_idx, sp in group_items:
+        toks = [
+            tk for tk in line_eojeols[b_idx]
+            if not (tk.end <= sp["start"] or tk.start >= sp["end"])
+        ]
+        if not toks:
+            continue
+        syls = [
+            s for tk in toks
+            for s in (tk.syls_cross if (use_cross or any(x.is_epenthetic_loan for x in tk.syllables)) else tk.syls_std)
+        ]
+        if syls:
+            seqs.append([s.vowel_cls for s in syls[-4:]])
+
+    if not seqs:
+        return "", 0
+
+    min_len = min(len(s) for s in seqs)
+    common_rev: list[str] = []
+    for offset in range(1, min(4, min_len) + 1):
+        cand_vs = [s[-offset] for s in seqs]
+        anchor = cand_vs[0]
+        if all(vowel_similarity(anchor, v) >= 0.70 for v in cand_vs):
+            # 대표 모음은 다수결 우선
+            common_rev.append(Counter(cand_vs).most_common(1)[0][0])
+        elif offset >= 2 and all(vowel_similarity(anchor, v) >= 0.45 for v in cand_vs):
+            # 받침이 맞물린 슬랜트 음절(예: 벌건/볼 건)도 모음 결에 포함
+            common_rev.append(Counter(cand_vs).most_common(1)[0][0])
+        else:
+            if offset == 1:
+                common_rev.append(Counter(cand_vs).most_common(1)[0][0])
+            else:
+                break
+
+    if len(common_rev) == 1 and min_len >= 2:
+        # 1음절만 일치할 때는 직전 모음까지 2음절 맥락 표시
+        prev_cand = Counter(s[-2] for s in seqs if len(s) >= 2).most_common(1)
+        if prev_cand:
+            common_rev.append(prev_cand[0][0])
+
+    pattern_cls = list(reversed(common_rev))
+    disp_map = VOWEL_DISPLAY_EN if (lang == "en" and langs_in_group == {"EN"}) else VOWEL_DISPLAY_KR
+    pattern_str = "-".join(disp_map.get(v, v) for v in pattern_cls)
+    return pattern_str, len(pattern_cls)
+
+
+@dataclass
+class PhraseWindow:
+    eidx_start: int
+    eidx_end: int
+    start: int
+    end: int
+    text: str
+    syls_std: list[SyllableUnit]
+    syls_cross: list[SyllableUnit]
+    langs: set[str]
+    is_all_tail: bool
+
+
+def _build_phrase_windows(toks: list[EojeolToken], raw_line: str) -> list[PhraseWindow]:
+    """띄어쓰기를 넘나드는 1~3어절 구문 윈도우를 생성한다 ('벌건' <-> '볼 건' 등)."""
+    windows: list[PhraseWindow] = []
+    n_tok = len(toks)
+    for i in range(n_tok):
+        if toks[i].text.lower() in _WEAK_INTERNAL_FILLERS:
+            continue
+        for span_len in (1, 2, 3):
+            j = i + span_len - 1
+            if j >= n_tok:
+                break
+            if toks[j].text.lower() in _WEAK_INTERNAL_FILLERS:
+                continue
+            sub = toks[i : j + 1]
+            if span_len == 2 and toks[i].text.lower() == toks[j].text.lower():
+                continue
+            if span_len == 3 and not any(len(t.syllables) == 1 for t in sub):
+                continue
+            syls_std = [s for t in sub for s in t.syls_std]
+            syls_cross = [s for t in sub for s in t.syls_cross]
+            if not (2 <= len(syls_std) <= 6):
+                continue
+            if span_len == 3 and len(syls_std) < 3:
+                continue
+            is_all_tail = all(t.is_all_tail for t in sub)
+            if is_all_tail:
+                continue
+            st, ed = toks[i].start, toks[j].end
+            windows.append(
+                PhraseWindow(
+                    eidx_start=i,
+                    eidx_end=j,
+                    start=st,
+                    end=ed,
+                    text=raw_line[st:ed],
+                    syls_std=syls_std,
+                    syls_cross=syls_cross,
+                    langs={lg for t in sub for lg in t.langs},
+                    is_all_tail=is_all_tail,
+                )
+            )
+    return windows
+
+
+def _phrase_pair_score(
+    pa: PhraseWindow,
+    pb: PhraseWindow,
+    toks_a: list[EojeolToken],
+    toks_b: list[EojeolToken],
+) -> tuple[float, int, int, int]:
+    """두 구문 윈도우의 연속 말미 음운 매칭 점수(avg_sim, total, stem, coda_locks)를 계산한다."""
+    if pa.text.lower() == pb.text.lower() or (pa.is_all_tail and pb.is_all_tail):
+        return 0.0, 0, 0, 0
+    if pa.eidx_start == pa.eidx_end and pb.eidx_start == pb.eidx_end:
+        if _is_identical_eojeol(toks_a[pa.eidx_start], toks_b[pb.eidx_start]):
+            return 0.0, 0, 0, 0
+
+    same_last_tok = toks_a[pa.eidx_end].text.lower() == toks_b[pb.eidx_end].text.lower()
+    if same_last_tok and (pa.eidx_start == pa.eidx_end or pb.eidx_start == pb.eidx_end):
+        return 0.0, 0, 0, 0
+
+    has_loan_or_cross = (
+        pa.langs != pb.langs
+        or any(s.is_epenthetic_loan for s in pa.syls_std)
+        or any(s.is_epenthetic_loan for s in pb.syls_std)
+    )
+    seq_a = pa.syls_cross if has_loan_or_cross else pa.syls_std
+    seq_b = pb.syls_cross if has_loan_or_cross else pb.syls_std
+
+    k_max = min(len(seq_a), len(seq_b))
+    matched_total = 0
+    matched_stem = 0
+    coda_locks = 0
+    sim_sum = 0.0
+    touched_a: set[int] = set()
+    touched_b: set[int] = set()
+
+    for offset in range(1, k_max + 1):
+        sa, sb = seq_a[-offset], seq_b[-offset]
+        ok, eff_sim = _syl_pair_match(sa, sb)
+        if not ok:
+            break
+        matched_total += 1
+        sim_sum += eff_sim
+        touched_a.add(sa.word_idx)
+        touched_b.add(sb.word_idx)
+        both_tail = sa.is_tail_grammar and sb.is_tail_grammar
+        carried_same = bool(sa.carried_stem_coda and sa.carried_stem_coda == sb.carried_stem_coda)
+        if not both_tail or carried_same:
+            matched_stem += 1
+        if (sa.coda_cls != "OPEN" and sa.coda_cls == sb.coda_cls) or carried_same:
+            coda_locks += 1
+
+    # 시작 어절까지 실제로 음운 매칭에 참여했을 때만 해당 구문 길이 인정 (쓸데없는 앞단어 팽창 방지)
+    if pa.eidx_start not in touched_a or pb.eidx_start not in touched_b:
+        return 0.0, 0, 0, 0
+    if matched_stem == 0:
+        return 0.0, 0, 0, 0
+    if same_last_tok and matched_total <= len(toks_a[pa.eidx_end].syllables):
+        return 0.0, 0, 0, 0
+
+    avg_sim = round(sim_sum / max(1, matched_total), 4)
+    if matched_total >= 3 and matched_stem >= 2 and avg_sim >= 0.72:
+        return avg_sim, matched_total, matched_stem, coda_locks
+    if matched_total >= 2 and matched_stem >= 2 and avg_sim >= 0.78 and (coda_locks >= 1 or avg_sim >= 0.90):
+        return avg_sim, matched_total, matched_stem, coda_locks
+    return 0.0, 0, 0, 0
+
+
 def _compute_features_and_highlights(
     raw_lines: list[str],
     eval_lines: list[str],
     wildcard_flags: list[bool],
     emb_map: dict[str, np.ndarray],
+    lang: str = "ko",
 ) -> dict[str, Any]:
     n_lines = len(eval_lines)
     line_syllables = [text_to_syllables(ln, line_idx=idx) for idx, ln in enumerate(eval_lines)]
@@ -1013,40 +1518,381 @@ def _compute_features_and_highlights(
                         stack.append(nxt)
             gid += 1
 
-    # 각 마디 하이라이트 스팬 (char_start..char_end on raw_lines[idx])
+    # 각 마디 어절 단위 다중 하이라이트 스팬 추출 (Pass A: 줄 간 각운 / Pass B: 줄 간 중간운 / Pass C: 한 줄 내 연속·내부 라임)
+    line_eojeols = [tokenize_eojeols(raw_lines[i], line_idx=i) for i in range(n_lines)]
+    line_tok_counts = [Counter(t.text.lower() for t in toks) for toks in line_eojeols]
+    raw_spans_by_line: list[list[dict[str, Any]]] = [[] for _ in range(n_lines)]
+    next_gid = max((g for g in line_group_ids if g >= 0), default=-1) + 1
+
+    def _overlaps_existing(line_i: int, st: int, ed: int) -> bool:
+        return any(not (ed <= sp["start"] or st >= sp["end"]) for sp in raw_spans_by_line[line_i])
+
+    def _is_filler_or_repeated(line_i: int, tk: EojeolToken) -> bool:
+        tl = tk.text.lower()
+        return (
+            tl in _WEAK_INTERNAL_FILLERS
+            or tk.is_all_tail
+            or (line_tok_counts[line_i].get(tl, 0) >= 2 and len(tk.syllables) <= 1)
+        )
+
+    def _find_overlapping_span(line_i: int, st: int, ed: int) -> dict[str, Any] | None:
+        for sp in raw_spans_by_line[line_i]:
+            if not (ed <= sp["start"] or st >= sp["end"]):
+                return sp
+        return None
+
+    # Pass A: 줄 간 각운(end) 스팬
+    for idx in range(n_lines):
+        g = line_group_ids[idx]
+        partner = best_partner_idx[idx]
+        if wildcard_flags[idx] or g < 0 or partner < 0:
+            continue
+        color = RHYME_PALETTE[g % len(RHYME_PALETTE)]
+        end_span = _extract_interline_end_span(
+            line_eojeols[idx],
+            line_eojeols[partner],
+            group_id=g,
+            color=color,
+            matched_stem_syllables=best_partner_stem[idx],
+        )
+        if end_span is not None and end_span["end"] > end_span["start"]:
+            # 반복 조사/부사 어절(예: '위를')이 앞쪽에 함께 묶인 경우 끝 어절만 깔끔하게 유지
+            covered = [
+                tk for tk in line_eojeols[idx]
+                if not (tk.end <= end_span["start"] or tk.start >= end_span["end"])
+            ]
+            while len(covered) >= 2 and _is_filler_or_repeated(idx, covered[0]):
+                covered.pop(0)
+                end_span["start"] = covered[0].start
+            raw_spans_by_line[idx].append(end_span)
+
+    # Pass A2: 띄어쓰기 초월 구문(1~3어절) & 인접 마디 꼬리물기(chain) 라임 스팬
+    line_phrases = [_build_phrase_windows(line_eojeols[i], raw_lines[i]) for i in range(n_lines)]
+    for i in range(n_lines):
+        if wildcard_flags[i] or not line_phrases[i]:
+            continue
+        for j in range(i + 1, min(n_lines, i + 3)):
+            if wildcard_flags[j] or not line_phrases[j]:
+                continue
+            cands: list[tuple[tuple[int, int, int, float], PhraseWindow, PhraseWindow]] = []
+            for pa in line_phrases[i]:
+                for pb in line_phrases[j]:
+                    is_multi = (pa.eidx_end > pa.eidx_start) or (pb.eidx_end > pb.eidx_start)
+                    near_end = (pa.eidx_end >= len(line_eojeols[i]) - 1) or (pb.eidx_end >= len(line_eojeols[j]) - 1)
+                    if j != i + 1 and abs(pa.eidx_start - pb.eidx_start) > 3 and not near_end:
+                        continue
+                    avg_sim, m_tot, m_stem, coda_locks = _phrase_pair_score(
+                        pa, pb, line_eojeols[i], line_eojeols[j]
+                    )
+                    if avg_sim > 0.0 and (is_multi or (j == i + 1 and m_tot >= 2 and m_stem >= 2)):
+                        cands.append(((m_tot, m_stem, coda_locks, avg_sim), pa, pb))
+            cands.sort(key=lambda x: x[0], reverse=True)
+            for _, pa, pb in cands:
+                sp_a = _find_overlapping_span(i, pa.start, pa.end)
+                sp_b = _find_overlapping_span(j, pb.start, pb.end)
+                if sp_a is not None and sp_b is not None:
+                    continue
+                if sp_a is not None:
+                    if not (pa.start == sp_a["start"] and pa.end == sp_a["end"]):
+                        continue
+                    raw_spans_by_line[j].append(
+                        {"start": pb.start, "end": pb.end, "group_id": sp_a["group_id"], "color": sp_a["color"], "kind": "chain"}
+                    )
+                elif sp_b is not None:
+                    if not (pb.start == sp_b["start"] and pb.end == sp_b["end"]):
+                        continue
+                    raw_spans_by_line[i].append(
+                        {"start": pa.start, "end": pa.end, "group_id": sp_b["group_id"], "color": sp_b["color"], "kind": "chain"}
+                    )
+                else:
+                    gid_ch = next_gid
+                    next_gid += 1
+                    ch_color = RHYME_PALETTE[gid_ch % len(RHYME_PALETTE)]
+                    kind_lbl = "chain" if (pa.eidx_end >= len(line_eojeols[i]) - 1 or pb.eidx_end >= len(line_eojeols[j]) - 1) else "mid"
+                    raw_spans_by_line[i].append(
+                        {"start": pa.start, "end": pa.end, "group_id": gid_ch, "color": ch_color, "kind": kind_lbl}
+                    )
+                    raw_spans_by_line[j].append(
+                        {"start": pb.start, "end": pb.end, "group_id": gid_ch, "color": ch_color, "kind": kind_lbl}
+                    )
+
+    # Pass B: 줄 간 중간운(mid) 스팬
+    for i in range(n_lines):
+        if wildcard_flags[i] or len(line_eojeols[i]) < 2:
+            continue
+        for j in range(i + 1, min(n_lines, i + 3)):
+            if wildcard_flags[j] or len(line_eojeols[j]) < 2:
+                continue
+            for ta in line_eojeols[i]:
+                if ta.is_all_tail or _is_filler_or_repeated(i, ta) or _overlaps_existing(i, ta.start, ta.end):
+                    continue
+                best_tb = None
+                best_pair = (0.0, 0, 0)
+                for tb in line_eojeols[j]:
+                    if tb.is_all_tail or _is_filler_or_repeated(j, tb) or _overlaps_existing(j, tb.start, tb.end):
+                        continue
+                    if abs(ta.idx - tb.idx) > 2:
+                        continue
+                    sc, m_tot, m_stem = _eojeol_pair_score(ta, tb)
+                    if (m_stem >= 2 and sc >= 0.80) or (m_tot >= 2 and m_stem >= 1 and sc >= 0.88):
+                        if (m_stem, sc, m_tot) > (best_pair[2], best_pair[0], best_pair[1]):
+                            best_pair = (sc, m_tot, m_stem)
+                            best_tb = tb
+                if best_tb is not None:
+                    gid_mid = next_gid
+                    next_gid += 1
+                    mid_color = RHYME_PALETTE[gid_mid % len(RHYME_PALETTE)]
+                    raw_spans_by_line[i].append(
+                        {"start": ta.start, "end": ta.end, "group_id": gid_mid, "color": mid_color, "kind": "mid"}
+                    )
+                    raw_spans_by_line[j].append(
+                        {"start": best_tb.start, "end": best_tb.end, "group_id": gid_mid, "color": mid_color, "kind": "mid"}
+                    )
+
+    # Pass C: 한 줄 내 구문(2~3어절) + 단일 어절 연속/내부 라임(internal) 스팬
+    intra_rhyme_pairs = 0
+    for idx in range(n_lines):
+        toks = line_eojeols[idx]
+        if wildcard_flags[idx] or len(toks) < 2:
+            continue
+
+        # C-1: 한 줄 내 구문 간 라임 (예: '배를 벌건' <-> '몇백억을 벌건')
+        phrases_here = [p for p in line_phrases[idx] if p.eidx_end > p.eidx_start]
+        intra_p_cands: list[tuple[tuple[int, int, int, float], PhraseWindow, PhraseWindow]] = []
+        for a_p_i in range(len(phrases_here)):
+            pa = phrases_here[a_p_i]
+            for b_p_i in range(a_p_i + 1, len(phrases_here)):
+                pb = phrases_here[b_p_i]
+                if pa.eidx_end >= pb.eidx_start:
+                    continue
+                avg_sim, m_tot, m_stem, coda_locks = _phrase_pair_score(pa, pb, toks, toks)
+                if m_tot >= 3 and m_stem >= 2 and avg_sim >= 0.72:
+                    intra_p_cands.append(((m_tot, m_stem, coda_locks, avg_sim), pa, pb))
+        intra_p_cands.sort(key=lambda x: x[0], reverse=True)
+        for _, pa, pb in intra_p_cands:
+            sp_a = _find_overlapping_span(idx, pa.start, pa.end)
+            sp_b = _find_overlapping_span(idx, pb.start, pb.end)
+            if sp_a is not None and sp_b is not None:
+                continue
+            if sp_a is not None and pa.start == sp_a["start"] and pa.end == sp_a["end"]:
+                raw_spans_by_line[idx].append(
+                    {"start": pb.start, "end": pb.end, "group_id": sp_a["group_id"], "color": sp_a["color"], "kind": "internal"}
+                )
+                intra_rhyme_pairs += 1
+            elif sp_b is not None and pb.start == sp_b["start"] and pb.end == sp_b["end"]:
+                raw_spans_by_line[idx].append(
+                    {"start": pa.start, "end": pa.end, "group_id": sp_b["group_id"], "color": sp_b["color"], "kind": "internal"}
+                )
+                intra_rhyme_pairs += 1
+            elif sp_a is None and sp_b is None:
+                gid_ip = next_gid
+                next_gid += 1
+                ip_color = RHYME_PALETTE[gid_ip % len(RHYME_PALETTE)]
+                raw_spans_by_line[idx].append(
+                    {"start": pa.start, "end": pa.end, "group_id": gid_ip, "color": ip_color, "kind": "internal"}
+                )
+                raw_spans_by_line[idx].append(
+                    {"start": pb.start, "end": pb.end, "group_id": gid_ip, "color": ip_color, "kind": "internal"}
+                )
+                intra_rhyme_pairs += 1
+
+        end_spans_here = [sp for sp in raw_spans_by_line[idx] if sp.get("kind") == "end"]
+
+        def _inside_end_span_allow(tk: EojeolToken, sc_val: float, m_stem_val: int) -> bool:
+            """기존 각운 스팬과 겹칠 때는 각운의 마지막 핵심 어절과 맞물릴 때만 같은 그룹으로 병합."""
+            for esp in end_spans_here:
+                if not (tk.end <= esp["start"] or tk.start >= esp["end"]):
+                    cov = [t for t in toks if not (t.end <= esp["start"] or t.start >= esp["end"])]
+                    return bool(cov and tk.idx == cov[-1].idx)
+            return True
+
+        intra_adj: dict[int, list[int]] = {k: [] for k in range(len(toks))}
+        for a_i in range(len(toks)):
+            if toks[a_i].is_all_tail or _is_filler_or_repeated(idx, toks[a_i]):
+                continue
+            for b_i in range(a_i + 1, min(len(toks), a_i + 5)):
+                if toks[b_i].is_all_tail or _is_filler_or_repeated(idx, toks[b_i]):
+                    continue
+                sc, m_tot, m_stem = _eojeol_pair_score(toks[a_i], toks[b_i])
+                syl_len_diff = abs(len(toks[a_i].syllables) - len(toks[b_i].syllables))
+                if (m_stem >= 2 and sc >= 0.78) or (m_tot >= 2 and m_stem >= 1 and sc >= 0.88 and syl_len_diff <= 2):
+                    if _inside_end_span_allow(toks[a_i], sc, m_stem) and _inside_end_span_allow(toks[b_i], sc, m_stem):
+                        intra_adj[a_i].append(b_i)
+                        intra_adj[b_i].append(a_i)
+
+        visited_tok: set[int] = set()
+        non_end_clusters: list[tuple[int, list[int]]] = []
+        for a_i in range(len(toks)):
+            if a_i in visited_tok or not intra_adj[a_i]:
+                continue
+            cluster: list[int] = []
+            stack = [a_i]
+            visited_tok.add(a_i)
+            while stack:
+                cur = stack.pop()
+                cluster.append(cur)
+                for nxt in intra_adj[cur]:
+                    if nxt not in visited_tok:
+                        visited_tok.add(nxt)
+                        stack.append(nxt)
+            if len(cluster) < 2:
+                continue
+
+            # 기존 스팬(각운/중간운)과 겹치는 어절이 있으면 해당 그룹으로 병합, 없으면 새 내부 그룹 후보로 보관
+            reuse_gid = None
+            reuse_color = None
+            for t_idx in cluster:
+                tk = toks[t_idx]
+                for sp in raw_spans_by_line[idx]:
+                    if not (tk.end <= sp["start"] or tk.start >= sp["end"]):
+                        reuse_gid = sp["group_id"]
+                        reuse_color = sp["color"]
+                        break
+                if reuse_gid is not None:
+                    break
+
+            if reuse_gid is not None:
+                intra_rhyme_pairs += len(cluster) - 1
+                for t_idx in sorted(cluster):
+                    tk = toks[t_idx]
+                    if not _overlaps_existing(idx, tk.start, tk.end):
+                        raw_spans_by_line[idx].append(
+                            {
+                                "start": tk.start,
+                                "end": tk.end,
+                                "group_id": reuse_gid,
+                                "color": reuse_color,
+                                "kind": "internal",
+                            }
+                        )
+            else:
+                syl_weight = sum(len(toks[t_i].syllables) for t_i in cluster)
+                non_end_clusters.append((syl_weight, sorted(cluster)))
+
+        # 과도한 도배 방지: 한 줄 내 독립 내부 그룹은 음절 가중치 TOP 2까지만 노출
+        non_end_clusters.sort(reverse=True)
+        for _, cluster in non_end_clusters[:2]:
+            intra_rhyme_pairs += len(cluster) - 1
+            gid_in = next_gid
+            next_gid += 1
+            color_in = RHYME_PALETTE[gid_in % len(RHYME_PALETTE)]
+            for t_idx in cluster:
+                tk = toks[t_idx]
+                if not _overlaps_existing(idx, tk.start, tk.end):
+                    raw_spans_by_line[idx].append(
+                        {
+                            "start": tk.start,
+                            "end": tk.end,
+                            "group_id": gid_in,
+                            "color": color_in,
+                            "kind": "internal",
+                        }
+                    )
+
+    # 1차 정규화(비겹침) 후 그룹 재인덱싱 (A, B, C...) 및 모음 설계도 생성
+    norm_spans_by_line: list[list[dict[str, Any]]] = []
+    group_occurrences: dict[int, list[tuple[int, dict[str, Any]]]] = {}
+    for idx in range(n_lines):
+        raw_ln = raw_lines[idx]
+        candidates = [
+            {
+                **sp,
+                "start": max(0, int(sp["start"])),
+                "end": min(len(raw_ln), int(sp["end"])),
+            }
+            for sp in raw_spans_by_line[idx]
+            if int(sp["end"]) > int(sp["start"])
+        ]
+        candidates.sort(key=lambda sp: (sp["start"], -(sp["end"] - sp["start"])))
+        clean_spans: list[dict[str, Any]] = []
+        for sp in candidates:
+            if not clean_spans or sp["start"] >= clean_spans[-1]["end"]:
+                clean_spans.append(sp)
+                group_occurrences.setdefault(int(sp["group_id"]), []).append((idx, sp))
+        norm_spans_by_line.append(clean_spans)
+
+    # 2개 이상 스팬이 연결된 유효 그룹만 채택하고 end 우선 -> 등장 순서 순으로 A/B/C 재부여
+    valid_gids = [
+        old_g for old_g, items in group_occurrences.items()
+        if len(items) >= 2
+    ]
+    valid_gids.sort(
+        key=lambda old_g: (
+            0 if any(sp.get("kind") == "end" for _, sp in group_occurrences[old_g]) else 1,
+            min((b_i, sp["start"]) for b_i, sp in group_occurrences[old_g]),
+        )
+    )
+    gid_remap = {old_g: new_i for new_i, old_g in enumerate(valid_gids)}
+
+    rhyme_groups: list[dict[str, Any]] = []
+    group_meta_map: dict[int, dict[str, Any]] = {}
+    for old_g, new_g in gid_remap.items():
+        items = group_occurrences[old_g]
+        label = GROUP_LABELS[new_g % len(GROUP_LABELS)]
+        color = RHYME_PALETTE[new_g % len(RHYME_PALETTE)]
+        vowel_pattern, syl_depth = _compute_group_vowel_pattern(items, line_eojeols, lang=lang)
+        examples: list[str] = []
+        seen_ex: set[str] = set()
+        bar_indices: list[int] = []
+        for b_i, sp in sorted(items, key=lambda x: (0 if x[1].get("kind") == "end" else 1, x[0], x[1]["start"])):
+            seg = raw_lines[b_i][sp["start"]:sp["end"]]
+            if seg and seg.lower() not in seen_ex:
+                seen_ex.add(seg.lower())
+                examples.append(seg)
+            if b_i not in bar_indices:
+                bar_indices.append(b_i)
+        kinds = {sp.get("kind", "end") for _, sp in items}
+        g_kind = "end" if "end" in kinds else ("chain" if "chain" in kinds else ("mid" if "mid" in kinds else "internal"))
+        meta = {
+            "group_id": new_g,
+            "label": label,
+            "color": color,
+            "vowel_pattern": vowel_pattern,
+            "syllable_depth": syl_depth,
+            "kind": g_kind,
+            "examples": examples[:4],
+            "bar_indices": bar_indices,
+        }
+        rhyme_groups.append(meta)
+        group_meta_map[new_g] = meta
+
     line_highlights: list[dict[str, Any]] = []
     for idx in range(n_lines):
         raw_ln = raw_lines[idx]
-        g = line_group_ids[idx]
-        color = RHYME_PALETTE[g % len(RHYME_PALETTE)] if g >= 0 else None
-        syls = line_syllables[idx]
-        stem_syls = [s for s in syls if not s.is_tail_grammar]
         spans: list[dict[str, Any]] = []
-        if not wildcard_flags[idx] and g >= 0 and stem_syls:
-            take_n = min(len(stem_syls), max(2, best_partner_stem[idx]))
-            target_syls = stem_syls[-take_n:]
-            # 스팬이 단어 2개 이상 너무 길게 벌어지는 경우 마지막 어간 단어로 정규화
-            if target_syls[-1].char_end - target_syls[0].char_start > 10:
-                last_widx = target_syls[-1].word_idx
-                target_syls = [s for s in target_syls if s.word_idx >= last_widx - 1]
-            st = max(0, target_syls[0].char_start)
-            ed = min(len(raw_ln), target_syls[-1].char_end)
-            if ed > st:
-                spans.append(
-                    {
-                        "start": st,
-                        "end": ed,
-                        "group_id": g,
-                        "color": color,
-                        "matched_stem_syllables": best_partner_stem[idx],
-                    }
-                )
+        for sp in norm_spans_by_line[idx]:
+            old_g = int(sp["group_id"])
+            if old_g not in gid_remap:
+                continue
+            new_g = gid_remap[old_g]
+            gm = group_meta_map[new_g]
+            spans.append(
+                {
+                    **sp,
+                    "group_id": new_g,
+                    "group_label": gm["label"],
+                    "color": gm["color"],
+                    "vowel_pattern": gm["vowel_pattern"],
+                }
+            )
 
+        end_sp = next((sp for sp in spans if sp.get("kind") == "end"), None)
+        if end_sp is not None:
+            g = end_sp["group_id"]
+            color = end_sp["color"]
+        elif spans:
+            g = spans[0]["group_id"]
+            color = spans[0]["color"]
+        else:
+            g = -1
+            color = None
+
+        has_intra_or_mid = any(sp.get("kind") in {"internal", "mid", "chain"} for sp in spans)
         if bar_self_hits[idx] and best_partner_score[idx] < 0.45:
             warn = "self_rhyme"
         elif bar_cliche_hits[idx] and best_partner_score[idx] < 0.45:
             warn = "cliche"
-        elif best_partner_score[idx] < 0.45 and not wildcard_flags[idx]:
+        elif best_partner_score[idx] < 0.45 and not wildcard_flags[idx] and not has_intra_or_mid:
             warn = "weak"
         else:
             warn = None
@@ -1057,6 +1903,7 @@ def _compute_features_and_highlights(
                 "text": raw_ln,
                 "syllable_count": syl_counts[idx],
                 "group_id": g,
+                "group_label": group_meta_map[g]["label"] if g in group_meta_map else None,
                 "group_color": color,
                 "end_rhyme_score": round(best_partner_score[idx], 3),
                 "best_partner_idx": best_partner_idx[idx],
@@ -1090,7 +1937,10 @@ def _compute_features_and_highlights(
     return {
         "features": features,
         "line_syllables": line_syllables,
+        "line_eojeols": line_eojeols,
         "bars": line_highlights,
+        "rhyme_groups": rhyme_groups,
+        "intra_rhyme_pairs": intra_rhyme_pairs,
     }
 
 
@@ -1168,7 +2018,9 @@ def _suggest_words_for_bar(
         for item in table.get(bucket_key, []):
             w = str(item[0])
             wl = w.lower()
-            if wl in seen_picks or wl in used_words:
+            if wl in seen_picks or wl in used_words or wl in _SUGGESTION_BLOCKLIST:
+                continue
+            if any(blk in wl for blk in _SUGGESTION_BLOCKLIST if len(blk) >= 2):
                 continue
             if any(wl in uw or uw in wl for uw in used_words if len(uw) >= 2):
                 continue
@@ -1359,6 +2211,222 @@ def _match_rapper_styles(features: dict[str, float], bundle: dict[str, Any], sco
     ]
 
 
+def _eojeol_vowel_hint(tk: EojeolToken, lang: str) -> str:
+    syls = [s for s in tk.syls_std[-3:]]
+    disp = VOWEL_DISPLAY_EN if (lang == "en" and tk.langs == {"EN"}) else VOWEL_DISPLAY_KR
+    return "-".join(disp.get(s.vowel_cls, s.vowel_cls) for s in syls)
+
+
+def _build_pinpoint_coaching(
+    fe: dict[str, float],
+    bars: list[dict[str, Any]],
+    rhyme_groups: list[dict[str, Any]],
+    line_eojeols: list[list[EojeolToken]],
+    intra_rhyme_pairs: int,
+    flow_diag: dict[str, Any],
+    lang: str,
+) -> tuple[str, str, list[dict[str, Any]]]:
+    """점수 없이 사용자 가사를 직접 인용하는 핀포인트 코멘트와 선택적 '살릴 포인트'(upgrade_spots)를 생성한다."""
+    is_en = lang == "en"
+    sps = float(flow_diag.get("syllables_per_sec", 3.8))
+    pocket_code = flow_diag.get("pocket_code", "optimal")
+    if fe.get("cross_lingual_rhyme_rate", 0.0) >= 0.20:
+        style_label = "Cross-Lingual Hip-Hop" if is_en else "한·영 교차 힙합"
+    elif intra_rhyme_pairs >= 2 and fe.get("multi_syllable_stem_rate", 0.0) >= 0.25:
+        style_label = "Tight Multisyllabic BoomBap" if is_en else "타이트한 다음절 붐뱁"
+    elif intra_rhyme_pairs >= 1:
+        style_label = "Internal-Rhyme BoomBap" if is_en else "연속 내부 라임 붐뱁"
+    elif fe.get("multi_syllable_stem_rate", 0.0) >= 0.25:
+        style_label = "Punchline BoomBap" if is_en else "펀치라인 붐뱁"
+    elif sps >= 5.5:
+        style_label = "Double-Time Flow" if is_en else "더블타임 · 속사포 플로우"
+    elif pocket_code == "laidback":
+        style_label = "Laid-Back Melodic Flow" if is_en else "여백 · 멜로딕 플로우"
+    else:
+        style_label = "Narrative Groove Flow" if is_en else "서사 · 리듬 중심 플로우"
+
+    # --- 선택적 "💡 여기서 라임을 더 살려볼 수도 있어요" upgrade_spots 생성 (최대 2개) ---
+    upgrade_spots: list[dict[str, Any]] = []
+    seen_bar_spots: set[int] = set()
+
+    def _add_spot(bar_i: int, tag: str, focus_text: str, target_vowel: str, aha_message: str) -> None:
+        if bar_i in seen_bar_spots or len(upgrade_spots) >= 2:
+            return
+        seen_bar_spots.add(bar_i)
+        upgrade_spots.append(
+            {
+                "bar_index": bar_i,
+                "tag": tag,
+                "focus_text": focus_text,
+                "target_vowel": target_vowel,
+                "aha_message": aha_message,
+            }
+        )
+
+    # 1) ? 와일드카드 마디
+    for b in bars:
+        if b.get("has_wildcard"):
+            idx = b["line_index"]
+            suggs = b.get("suggestions") or []
+            sugg_str = " · ".join(suggs[:3])
+            _add_spot(
+                idx,
+                "? Fill Blank" if is_en else "? 빈칸 채우기",
+                "?",
+                b.get("anchor_label", ""),
+                (
+                    f"Bar {idx+1} ends with ? — tap one of [{sugg_str}] below to lock the rhyme immediately."
+                    if is_en
+                    else f"{idx+1}번 마디 끝(?)에 아래 추천 단어 [{sugg_str}] 중 하나를 눌러 바로 채워보세요."
+                ),
+            )
+
+    # 2) 어미만 반복된 마디 (cliche)
+    cliche_bars = [b for b in bars if b.get("bar_warning") == "cliche" and not b.get("has_wildcard")]
+    if cliche_bars:
+        b0 = cliche_bars[0]
+        i0 = b0["line_index"]
+        end_w0 = line_eojeols[i0][-1].text if line_eojeols[i0] else b0["text"]
+        partner_i = b0.get("best_partner_idx", -1)
+        if partner_i < 0:
+            partner_i = 1 if i0 == 0 and len(bars) > 1 else max(0, i0 - 1)
+        end_wp = line_eojeols[partner_i][-1].text if (0 <= partner_i < len(line_eojeols) and line_eojeols[partner_i]) else ""
+        stems_p = [s for s in (line_eojeols[partner_i][-1].syllables if (0 <= partner_i < len(line_eojeols) and line_eojeols[partner_i]) else []) if not s.is_tail_grammar]
+        v_hint = "-".join((VOWEL_DISPLAY_EN if is_en else VOWEL_DISPLAY_KR).get(s.vowel_cls, s.vowel_cls) for s in stems_p[-2:]) if stems_p else ("AH-UH" if is_en else "ㅏ-ㅓ")
+        _add_spot(
+            i0,
+            "Stem Vowel Lift" if is_en else "어미 앞 모음 살리기",
+            end_w0,
+            v_hint,
+            (
+                f"Bar {i0+1} '{end_w0}' and '{end_wp}' share endings casually — if you want more punch, match the stem vowel before the ending ([{v_hint}])."
+                if is_en
+                else f"'{end_w0}' / '{end_wp}'는 끝 어미만 자연스럽게 이어진 구어체예요. 타격감을 더 원한다면 어미 앞 모음([{v_hint}] 결)까지 맞춰보세요."
+            ),
+        )
+
+    # 3) 동일어 반복 (self_rhyme)
+    self_bars = [b for b in bars if b.get("bar_warning") == "self_rhyme" and not b.get("has_wildcard")]
+    if self_bars:
+        b0 = self_bars[0]
+        i0 = b0["line_index"]
+        end_w0 = line_eojeols[i0][-1].text if line_eojeols[i0] else ""
+        _add_spot(
+            i0,
+            "Word Variation" if is_en else "반복 단어 변주",
+            end_w0,
+            "",
+            (
+                f"Bar {i0+1} repeats '{end_w0}' — intentional repetition works for hooks, or swap it with a rhyming word below for freshness."
+                if is_en
+                else f"{i0+1}번 마디 '{end_w0}' 반복은 의도된 훅이 아니라면 아래 비슷한 모음 단어로 살짝 변주해 볼 수도 있어요."
+            ),
+        )
+
+    # 4) 앞쪽/중간 라임은 있는데 끝이 열린 마디
+    unlinked_bars = [
+        b for b in bars
+        if not b.get("has_wildcard") and b.get("end_rhyme_score", 0.0) < 0.45 and b.get("bar_warning") not in {"cliche", "self_rhyme"}
+    ]
+    if unlinked_bars:
+        ub = unlinked_bars[0]
+        ui = ub["line_index"]
+        end_u = line_eojeols[ui][-1].text if line_eojeols[ui] else ""
+        nbr_i = ui - 1 if ui > 0 else (1 if len(bars) > 1 else 0)
+        nbr_tok = line_eojeols[nbr_i][-1] if line_eojeols[nbr_i] else None
+        nbr_v = _eojeol_vowel_hint(nbr_tok, lang) if nbr_tok else ""
+        nbr_w = nbr_tok.text if nbr_tok else ""
+        has_internal_here = any(sp.get("kind") in {"internal", "mid"} for sp in ub.get("spans", []))
+        if has_internal_here:
+            msg = (
+                f"Bar {ui+1} already rides nice internal rhymes — if you want to lock the tail too, try matching '{end_u}' to '{nbr_w}' [{nbr_v}]."
+                if is_en
+                else f"{ui+1}번 마디 앞쪽 내부 라임이 이미 좋아요. 끝까지 꽉 감고 싶다면 '{end_u}'를 {nbr_i+1}번 끝 '{nbr_w}'([{nbr_v}]) 결로 이어보세요."
+            )
+        else:
+            msg = (
+                f"Bar {ui+1} leaves '{end_u}' open for storytelling — keep the breath as-is, or rhyme it with '{nbr_w}' [{nbr_v}] for an extra drop."
+                if is_en
+                else f"{ui+1}번 마디는 서사를 자연스럽게 흘린 여백이에요. 포인트를 주고 싶다면 '{end_u}'를 {nbr_i+1}번 끝 '{nbr_w}'([{nbr_v}]) 결에 맞춰볼 수 있어요."
+            )
+        _add_spot(
+            ui,
+            "Connect Ending" if is_en else "끝 라임 이어보기",
+            end_u,
+            nbr_v,
+            msg,
+        )
+
+    # 5) 각운은 찰진데 내부 라임이 비어있는 경우 -> 선택적 내부 라임 아이디어
+    if not upgrade_spots and intra_rhyme_pairs == 0 and rhyme_groups:
+        target_b = max(bars, key=lambda b: len(line_eojeols[b["line_index"]]))
+        ti = target_b["line_index"]
+        g0 = rhyme_groups[0]
+        v0 = g0.get("vowel_pattern", "")
+        _add_spot(
+            ti,
+            "Internal Rhyme Idea" if is_en else "내부 라임 아이디어",
+            target_b["text"],
+            v0,
+            (
+                f"The end punchline already lands well. If you want extra bounce, slip a [{v0}] word into the middle of Bar {ti+1}."
+                if is_en
+                else f"끝 라임 타격감이 깔끔합니다! 여백을 유지해도 좋고, {ti+1}번 마디 중간에 [{v0}] 모음을 한 번 더 깔면 리듬감이 배가돼요."
+            ),
+        )
+
+    # 6) 이미 다음절 + 내부라임까지 잡힌 경우 -> 다음 마디 모음 전환 제안
+    if not upgrade_spots and rhyme_groups:
+        g0 = rhyme_groups[0]
+        ti = bars[-1]["line_index"]
+        _add_spot(
+            ti,
+            "Vowel Switch Idea" if is_en else "다음 마디 모음 전환",
+            g0["examples"][-1] if g0.get("examples") else "",
+            g0.get("vowel_pattern", ""),
+            (
+                f"[{g0['label']} · {g0.get('vowel_pattern', '')}] is locked tightly. Switching to a contrasting vowel on the next 2 bars keeps ear tension fresh."
+                if is_en
+                else f"[{g0['label']} · {g0.get('vowel_pattern', '')}] 결이 이미 단단히 잡혀 있어요. 이어지는 다음 2마디는 다른 모음으로 꺾어주면 전개가 훨씬 입체적으로 들립니다."
+            ),
+        )
+
+    # --- 점수 없는 순수 작사/플로우 코멘트 생성 ---
+    if rhyme_groups:
+        g0 = rhyme_groups[0]
+        ex_list = g0.get("examples", [])
+        vp = g0.get("vowel_pattern", "")
+        pair_quote = f"'{ex_list[0]}' ↔ '{ex_list[1]}'" if len(ex_list) >= 2 else (f"'{ex_list[0]}'" if ex_list else "")
+        if intra_rhyme_pairs >= 1:
+            comment = (
+                f"{pair_quote} [{vp}] interlocks with internal rhymes for a crisp {style_label} texture."
+                if is_en
+                else f"{pair_quote} [{vp}] 결에 마디 안쪽 내부 라임까지 자연스럽게 맞물린 {style_label} 흐름이에요."
+            )
+        else:
+            comment = (
+                f"{pair_quote} [{vp}] lands cleanly at the bar endings — great tension-and-release {style_label} phrasing."
+                if is_en
+                else f"{pair_quote} [{vp}] 끝 라임이 또렷하게 꽂히는 {style_label} 흐름이에요. 앞부분에서 서사를 깔고 끝에서 터뜨리는 밸런스가 좋습니다."
+            )
+    elif cliche_bars:
+        w1 = line_eojeols[0][-1].text if (line_eojeols and line_eojeols[0]) else ""
+        w2 = line_eojeols[1][-1].text if (len(line_eojeols) > 1 and line_eojeols[1]) else ""
+        comment = (
+            f"'{w1}' and '{w2}' share only grammatical endings — conversational and relaxed, or match the stem vowel before the ending if you want sharper punch."
+            if is_en
+            else f"'{w1}'와 '{w2}'는 끝 어미만 겹친 담백한 구어체 흐름이에요. 만약 펀치감을 더 살리고 싶다면 어미 바로 앞 단어 모음까지 살짝 맞춰볼 수 있어요."
+        )
+    else:
+        comment = (
+            f"A free-flowing {style_label} verse focused on storytelling — drop a matching vowel on just one key punchline bar if you want extra emphasis."
+            if is_en
+            else f"라임에 얽매이지 않고 서사와 호흡을 먼저 풀어낸 {style_label} 흐름이에요. 포인트를 주고 싶은 마디 끝에만 모음 결을 한 번 얹어봐도 매력적입니다."
+        )
+
+    return comment, style_label, upgrade_spots
+
+
 def analyze_rhyme_payload(
     lyrics: str,
     bpm: float | None = None,
@@ -1382,7 +2450,7 @@ def analyze_rhyme_payload(
         stripped = re.sub(r"\?\s*$", "", ln).strip()
         eval_lines.append(stripped if stripped else "음")
 
-    computed = _compute_features_and_highlights(active_raw, eval_lines, wildcard_flags, bundle["emb_map"])
+    computed = _compute_features_and_highlights(active_raw, eval_lines, wildcard_flags, bundle["emb_map"], lang=lang)
     fe = computed["features"]
     X_df = pd.DataFrame([fe])[FEATURE_COLS]
     raw_pred = float(np.clip(bundle["model"].predict(X_df)[0], 0.0, 100.0))
@@ -1450,10 +2518,23 @@ def analyze_rhyme_payload(
 
     flow_diag = _diagnose_flow(fe["mean_syllables"], fe["syllable_count_cv"], bpm, genre, lang)
     top_styles = _match_rapper_styles(fe, bundle, tightness_score)
+    rhyme_comment, rhyme_style, upgrade_spots = _build_pinpoint_coaching(
+        fe,
+        bars_out,
+        computed["rhyme_groups"],
+        computed["line_eojeols"],
+        int(computed.get("intra_rhyme_pairs", 0)),
+        flow_diag,
+        lang,
+    )
 
     return {
         "status": "success",
         "tightness_score": tightness_score,
+        "rhyme_comment": rhyme_comment,
+        "rhyme_style": rhyme_style,
+        "rhyme_groups": computed["rhyme_groups"],
+        "upgrade_spots": upgrade_spots,
         "grade_badge": grade_badge,
         "grade_color": grade_color,
         "active_bar_count": len(active_raw),
