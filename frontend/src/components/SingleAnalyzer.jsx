@@ -1702,7 +1702,6 @@ export default function SingleAnalyzer({
           )}
 
           <div className="lounge-header">
-            <span className="lounge-step-tag">STEP 1 · AUDIO TRACK UPLOAD</span>
             <h2 className="lounge-title">
               {isEn ? 'Drop your track into the studio' : '분석할 음원을 스튜디오에 올려주세요'}
             </h2>

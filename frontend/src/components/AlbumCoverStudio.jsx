@@ -208,6 +208,7 @@ export default function AlbumCoverStudio({
 
   const [loading, setLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState(0);
+  const [showEngSpec, setShowEngSpec] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState('A');
@@ -437,46 +438,10 @@ export default function AlbumCoverStudio({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      {/* 0. 빅데이터 배너 */}
-      <div
-        className="glass-panel"
-        style={{
-          padding: '15px 18px',
-          borderRadius: '14px',
-          background: 'linear-gradient(135deg, rgba(30,215,96,0.12) 0%, rgba(56,189,248,0.10) 50%, rgba(244,114,182,0.12) 100%)',
-          border: '1px solid rgba(30,215,96,0.35)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '11px', fontWeight: 900, padding: '3px 8px', borderRadius: '999px', background: '#1ed760', color: '#04130a' }}>
-            BIG DATA A&amp;R ART ENGINE
-          </span>
-          <span style={{ fontSize: '14.5px', fontWeight: 900, color: '#ffffff' }}>
-            {isEn
-              ? `73,975 Audio DNA Specs × ${genreTrendInfo.totalDbCount.toLocaleString()} Chart Cover Visuals`
-              : `73,975곡 음원 스펙 × ${genreTrendInfo.totalDbCount.toLocaleString()}곡 글로벌·K-차트 앨범 커버 빅데이터 AI`}
-          </span>
-        </div>
-        <div style={{ fontSize: '12px', color: '#d4d4d8', marginTop: '6px', lineHeight: 1.55 }}>
-          {isEn ? (
-            <>
-              Designed from data, not guesswork. Crosses <strong style={{ color: '#38bdf8' }}>TF-IDF color &amp; luminance signatures from 21 chart regions</strong> with your audio DNA to generate 3 high-CTR commercial cover concepts.
-            </>
-          ) : (
-            <>
-              감으로만 그리는 그림이 아닙니다. <strong style={{ color: '#38bdf8' }}>21개국 차트 히트곡 자켓의 색상·채도·명도 분포(TF-IDF 상대 빈도)</strong>와 내 곡의 오디오 DNA를 교차 연산해, 스트리밍 차트에서 가장 클릭률(CTR)이 높은 상업 자켓 3종을 설계합니다.
-            </>
-          )}
-        </div>
-      </div>
-
       {/* 0-1. 타겟 차트 감성 기준 선택 */}
       <div className="glass-panel" style={{ padding: '16px 18px', borderRadius: '14px', border: '1px solid rgba(255,255,255,0.14)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '10.5px', fontWeight: 900, padding: '3px 8px', borderRadius: '6px', background: 'rgba(56,189,248,0.18)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.4)' }}>
-              {isEn ? 'STEP 1 · TARGET MARKET' : 'STEP 1 · 필수 선택'}
-            </span>
             <span style={{ fontSize: '14px', fontWeight: 900, color: '#ffffff' }}>
               {isEn ? 'Select Your Target Chart Visual Market' : '어떤 차트 감성 기준으로 앨범 커버를 제작할까요?'}
             </span>
@@ -972,6 +937,36 @@ export default function AlbumCoverStudio({
             </>
           )}
         </div>
+      </div>
+
+      {/* 하단 기술적 신뢰 장치: 엔지니어링 상세 스펙 접이식 토글 */}
+      <div style={{ marginTop: '4px' }}>
+        <button
+          type="button"
+          className="eng-spec-toggle-btn"
+          onClick={() => setShowEngSpec((prev) => !prev)}
+        >
+          {showEngSpec
+            ? (isEn ? 'Hide Engineering Specs ▴' : '엔지니어링 상세 스펙 접기 ▴')
+            : (isEn ? 'View Engineering Specs ▾' : '엔지니어링 상세 스펙 보기 ▾')}
+        </button>
+        {showEngSpec && (
+          <div className="eng-spec-content">
+            {isEn ? (
+              <>
+                <p>• <strong>Big Data A&amp;R Art Engine:</strong> Built on <strong>73,975 audio DNA specs × {genreTrendInfo.totalDbCount.toLocaleString()} global &amp; K-Chart cover visuals</strong>—designed from chart data, not guesswork.</p>
+                <p>• <strong>TF-IDF Signature Color Extraction:</strong> Crosses <strong>TF-IDF color, saturation &amp; luminance signatures across 21 chart regions</strong> with your track&apos;s audio DNA to generate 3 high-CTR commercial cover concepts.</p>
+                <p>• <strong>Distribution &amp; Short-Form Export:</strong> Includes live Spotify/Melon player mockups plus high-res <strong>1:1 (3000×3000 PNG)</strong> master artwork and <strong>9:16 (1080×1920 PNG)</strong> vertical promo exports.</p>
+              </>
+            ) : (
+              <>
+                <p>• <strong>빅데이터 A&amp;R 아트 엔진:</strong> <strong>73,975곡 음원 스펙 × {genreTrendInfo.totalDbCount.toLocaleString()}곡 글로벌·K-차트 앨범 커버 빅데이터</strong>를 기반으로 감이 아닌 데이터로 자켓을 설계합니다.</p>
+                <p>• <strong>TF-IDF 시그니처 컬러 추출:</strong> <strong>21개국 차트 히트곡 자켓의 색상·채도·명도 분포(TF-IDF 상대 빈도)</strong>와 내 곡의 오디오 DNA를 교차 연산해 스트리밍 차트 클릭률(CTR)에 최적화된 상업 자켓 3종을 생성합니다.</p>
+                <p>• <strong>유통·숏폼 마스터 출력:</strong> 스포티파이·멜론 모바일 플레이어 실시간 목업과 유통사 등록용 <strong>1:1(3000×3000 PNG)</strong> · 릴스/쇼츠용 <strong>9:16(1080×1920 PNG)</strong> 고해상도 내보내기를 지원합니다.</p>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 업그레이드 모달 */}
