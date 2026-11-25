@@ -25,22 +25,6 @@ const ART_STYLES_EN = [
 const MOOD_CHIPS = ['#비오는새벽', '#빈티지필름', '#3D크롬', '#몽환적밤하늘', '#미니멀오브제'];
 const MOOD_CHIPS_EN = ['#RainyMidnight', '#VintageFilm', '#3DChrome', '#DreamySky', '#MinimalObject'];
 
-const STYLE_BRIEF = {
-  y2k_chrome: '고채도 Y2K 크롬 + 네온 블루 포인트',
-  analog_film: '아날로그 필름 실사 + 웜 그레인',
-  emotional_anime: '감성 일러스트 + 파스텔 하늘',
-  minimal_typo: '미니멀 타이포 + 여백 구도',
-  dark_cyberpunk: '다크 사이버펑크 + 네온 글로우',
-};
-
-const STYLE_BRIEF_EN = {
-  y2k_chrome: 'High-Saturation Y2K Chrome + Neon Blue',
-  analog_film: 'Analog 35mm Photo + Warm Film Grain',
-  emotional_anime: 'Dreamy Illustration + Pastel Skyline',
-  minimal_typo: 'Minimal Typography + Negative Space',
-  dark_cyberpunk: 'Dark Cyberpunk + Neon Atmospheric Glow',
-};
-
 // 오프라인/로딩 전에도 즉시 보여줄 장르별 TF-IDF 시그니처 컬러 기본값 (15,824곡 DB 실측치)
 const DEFAULT_GENRE_SIGNATURE = {
   'k-pop': { kr: ['#e156bb', '#5767a8', '#d7622f'], global: ['#db6882', '#48ba96', '#dd49b3'], n: 1083 },
@@ -72,6 +56,17 @@ const COVER_LOADING_STEPS_EN = [
 
 const GENRE_ALIAS = { indie: 'indie-pop', jazz: 'acoustic' };
 const VALID_GENRES = ['k-pop', 'pop', 'hip-hop', 'r-n-b', 'indie-pop', 'edm', 'rock', 'acoustic', 'singer-songwriter'];
+const COVER_GENRE_OPTIONS = [
+  { value: 'k-pop', ko: 'K-POP', en: 'K-POP' },
+  { value: 'pop', ko: 'POP', en: 'POP' },
+  { value: 'hip-hop', ko: '힙합 (Hip-Hop)', en: 'Hip-Hop' },
+  { value: 'r-n-b', ko: 'R&B / 소울', en: 'R&B / Soul' },
+  { value: 'acoustic', ko: '발라드 · 어쿠스틱', en: 'Ballad / Acoustic' },
+  { value: 'indie-pop', ko: '인디팝', en: 'Indie Pop' },
+  { value: 'edm', ko: 'EDM / 일렉트로닉', en: 'EDM / Electronic' },
+  { value: 'rock', ko: '록 / 밴드', en: 'Rock / Band' },
+  { value: 'singer-songwriter', ko: '싱어송라이터', en: 'Singer-Songwriter' },
+];
 
 const normGenre = (g) => {
   const k = String(g || 'pop').toLowerCase();
@@ -189,12 +184,11 @@ export default function AlbumCoverStudio({
   const isEn = lang === 'en';
   const activeArtStyles = isEn ? ART_STYLES_EN : ART_STYLES;
   const activeMoodChips = isEn ? MOOD_CHIPS_EN : MOOD_CHIPS;
-  const activeStyleBrief = isEn ? STYLE_BRIEF_EN : STYLE_BRIEF;
   const activeCoverSteps = isEn ? COVER_LOADING_STEPS_EN : COVER_LOADING_STEPS;
 
   const [tracks, setTracks] = useState(() => loadTracks());
   const [trackKey, setTrackKey] = useState(() => loadTracks()[0]?.key || '');
-  const [manualDna, setManualDna] = useState({ genre: 'k-pop', tempo: 122, valence: 0.68, energy: 0.78, acousticness: 0.15 });
+  const [selectedGenre, setSelectedGenre] = useState(() => loadTracks()[0]?.genre || 'k-pop');
 
   const [market, setMarket] = useState('kr'); // 'kr' (국내 K-Chart 가중) | 'global' (글로벌 21개국)
   const [trendStats, setTrendStats] = useState(null);
@@ -223,7 +217,10 @@ export default function AlbumCoverStudio({
   const refreshTracks = () => {
     const t = loadTracks();
     setTracks(t);
-    if (!t.find((x) => x.key === trackKey)) setTrackKey(t[0]?.key || '');
+    if (!t.find((x) => x.key === trackKey)) {
+      setTrackKey(t[0]?.key || '');
+      if (t[0]?.genre) setSelectedGenre(t[0].genre);
+    }
   };
 
   useEffect(() => {
@@ -255,7 +252,18 @@ export default function AlbumCoverStudio({
     return () => clearInterval(timer);
   }, [loading]);
 
-  const dna = useMemo(() => tracks.find((t) => t.key === trackKey) || { name: '', ...manualDna }, [tracks, trackKey, manualDna]);
+  const activeTrack = useMemo(() => tracks.find((t) => t.key === trackKey) || null, [tracks, trackKey]);
+  const dna = useMemo(
+    () => ({
+      name: activeTrack?.name || '',
+      tempo: activeTrack?.tempo ?? 122,
+      valence: activeTrack?.valence ?? 0.68,
+      energy: activeTrack?.energy ?? 0.78,
+      acousticness: activeTrack?.acousticness ?? 0.15,
+      genre: selectedGenre,
+    }),
+    [activeTrack, selectedGenre]
+  );
 
   const recommended = useMemo(() => recommendStyle(dna.genre, dna.valence, dna.energy), [dna]);
 
@@ -566,78 +574,60 @@ export default function AlbumCoverStudio({
         </div>
       </div>
 
-      {/* 1. 오디오 DNA 연동 */}
+      {/* 1. 커버 장르 & 곡 연동 */}
       <div className="glass-panel" style={{ padding: '16px', borderRadius: '14px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <div style={{ fontSize: '14px', fontWeight: 900, color: '#1ed760' }}>
-            {isEn ? 'Audio DNA Auto-Sync' : '오디오 DNA 자동 연동'}
+            {isEn ? 'Cover Genre & Track Sync' : '커버 장르 & 곡 연동'}
           </div>
           <button
             type="button"
             onClick={refreshTracks}
             style={{ fontSize: '11px', background: 'transparent', color: '#a1a1aa', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '8px', padding: '4px 8px', cursor: 'pointer' }}
           >
-            {isEn ? 'Refresh Recent Tracks' : '최근 분석 새로고침'}
+            {isEn ? 'Refresh' : '최근 분석 새로고침'}
           </button>
         </div>
 
-        {tracks.length > 0 ? (
-          <select value={trackKey} onChange={(e) => { setTrackKey(e.target.value); setTitle(''); }} style={{ ...inputStyle, marginTop: '10px' }}>
-            {tracks.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.name} ({t.genre})
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
+          {tracks.length > 0 && (
+            <select
+              value={trackKey}
+              onChange={(e) => {
+                const nextKey = e.target.value;
+                setTrackKey(nextKey);
+                const picked = tracks.find((t) => t.key === nextKey);
+                if (picked?.genre) setSelectedGenre(picked.genre);
+                setTitle('');
+              }}
+              style={inputStyle}
+            >
+              {tracks.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <select
+            value={selectedGenre}
+            onChange={(e) => setSelectedGenre(e.target.value)}
+            aria-label={isEn ? 'Cover Genre' : '커버 장르'}
+            style={inputStyle}
+          >
+            {COVER_GENRE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {isEn ? `Cover Genre: ${opt.en}` : `커버 장르: ${opt.ko}`}
               </option>
             ))}
           </select>
-        ) : (
-          <div style={{ marginTop: '10px' }}>
-            <div style={{ fontSize: '12px', color: '#a1a1aa', marginBottom: '8px' }}>
-              {isEn
-                ? 'No analyzed tracks yet. Analyze a song in Track Analysis to auto-sync DNA, or adjust sliders below.'
-                : '분석된 곡이 아직 없어요. 1번 탭에서 곡을 분석하면 자동 연동됩니다. (아래에서 직접 설정도 가능)'}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px' }}>
-              <select value={manualDna.genre} onChange={(e) => setManualDna({ ...manualDna, genre: e.target.value })} style={inputStyle}>
-                {VALID_GENRES.map((g) => (<option key={g} value={g}>{g}</option>))}
-              </select>
-              {(isEn
-                ? [['tempo', 'BPM', 60, 200, 1], ['valence', 'Valence', 0, 1, 0.05], ['energy', 'Energy', 0, 1, 0.05], ['acousticness', 'Acoustic', 0, 1, 0.05]]
-                : [['tempo', 'BPM', 60, 200, 1], ['valence', '밝기', 0, 1, 0.05], ['energy', '에너지', 0, 1, 0.05], ['acousticness', '어쿠스틱', 0, 1, 0.05]]
-              ).map(([k, l, mn, mx, st]) => (
-                <label key={k} style={{ fontSize: '11px', color: '#a1a1aa' }}>
-                  {l}: {manualDna[k]}
-                  <input type="range" min={mn} max={mx} step={st} value={manualDna[k]} onChange={(e) => setManualDna({ ...manualDna, [k]: Number(e.target.value) })} style={{ width: '100%' }} />
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '12px' }}>
-          <Badge>{isEn ? `Genre ${dna.genre.toUpperCase()}` : `장르 ${dna.genre.toUpperCase()}`}</Badge>
-          <Badge color="#38bdf8">{Math.round(dna.tempo)} BPM</Badge>
-          <Badge color="#fbbf24">Valence {pct(dna.valence)}</Badge>
-          <Badge color="#f472b6">Energy {pct(dna.energy)}</Badge>
-          <Badge color="#c084fc">Acoustic {pct(dna.acousticness)}</Badge>
-          <Badge color="#34d399">
-            {isEn
-              ? `${dna.genre.toUpperCase()} Sample: ${genreTrendInfo.sampleCount.toLocaleString()} covers`
-              : `${dna.genre.toUpperCase()} 차트 표본 ${genreTrendInfo.sampleCount.toLocaleString()}곡 매칭`}
-          </Badge>
         </div>
 
-        <div style={{ marginTop: '12px', padding: '11px 13px', borderRadius: '10px', background: 'rgba(30,215,96,0.08)', border: '1px solid rgba(30,215,96,0.25)', fontSize: '12.5px', lineHeight: 1.6, color: '#e4e4e7' }}>
-          {isEn ? (
-            <>
-              <strong>Big-Data Match ({genreTrendInfo.totalDbCount.toLocaleString()} Covers):</strong> Based on your audio DNA,{' '}
-              <strong style={{ color: '#1ed760' }}>[{activeStyleBrief[recommended]}]</strong> yields the highest predicted streaming CTR.
-            </>
-          ) : (
-            <>
-              <strong>73,975곡 사운드 DB + {genreTrendInfo.totalDbCount.toLocaleString()}곡 자켓 DB 분석 결과:</strong> 이 곡의 오디오 DNA는{' '}
-              <strong style={{ color: '#1ed760' }}>[{activeStyleBrief[recommended]}]</strong> 스타일에서 차트 클릭률이 가장 높습니다.
-            </>
-          )}
+        <div style={{ fontSize: '11.5px', color: '#a1a1aa', lineHeight: 1.55, marginTop: '10px' }}>
+          {isEn
+            ? 'Your analyzed track’s genre is pre-selected, but you can freely switch it to match any cover mood (e.g., choose Ballad / Acoustic for a Hip-Hop track).'
+            : '분석된 곡의 장르가 기본 선택되지만, 원하는 자켓 분위기에 맞춰 자유롭게 바꿀 수 있어요. (예: 힙합 곡도 ‘발라드 · 어쿠스틱’을 고르면 서정적인 발라드 감성 커버로 제작됩니다.)'}
         </div>
       </div>
 
