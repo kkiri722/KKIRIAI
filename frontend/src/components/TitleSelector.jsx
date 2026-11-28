@@ -1251,10 +1251,12 @@ export default function TitleSelector({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".mp3,.wav,.m4a,.flac,audio/*"
           multiple
           style={{ display: 'none' }}
-          onChange={(e) => handleAddFiles(e.target.files)}
+          onChange={(e) => {
+            handleAddFiles(e.target.files);
+            e.target.value = '';
+          }}
         />
         <div className="bounce-pulse-ring">
           <div className="eq-bar" />
@@ -1270,8 +1272,8 @@ export default function TitleSelector({
         </div>
         <div className="dropzone-sub-text">
           {isEn
-            ? '2 to 10 tracks (.mp3 / .wav / .m4a) · Auto Highlight & Virality Scan'
-            : '최소 2곡 ~ 최대 10곡 (.mp3 / .wav / .m4a) · 곡별 하이라이트 자동 스캔'}
+            ? '2 to 10 tracks (.mp3 / .wav / .m4a) · On mobile, long-press to multi-select or add one by one'
+            : '최소 2곡 ~ 최대 10곡 (.mp3 / .wav / .m4a) · 모바일은 길게 눌러 여러 곡 선택 또는 1곡씩 추가 가능'}
         </div>
       </div>
 
@@ -1286,24 +1288,44 @@ export default function TitleSelector({
             marginBottom: '14px',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '12px', fontWeight: 800, color: '#1ed760' }}>
               {isEn ? `Queued Album Candidates (${files.length})` : `대기 중인 앨범 후보곡 (${files.length}곡)`}
             </span>
-            <button
-              type="button"
-              onClick={() => setFiles([])}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#a1a1aa',
-                fontSize: '11px',
-                cursor: 'pointer',
-                textDecoration: 'underline',
-              }}
-            >
-              {isEn ? 'Clear All' : '전체 비우기'}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {files.length < 10 && (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  style={{
+                    background: 'rgba(30, 215, 96, 0.14)',
+                    border: '1px solid rgba(30, 215, 96, 0.45)',
+                    color: '#1ed760',
+                    borderRadius: '7px',
+                    padding: '3px 9px',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {isEn ? '+ Add Track' : '+ 곡 추가'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setFiles([])}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#a1a1aa',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                }}
+              >
+                {isEn ? 'Clear All' : '전체 비우기'}
+              </button>
+            </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             {files.map((f, idx) => (
