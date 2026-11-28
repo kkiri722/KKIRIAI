@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import ShellConfirmModal from './ShellConfirmModal';
 
 const API_BASE_URL =
   import.meta.env.VITE_COVER_API_URL ||
@@ -171,7 +172,7 @@ function Badge({ children, color = '#1ed760' }) {
   );
 }
 
-const COVER_SHELL_COST = 5;
+const COVER_SHELL_COST = 10;
 
 export default function AlbumCoverStudio({
   isPro: isProProp = false,
@@ -211,6 +212,7 @@ export default function AlbumCoverStudio({
 
   const [localPro, setLocalPro] = useState(() => localStorage.getItem('anr_is_pro') === 'true');
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const [showShellConfirm, setShowShellConfirm] = useState(false);
   const isPro = Boolean(isProProp || localPro);
   const locked = PAYWALL_ENABLED && !isPro;
 
@@ -303,7 +305,7 @@ export default function AlbumCoverStudio({
     setUserPrompt((p) => (p.includes(word) ? p : `${p}${p ? ', ' : ''}${word}`));
   };
 
-  const generate = async () => {
+  const handleRequestGenerate = () => {
     if (locked) {
       setShowUpgrade(true);
       return;
@@ -311,8 +313,8 @@ export default function AlbumCoverStudio({
     if (!user) {
       setError(
         isEn
-          ? 'Please sign in to generate AI Cover Art (5 🐚 Shell Tokens per run).'
-          : 'AI 앨범 커버 생성은 로그인 후 이용할 수 있습니다. (1회 🐚 조개 5개 필요)'
+          ? `Please sign in to generate 3 AI Cover Art concepts (${COVER_SHELL_COST} 🐚 Shells per run).`
+          : `AI 앨범 커버 생성은 로그인 후 이용할 수 있습니다. (1회 🐚 조개 ${COVER_SHELL_COST}개 필요)`
       );
       onOpenAuth?.();
       return;
@@ -320,11 +322,18 @@ export default function AlbumCoverStudio({
     if (Number(shellTokens) < COVER_SHELL_COST) {
       setError(
         isEn
-          ? `Insufficient 🐚 Shell Tokens (${shellTokens}/${COVER_SHELL_COST} · Earn +1 daily on check-in)`
+          ? `Insufficient 🐚 Shells (${shellTokens}/${COVER_SHELL_COST} · Earn +1 daily on check-in)`
           : `🐚 조개가 부족합니다! (현재 ${shellTokens}개 / 필요 ${COVER_SHELL_COST}개 · 매일 출석 시 +1개 적립)`
       );
       return;
     }
+    setError('');
+    setShowShellConfirm(true);
+  };
+
+  const executeGenerate = async () => {
+    if (loading) return;
+    setShowShellConfirm(false);
     setLoading(true);
     setLoadingStep(0);
     setError('');
@@ -361,7 +370,10 @@ export default function AlbumCoverStudio({
       ]);
       const data = await res.json();
       if (!res.ok || data.status !== 'success') throw new Error(data.detail || (isEn ? 'Generation failed' : '생성 실패'));
-      await onConsumeShells?.(COVER_SHELL_COST);
+      const spent = await onConsumeShells?.(COVER_SHELL_COST);
+      if (spent === false) {
+        throw new Error(isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.');
+      }
       setResult(data);
       setSelectedId('A');
     } catch (e) {
@@ -707,15 +719,15 @@ export default function AlbumCoverStudio({
             ) : (
               <span style={{ color: '#fbbf24' }}>
                 {isEn
-                  ? 'Sign in required · Earn +1 🐚 Shell daily (5 Shells per generation)'
-                  : '로그인 후 이용 가능 · 매일 출석 시 🐚 조개 +1개 (5개로 1회 생성)'}
+                  ? `Sign in required · Earn +1 🐚 Shell daily (${COVER_SHELL_COST} Shells per run)`
+                  : `로그인 후 이용 가능 · 매일 출석 시 🐚 조개 +1개 (${COVER_SHELL_COST}개로 3종 생성)`}
               </span>
             )}
           </div>
 
           <button
             type="button"
-            onClick={generate}
+            onClick={handleRequestGenerate}
             disabled={loading}
             style={{ padding: '14px', borderRadius: '12px', border: 'none', cursor: loading ? 'wait' : 'pointer', background: (!user || Number(shellTokens) < COVER_SHELL_COST) ? 'linear-gradient(90deg,#3f3f46,#27272a)' : 'linear-gradient(90deg,#1ed760,#16a34a)', color: (!user || Number(shellTokens) < COVER_SHELL_COST) ? '#e4e4e7' : '#04130a', fontWeight: 900, fontSize: '13.5px', opacity: loading ? 0.7 : 1 }}
           >
@@ -985,6 +997,23 @@ export default function AlbumCoverStudio({
           </div>
         </div>
       )}
+
+      <ShellConfirmModal
+        isOpen={showShellConfirm}
+        onClose={() => setShowShellConfirm(false)}
+        onConfirm={executeGenerate}
+        cost={COVER_SHELL_COST}
+        currentBalance={Number(shellTokens ?? 0)}
+        lang={lang}
+        title={isEn ? `🐚 ${COVER_SHELL_COST} Shells required` : `🐚 조개 ${COVER_SHELL_COST}개가 필요해요!`}
+        message={
+          isEn
+            ? 'KKIRI will paint 3 custom cover concepts.\nReady to start?'
+            : 'KKIRI가 물감 풀어서 3종 커버를 그려드릴게요.\n지금 바로 시작할까요?'
+        }
+        confirmLabel={isEn ? `🐚 Spend ${COVER_SHELL_COST} & Start` : `🐚 ${COVER_SHELL_COST}개 쓰고 시작`}
+        cancelLabel={isEn ? 'Cancel' : '취소'}
+      />
     </div>
   );
 }

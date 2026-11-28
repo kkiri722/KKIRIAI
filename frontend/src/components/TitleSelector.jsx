@@ -1,6 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { API_BASE_URL, GENRE_LIST, GENRE_LIST_EN, getKeyName } from './SingleAnalyzer';
 import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '../utils/predictCache';
+import ShellConfirmModal from './ShellConfirmModal';
+
+const ALBUM_SHELL_COST = 3;
 
 const FUN_LOADING_MESSAGES = [
   'KKIRI가 앨범 타이틀을 신중하게 선정하고 있습니다...',
@@ -470,7 +473,13 @@ function assignAlbumRole(track, rank, winner) {
   };
 }
 
-export default function TitleSelector({ lang = 'ko' }) {
+export default function TitleSelector({
+  lang = 'ko',
+  user = null,
+  shellTokens = 0,
+  onConsumeShells,
+  onOpenAuth,
+}) {
   const isEn = lang === 'en';
   const funMessages = isEn ? FUN_LOADING_MESSAGES_EN : FUN_LOADING_MESSAGES;
   const strategyModes = isEn ? STRATEGY_MODES_EN : STRATEGY_MODES;
@@ -487,6 +496,8 @@ export default function TitleSelector({ lang = 'ko' }) {
   const [rawResults, setRawResults] = useState([]);
   const [funMsgIdx, setFunMsgIdx] = useState(0);
   const [showSlowNotice, setShowSlowNotice] = useState(false);
+  const [shellError, setShellError] = useState('');
+  const [showShellConfirm, setShowShellConfirm] = useState(false);
 
   const [strategyMode, setStrategyMode] = useState('balanced');
   const [expandedTrack, setExpandedTrack] = useState(null);
@@ -541,7 +552,7 @@ export default function TitleSelector({ lang = 'ko' }) {
     setFiles((prev) => prev.filter((f) => f.name !== name));
   };
 
-  const handleStartBatchAnalysis = async () => {
+  const handleRequestBatchAnalysis = () => {
     if (files.length < 2) {
       alert(
         isEn
@@ -550,9 +561,33 @@ export default function TitleSelector({ lang = 'ko' }) {
       );
       return;
     }
+    if (!user) {
+      setShellError(
+        isEn
+          ? `Sign in to run Album Multi-Track Screening (${ALBUM_SHELL_COST} 🐚 Shells per run · You get +2 Welcome + 1 Daily = 3 Shells on Day 1!).`
+          : `앨범 다중 분석은 로그인 후 이용할 수 있어요. (가입 첫날 웰컴 2개 + 출석 1개 = 바로 ${ALBUM_SHELL_COST}개 적립!)`
+      );
+      onOpenAuth?.();
+      return;
+    }
+    if (Number(shellTokens) < ALBUM_SHELL_COST) {
+      setShellError(
+        isEn
+          ? `Not enough 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST} · Earn +1 daily on check-in)`
+          : `🐚 조개가 부족해요! (현재 ${shellTokens}개 / 필요 ${ALBUM_SHELL_COST}개 · 매일 출석 시 +1개 적립)`
+      );
+      return;
+    }
+    setShellError('');
+    setShowShellConfirm(true);
+  };
 
+  const handleStartBatchAnalysis = async () => {
+    if (analyzing) return;
+    setShowShellConfirm(false);
     setAnalyzing(true);
     setRawResults([]);
+    setShellError('');
     const collected = [];
 
     try {
@@ -580,11 +615,15 @@ export default function TitleSelector({ lang = 'ko' }) {
         }
         if (data && data.status === 'success') {
           collected.push(data);
-          setRawResults([...collected]);
         } else {
           throw new Error(data?.detail || `${f.name} analysis failed`);
         }
       }
+      const spent = await onConsumeShells?.(ALBUM_SHELL_COST);
+      if (spent === false) {
+        throw new Error(isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.');
+      }
+      setRawResults(collected);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       alert(
@@ -1329,28 +1368,77 @@ export default function TitleSelector({ lang = 'ko' }) {
         </div>
       </div>
 
+      {/* 조개 보유 안내 바 */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap',
+          fontSize: '11.5px',
+          padding: '8px 12px',
+          borderRadius: '10px',
+          background: 'rgba(255,255,255,0.04)',
+          border: '1px solid rgba(255,255,255,0.08)',
+          marginBottom: '10px',
+        }}
+      >
+        {user ? (
+          <>
+            <span style={{ color: '#e4e4e7' }}>
+              {isEn ? (
+                <>
+                  🐚 Balance: <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#1ed760' : '#fbbf24' }}>{shellTokens}</strong> / Cost: <strong style={{ color: '#e9d5ff' }}>{ALBUM_SHELL_COST}</strong>
+                </>
+              ) : (
+                <>
+                  🐚 보유 조개 <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#1ed760' : '#fbbf24' }}>{shellTokens}개</strong> / 1회 <strong style={{ color: '#e9d5ff' }}>{ALBUM_SHELL_COST}개</strong> 사용
+                </>
+              )}
+            </span>
+            <span style={{ color: '#a1a1aa', fontSize: '11px' }}>{isEn ? '+1 daily check-in' : '매일 출석 시 +1개'}</span>
+          </>
+        ) : (
+          <span style={{ color: '#fbbf24' }}>
+            {isEn
+              ? `Sign in required · Day 1: +2 Welcome + 1 Daily Check-in = 🐚 ${ALBUM_SHELL_COST} ready`
+              : `로그인 후 이용 가능 · 첫날 웰컴 2개 + 출석 1개 = 🐚 ${ALBUM_SHELL_COST}개 바로 적립`}
+          </span>
+        )}
+      </div>
+
       {/* 실행 버튼 */}
       <button
         type="button"
-        onClick={handleStartBatchAnalysis}
+        onClick={handleRequestBatchAnalysis}
         style={{
           width: '100%',
           padding: '15px',
           borderRadius: '14px',
           border: 'none',
-          background: '#1ed760',
-          color: '#09090b',
+          background: (!user || Number(shellTokens) < ALBUM_SHELL_COST) ? 'linear-gradient(90deg, #3f3f46, #27272a)' : '#1ed760',
+          color: (!user || Number(shellTokens) < ALBUM_SHELL_COST) ? '#e4e4e7' : '#09090b',
           fontSize: '15px',
           fontWeight: 900,
           cursor: 'pointer',
-          marginBottom: '14px',
-          boxShadow: '0 8px 25px rgba(30, 215, 96, 0.25)',
+          marginBottom: shellError ? '8px' : '14px',
+          boxShadow: (!user || Number(shellTokens) < ALBUM_SHELL_COST) ? 'none' : '0 8px 25px rgba(30, 215, 96, 0.25)',
         }}
       >
-        {isEn
-          ? `Run AI Title Screening${files.length > 0 ? ` (${files.length} Tracks)` : ''}`
-          : `후보 ${files.length > 0 ? `${files.length}곡` : ''} 타이틀곡 AI 비교 심사 시작`}
+        {!user
+          ? (isEn ? `Sign In to Screen Album Tracks (🐚 ${ALBUM_SHELL_COST})` : `로그인 후 타이틀곡 AI 비교 심사 시작 (🐚 조개 ${ALBUM_SHELL_COST}개)`)
+          : Number(shellTokens) < ALBUM_SHELL_COST
+            ? (isEn ? `Low 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST}) · Check in daily` : `🐚 조개 부족 (${shellTokens}/${ALBUM_SHELL_COST}개) · 출석으로 모으기`)
+            : (isEn
+                ? `Run AI Title Screening${files.length > 0 ? ` (${files.length} Tracks)` : ''} · 🐚 ${ALBUM_SHELL_COST}`
+                : `후보 ${files.length > 0 ? `${files.length}곡` : ''} 타이틀곡 AI 비교 심사 시작 (🐚 조개 ${ALBUM_SHELL_COST}개)`)}
       </button>
+      {shellError && (
+        <div style={{ fontSize: '12px', color: '#f87171', marginBottom: '12px' }}>
+          {shellError}
+        </div>
+      )}
 
       {/* 1초 샘플 체험 버튼 */}
       <div style={{ textAlign: 'center', marginTop: '6px' }}>
@@ -1379,6 +1467,23 @@ export default function TitleSelector({ lang = 'ko' }) {
             : '5곡 미니앨범 샘플로 타이틀곡 선정 리포트 바로 체험하기'}
         </button>
       </div>
+
+      <ShellConfirmModal
+        isOpen={showShellConfirm}
+        onClose={() => setShowShellConfirm(false)}
+        onConfirm={handleStartBatchAnalysis}
+        cost={ALBUM_SHELL_COST}
+        currentBalance={Number(shellTokens ?? 0)}
+        lang={lang}
+        title={isEn ? `🐚 ${ALBUM_SHELL_COST} Shells required` : `🐚 조개 ${ALBUM_SHELL_COST}개가 필요해요!`}
+        message={
+          isEn
+            ? `KKIRI will screen ${files.length} tracks and pick your lead single.\nReady to start?`
+            : `KKIRI가 헤드폰 쓰고 후보 ${files.length}곡 중 타이틀곡을 골라드릴게요.\n지금 바로 시작할까요?`
+        }
+        confirmLabel={isEn ? `🐚 Spend ${ALBUM_SHELL_COST} & Start` : `🐚 ${ALBUM_SHELL_COST}개 쓰고 시작`}
+        cancelLabel={isEn ? 'Cancel' : '취소'}
+      />
     </div>
   );
 }

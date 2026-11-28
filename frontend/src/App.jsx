@@ -44,7 +44,7 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q5',
     q: 'Q5. 🐚 조개 토큰은 어떻게 모으고 어디에 사용하나요?',
-    a: '로그인 후 매일 접속할 때마다 일일 출석 보상으로 🐚 조개 1개가 자동 충전됩니다. 현재 베타/테스터 오픈 기간에는 단곡 분석·타이틀 선정·동향 분석을 무료로 이용하실 수 있으며, AI 앨범 커버 생성(1회 🐚 5개) 등 프리미엄 스튜디오 기능에 조개가 활용됩니다.',
+    a: '로그인 첫날 웰컴 보너스 2개 + 일일 출석 1개(총 3개)가 지급되며, 이후 매일 접속할 때마다 출석 보상으로 🐚 조개 1개가 자동 적립됩니다. 1곡 정밀 분석·라임 체커·동향 분석은 평생 무료로 이용하실 수 있으며, 앨범 다중 분석(타이틀곡 선정 1회 🐚 3개)과 AI 앨범 커버 3종 생성(1회 🐚 10개)에 조개가 사용됩니다.',
   },
 ];
 
@@ -72,7 +72,7 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q5',
     q: 'Q5. How do I earn and spend 🐚 Shell Tokens?',
-    a: 'Sign in to automatically earn +1 🐚 Shell Token every day as a daily check-in reward. Single Track Analysis, Title Picker, and Chart Trend Lab are currently free, while 🐚 Shell Tokens power premium features like AI Cover Studio (5 🐚 per 3-concept run).',
+    a: 'Sign in to receive +2 Welcome Shells + 1 Daily Check-in (3 Shells on Day 1), plus +1 Shell every day you check in. Single Track Analysis, Rhyme Checker, and Trend Lab are free forever, while 🐚 Shells power Multi-Track Title Picker (3 🐚 per run) and AI Album Cover 3-Concept Studio (10 🐚 per run).',
   },
 ];
 
@@ -564,9 +564,13 @@ export default function App() {
         setWallet({ user_id: currentUser.id, display_name: fallbackName, tokens: nextTokens });
         if (rpcRes.awarded) {
           setShellToast(
-            langRef.current === 'en'
-              ? `🐚 Daily Studio Check-in! +1 KKIRI Shell Token credited. (Balance: ${nextTokens})`
-              : `🐚 오늘의 출석 보상! KKIRI 조개 +1개가 적립되었습니다. (보유 ${nextTokens}개)`
+            rpcRes.welcome_bonus
+              ? (langRef.current === 'en'
+                  ? `🐚 Welcome! +2 Welcome + 1 Check-in = ${nextTokens} Shells credited.`
+                  : `🐚 첫 방문 환영해요! 웰컴 2개 + 출석 1개 = 총 ${nextTokens}개 적립됐어요.`)
+              : (langRef.current === 'en'
+                  ? `🐚 Check-in complete! +1 Shell credited. (Balance: ${nextTokens})`
+                  : `🐚 출석 완료! 오늘의 조개 +1개가 적립됐어요. (보유 ${nextTokens}개)`)
           );
           setTimeout(() => setShellToast(''), 5000);
         }
@@ -577,9 +581,10 @@ export default function App() {
         console.warn('claim_daily_shell_reward RPC 폴백 전환:', rpcErr.message || rpcErr);
       }
 
-      // 1. RPC 미적용 시 폴백: user_wallets 조회 (없으면 tokens: 0 으로 생성 후 오늘치 +1 지급)
+      // 1. RPC 미적용 시 폴백: user_wallets 조회 (신규 유저는 웰컴 조개 2개로 생성 후 오늘치 +1 지급)
       const isAdminEmail = currentUser.email?.toLowerCase() === '436dus@gmail.com';
       let activeWallet = null;
+      let isNewWallet = false;
       const { data: walletData } = await supabase
         .from('user_wallets')
         .select('*')
@@ -589,6 +594,7 @@ export default function App() {
       if (walletData) {
         activeWallet = walletData;
       } else {
+        isNewWallet = true;
         const { data: insertedWallet } = await supabase
           .from('user_wallets')
           .upsert({
@@ -596,7 +602,7 @@ export default function App() {
             email: currentUser.email,
             display_name: fallbackName,
             provider: currentUser.app_metadata?.provider || 'email',
-            tokens: isAdminEmail ? 100 : 0,
+            tokens: isAdminEmail ? 100 : 2,
           })
           .select()
           .maybeSingle();
@@ -642,9 +648,13 @@ export default function App() {
           if (!updErr && updatedWallet) {
             setWallet(updatedWallet);
             setShellToast(
-              langRef.current === 'en'
-                ? `🐚 Daily Studio Check-in! +1 KKIRI Shell Token credited. (Balance: ${nextTokens})`
-                : `🐚 오늘의 출석 보상! KKIRI 조개 +1개가 적립되었습니다. (보유 ${nextTokens}개)`
+              isNewWallet
+                ? (langRef.current === 'en'
+                    ? `🐚 Welcome! +2 Welcome + 1 Check-in = ${nextTokens} Shells credited.`
+                    : `🐚 첫 방문 환영해요! 웰컴 2개 + 출석 1개 = 총 ${nextTokens}개 적립됐어요.`)
+                : (langRef.current === 'en'
+                    ? `🐚 Check-in complete! +1 Shell credited. (Balance: ${nextTokens})`
+                    : `🐚 출석 완료! 오늘의 조개 +1개가 적립됐어요. (보유 ${nextTokens}개)`)
             );
             setTimeout(() => setShellToast(''), 5000);
           }
@@ -743,6 +753,30 @@ export default function App() {
     );
     setTimeout(() => setCopyNotice(''), 5000);
     window.open(KAKAO_OPENCHAT_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleConsumeShells = async (cost = 3) => {
+    if (!supabase || !user) return false;
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc('consume_shells', { p_cost: cost });
+    if (!rpcErr && rpcRes) {
+      if (!rpcRes.ok) return false;
+      setWallet((prev) => ({ ...(prev || {}), tokens: Number(rpcRes.tokens ?? 0) }));
+      return true;
+    }
+    const cur = Number(wallet?.tokens ?? 0);
+    if (cur < cost) return false;
+    const nextTokens = cur - cost;
+    const { data: upd, error: updErr } = await supabase
+      .from('user_wallets')
+      .update({ tokens: nextTokens })
+      .eq('user_id', user.id)
+      .select()
+      .maybeSingle();
+    if (!updErr && upd) {
+      setWallet(upd);
+      return true;
+    }
+    return false;
   };
 
   const faqItems = isEn ? FAQ_ITEMS_EN : FAQ_ITEMS_KO;
@@ -924,7 +958,7 @@ export default function App() {
             transition: 'all 0.15s ease',
           }}
         >
-          {isEn ? 'Title Picker' : '타이틀 선정'}
+          {isEn ? 'Title Picker (🐚 3)' : '타이틀 선정 (🐚 3)'}
         </button>
         <button
           type="button"
@@ -941,7 +975,7 @@ export default function App() {
             transition: 'all 0.15s ease',
           }}
         >
-          {isEn ? 'Cover Studio (🐚 5)' : '앨범 커버 (🐚 5)'}
+          {isEn ? 'Cover Studio (🐚 10)' : '앨범 커버 (🐚 10)'}
         </button>
       </div>
 
@@ -966,7 +1000,13 @@ export default function App() {
       </div>
 
       <div style={{ display: activeStudioTab === 'title' ? 'block' : 'none' }}>
-        <TitleSelector lang={lang} />
+        <TitleSelector
+          lang={lang}
+          user={user}
+          shellTokens={Number(wallet?.tokens ?? 0)}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onConsumeShells={handleConsumeShells}
+        />
       </div>
 
       <div style={{ display: activeStudioTab === 'cover' ? 'block' : 'none' }}>
@@ -975,29 +1015,7 @@ export default function App() {
           shellTokens={Number(wallet?.tokens ?? 0)}
           lang={lang}
           onOpenAuth={() => setAuthModalOpen(true)}
-          onConsumeShells={async (cost = 5) => {
-            if (!supabase || !user) return false;
-            const { data: rpcRes, error: rpcErr } = await supabase.rpc('consume_shells', { p_cost: cost });
-            if (!rpcErr && rpcRes) {
-              if (!rpcRes.ok) return false;
-              setWallet((prev) => ({ ...(prev || {}), tokens: Number(rpcRes.tokens ?? 0) }));
-              return true;
-            }
-            const cur = Number(wallet?.tokens ?? 0);
-            if (cur < cost) return false;
-            const nextTokens = cur - cost;
-            const { data: upd, error: updErr } = await supabase
-              .from('user_wallets')
-              .update({ tokens: nextTokens })
-              .eq('user_id', user.id)
-              .select()
-              .maybeSingle();
-            if (!updErr && upd) {
-              setWallet(upd);
-              return true;
-            }
-            return false;
-          }}
+          onConsumeShells={handleConsumeShells}
         />
       </div>
 

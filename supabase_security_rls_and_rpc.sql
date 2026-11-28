@@ -45,6 +45,7 @@ DECLARE
   v_today TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM-DD');
   v_ym TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM');
   v_already BOOLEAN := FALSE;
+  v_is_new BOOLEAN := FALSE;
   v_tokens INTEGER := 0;
   v_awarded BOOLEAN := FALSE;
 BEGIN
@@ -52,8 +53,12 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
+  SELECT NOT EXISTS (
+    SELECT 1 FROM public.user_wallets WHERE user_id = v_uid
+  ) INTO v_is_new;
+
   INSERT INTO public.user_wallets (user_id, email, display_name, provider, tokens)
-  VALUES (v_uid, p_email, COALESCE(p_display_name, 'Producer'), COALESCE(p_provider, 'email'), 0)
+  VALUES (v_uid, p_email, COALESCE(p_display_name, 'Producer'), COALESCE(p_provider, 'email'), 2)
   ON CONFLICT (user_id) DO NOTHING;
 
   SELECT EXISTS (
@@ -84,15 +89,15 @@ BEGIN
     RETURNING tokens INTO v_tokens;
   END IF;
 
-  RETURN jsonb_build_object('awarded', v_awarded, 'tokens', COALESCE(v_tokens, 0));
+  RETURN jsonb_build_object('awarded', v_awarded, 'welcome_bonus', v_is_new, 'tokens', COALESCE(v_tokens, 0));
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.claim_daily_shell_reward(TEXT, TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.claim_daily_shell_reward(TEXT, TEXT, TEXT) TO authenticated;
 
--- 4) AI 앨범 커버 등 유료/포인트 기능 사용 시 안전하게 🐚 조개 차감하는 함수
-CREATE OR REPLACE FUNCTION public.consume_shells(p_cost INTEGER DEFAULT 5)
+-- 4) AI 앨범 커버 · 앨범 다중 분석 등 조개 차감 시 안전하게 🐚 조개 차감하는 함수
+CREATE OR REPLACE FUNCTION public.consume_shells(p_cost INTEGER DEFAULT 3)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
