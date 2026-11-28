@@ -11,6 +11,11 @@ import {
   findBestPreviousMatch,
   buildGrowthComparison,
 } from '../utils/historyGrowth';
+import {
+  localizeFeedbackItemEn,
+  localizeVocalMatchEn,
+  localizeRefSpecsEn,
+} from '../utils/localizeCoachingEn';
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
@@ -274,9 +279,13 @@ function buildKkiriCoachNode(nodeId, result, dawId, lang = 'ko') {
   const feat = result?.extracted_features || {};
   const sp = feat?.spectral_profile || {};
   const ref = result?.similar_tracks?.[0];
-  const topFb = result?.feedback?.[0];
+  const rawFeedbackList = Array.isArray(result?.feedback) ? result.feedback.slice(0, 3) : [];
+  const feedbackList = isEn
+    ? rawFeedbackList.map((item) => localizeFeedbackItemEn(item, result, dawId))
+    : rawFeedbackList;
+  const topFb = feedbackList[0];
   const viral = result?.viral_hook;
-  const vocal = result?.vocal_match;
+  const vocal = isEn ? localizeVocalMatchEn(result?.vocal_match, result) : result?.vocal_match;
 
   const finalScore = Number(
     result?.dual_brain?.final_hit_score ?? result?.dual_scores?.genre_score ?? 0
@@ -293,7 +302,9 @@ function buildKkiriCoachNode(nodeId, result, dawId, lang = 'ko') {
   const energy = Math.round((feat?.energy ?? 0.65) * 100);
 
   const refTitle = ref ? `${ref.title} (${ref.artist})` : (isEn ? 'Top Chart Reference' : '차트 상위권 레퍼런스');
-  const refSpecs = ref?.ref_specs || (isEn ? '-6.5dB Loudness · 74%+ Groove' : '음압 -6.5dB · 그루브 74% 이상');
+  const refSpecs = isEn
+    ? localizeRefSpecsEn(ref)
+    : (ref?.ref_specs || '음압 -6.5dB · 그루브 74% 이상');
   const viralLabel = viral?.label || (isEn ? '15s Highlight' : '하이라이트 15초');
   const viralScore = viral?.viral_score ?? 80;
 
@@ -304,15 +315,10 @@ function buildKkiriCoachNode(nodeId, result, dawId, lang = 'ko') {
 
   const urgentGain = topFb?.expected_gain || '+4.5%p';
   const urgentTitle = topFb?.category || (isEn ? 'Loudness & 5-Band Balance Optimization' : '음압 & 5-Band 밸런스 최적화');
-  const urgentSummary =
-    qa.urgent_summary ||
-    topFb?.ar_summary ||
-    topFb?.text ||
-    (isEn
-      ? 'Clean up low-end mud and boost master loudness toward commercial chart targets.'
-      : '상업 차트 기준선에 맞춰 저역 정리와 마스터 음압 보강이 필요합니다.');
+  const urgentSummary = isEn
+    ? (topFb?.ar_summary || 'Clean up low-end mud and boost master loudness toward commercial chart targets.')
+    : (qa.urgent_summary || topFb?.ar_summary || topFb?.text || '상업 차트 기준선에 맞춰 저역 정리와 마스터 음압 보강이 필요합니다.');
 
-  const feedbackList = Array.isArray(result?.feedback) ? result.feedback.slice(0, 3) : [];
   const matchedDefects = Array.isArray(qa?.matched_defects) ? qa.matched_defects : [];
 
   const getStatusMeta = (item) => {
@@ -358,10 +364,10 @@ function buildKkiriCoachNode(nodeId, result, dawId, lang = 'ko') {
     if (item) {
       const meta = getStatusMeta(item);
       const matchedMod = matchedDefects.find((m) => m.module_id === item.module_id);
-      const dawSpecificLine = matchedMod?.daw_presets?.[dawId];
-      const prescriptionLines = item.pro_prescription
-        ? Object.values(item.pro_prescription).map((v) => `• ${v}`)
-        : [];
+      const dawSpecificLine = isEn ? item.daw_line : matchedMod?.daw_presets?.[dawId];
+      const prescriptionLines = isEn
+        ? (item.steps || []).map((v) => `• ${v}`)
+        : (item.pro_prescription ? Object.values(item.pro_prescription).map((v) => `• ${v}`) : []);
       const points = [
         ...(dawSpecificLine
           ? [`• ${daw.name} ${isEn ? 'Prescription' : '맞춤 처방'}: ${dawSpecificLine}`]
@@ -1422,9 +1428,10 @@ export default function SingleAnalyzer({
       ctx.fillText(refLine.slice(0, 56), 78, 580);
       ctx.fillStyle = '#d4d4d8';
       ctx.font = `600 16px ${FONT}`;
+      const localizedVocal = isEn ? localizeVocalMatchEn(result.vocal_match, result) : result.vocal_match;
       const vocLine = isEn
-        ? `Vocal Match: ${result.vocal_match?.tone || 'Modern Pop Vocal'} (${result.vocal_match?.artists || ''})`
-        : `🎤 추천 보컬: ${result.vocal_match?.tone || '트렌디 팝 보컬'} (${result.vocal_match?.artists || ''})`;
+        ? `Vocal Match: ${localizedVocal?.tone || 'Modern Pop Vocal'} (${localizedVocal?.artists || ''})`
+        : `🎤 추천 보컬: ${localizedVocal?.tone || '트렌디 팝 보컬'} (${localizedVocal?.artists || ''})`;
       ctx.fillText(vocLine.slice(0, 62), 78, 612);
 
       // 7. AI Sound Doctor 핵심 진단 정리 박스
@@ -1439,7 +1446,8 @@ export default function SingleAnalyzer({
 
       const feedbacks = (result.feedback || []).slice(0, 3);
       let fy = 710;
-      feedbacks.forEach((fb, idx) => {
+      feedbacks.forEach((rawFb, idx) => {
+        const fb = isEn ? localizeFeedbackItemEn(rawFb, result, selectedDaw) : rawFb;
         const isWarn = fb.status === 'warning' || fb.status === 'critical';
         const accent = fb.status === 'critical' ? '#f87171' : isWarn ? '#fbbf24' : '#1ed760';
         roundRect(76, fy, W - 152, 128, 12, 'rgba(0, 0, 0, 0.38)', `${accent}55`);
@@ -1459,7 +1467,9 @@ export default function SingleAnalyzer({
         const summary = fb.ar_summary || fb.text || '';
         const nextY = wrapText(summary, 94, fy + 56, W - 188, 21, 2);
 
-        const dawTip = fb.pro_prescription ? Object.values(fb.pro_prescription)[0] : '';
+        const dawTip = isEn
+          ? (fb.daw_line || fb.steps?.[0] || '')
+          : (fb.pro_prescription ? Object.values(fb.pro_prescription)[0] : '');
         if (dawTip) {
           ctx.fillStyle = '#94a3b8';
           ctx.font = `600 13.5px ${FONT}`;
@@ -2569,22 +2579,24 @@ export default function SingleAnalyzer({
       )}
 
       {/* 탭 2: 레퍼런스 TOP 5 & 보컬 매칭 */}
-      {reportTab === 'reference' && (
+      {reportTab === 'reference' && (() => {
+        const dispVocal = isEn ? localizeVocalMatchEn(result.vocal_match, result) : result.vocal_match;
+        return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {result.vocal_match && (
+          {dispVocal && (
             <div className="vocal-match-card">
               <div style={{ fontSize: '12px', color: '#c4b5fd', fontWeight: 800, marginBottom: '6px' }}>
                 {isEn ? 'AI VOCAL DIRECTING & ARTIST MATCH' : '🎤 AI 추천 보컬 디렉팅 & 아티스트 스타일 매칭'}
               </div>
               <div style={{ fontSize: '14px', color: '#fff', fontWeight: 800, marginBottom: '4px' }}>
                 • {isEn ? 'Recommended Vocal Tone:' : '최적 보컬 톤:'}{' '}
-                <span style={{ color: '#1ed760' }}>{result.vocal_match.tone}</span>
+                <span style={{ color: '#1ed760' }}>{dispVocal.tone}</span>
               </div>
               <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700, marginBottom: '6px' }}>
-                • {isEn ? 'Reference Artists:' : '레퍼런스 아티스트:'} {result.vocal_match.artists}
+                • {isEn ? 'Reference Artists:' : '레퍼런스 아티스트:'} {dispVocal.artists}
               </div>
               <p style={{ fontSize: '12px', color: '#d4d4d8', lineHeight: 1.5, margin: 0 }}>
-                {result.vocal_match.reason}
+                {dispVocal.reason}
               </p>
             </div>
           )}
@@ -2612,7 +2624,7 @@ export default function SingleAnalyzer({
                   </div>
                   <div style={{ fontSize: '11.5px', color: '#a1a1aa', marginTop: '3px' }}>
                     <span style={{ color: '#1ed760', fontWeight: 700 }}>[{track.genre}]</span>{' '}
-                    {track.ref_specs}
+                    {isEn ? localizeRefSpecsEn(track) : track.ref_specs}
                   </div>
                 </div>
                 <div className="ref-sim-pill">
@@ -2622,7 +2634,8 @@ export default function SingleAnalyzer({
             ))}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* 탭 3: 오디오 DNA 6축 바 & 6대 스펙 */}
       {reportTab === 'dna' && (
