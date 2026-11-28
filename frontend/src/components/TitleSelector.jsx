@@ -1251,6 +1251,7 @@ export default function TitleSelector({
         <input
           ref={fileInputRef}
           type="file"
+          accept=".mp3,.wav,.m4a,.flac,.ogg,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/flac,audio/ogg,application/octet-stream"
           multiple
           style={{ display: 'none' }}
           onChange={(e) => {
