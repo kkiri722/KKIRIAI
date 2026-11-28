@@ -1032,6 +1032,7 @@ export default function App() {
         forceOpen={whatsNewOpen}
         onCloseForce={() => setWhatsNewOpen(false)}
         suspendAutoOpen={splashState !== 'done'}
+        lang={lang}
       />
 
       {myPageOpen && (

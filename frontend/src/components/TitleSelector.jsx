@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { API_BASE_URL, GENRE_LIST, GENRE_LIST_EN, getKeyName } from './SingleAnalyzer';
 import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '../utils/predictCache';
 import ShellConfirmModal from './ShellConfirmModal';
+import { localizeVocalMatchEn, localizeFeedbackItemEn } from '../utils/localizeCoachingEn';
 
 const ALBUM_SHELL_COST = 3;
 
@@ -326,7 +327,7 @@ function evaluateTrackForStrategies(track) {
 }
 
 // 1위 타이틀곡에 대해 6가지 다각도 입체 선정 이유 생성
-function buildRichReasons(winner, allEvaluated, mode) {
+function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
   const others = allEvaluated.filter((t) => t.fileName !== winner.fileName);
   const avg = (fn) =>
     others.length > 0
@@ -346,9 +347,81 @@ function buildRichReasons(winner, allEvaluated, mode) {
   const dlDiff = (winner.dlScore - avgDl).toFixed(1);
 
   const simTop = winner.raw.similar_tracks?.[0];
-  const vocalMatch = winner.raw.vocal_match;
+  const vocalMatch = isEn ? localizeVocalMatchEn(winner.raw.vocal_match, winner.raw) : winner.raw.vocal_match;
 
   const reasons = [];
+
+  if (isEn) {
+    if (mode === 'viral') {
+      reasons.push({
+        tag: '#1 Short-Form Hook',
+        title: `15s Viral Score ${winner.viralScore} (${viralDiff >= 0 ? `+${viralDiff}` : viralDiff} vs. album avg)`,
+        desc: `Highlight rhythm groove (${winner.groovePct}% in ${winner.viralLabel}) leads the tracklist by ${grooveDiff >= 0 ? `+${grooveDiff}%p` : `${grooveDiff}%p`}, maximizing 3-second Reels & TikTok scroll-stopping power.`,
+      });
+    } else if (mode === 'global') {
+      reasons.push({
+        tag: '#1 Global Chart Fit',
+        title: `Global Pop Index ${winner.globalScore} (${Number(globalDiff) >= 0 ? `+${globalDiff}` : globalDiff} vs. avg)`,
+        desc: `Beyond domestic genre appeal (${winner.genreScore}), this demo scores highest when benchmarked against worldwide streaming POP chart percentiles.`,
+      });
+    } else if (mode === 'ready') {
+      reasons.push({
+        tag: '#1 Mastering Readiness',
+        title: `48kHz Audio Score ${winner.dlScore} · Sound Doctor ${winner.goodCount}/${winner.totalFb} Checks Passed`,
+        desc: `Sits ${Number(dlDiff) >= 0 ? `+${dlDiff}` : dlDiff} pts ahead of the album average with commercial loudness (${winner.loudness}dB), carrying minimal mix revision risk.`,
+      });
+    } else {
+      reasons.push({
+        tag: '#1 Overall Commercial Lead',
+        title: `Genre Hit ${winner.genreScore} · Global ${winner.globalScore} (${Number(genreDiff) >= 0 ? `+${genreDiff}` : genreDiff} vs. avg)`,
+        desc: `Across all ${allEvaluated.length} candidates, this track achieves the highest combined score from 73,975 chart models and 48kHz deep audio evaluation.`,
+      });
+    }
+
+    if (winner.chorusJump >= 15) {
+      reasons.push({
+        tag: 'Chorus Drop Impact',
+        title: `Verse (${winner.verseE}%) → Chorus (${winner.chorusE}%) +${winner.chorusJump}%p Lift`,
+        desc: `Tension builds cleanly through the verse and explodes at the hook, leaving the strongest first-listen melodic impression on the project.`,
+      });
+    } else {
+      reasons.push({
+        tag: 'High-Density Drive',
+        title: `Chorus Energy ${winner.chorusE}% · Rhythm Groove ${winner.groovePct}% Full Drive`,
+        desc: `Maintains cohesive streaming energy (${winner.energyPct}%) from top to bottom without dynamic sag.`,
+      });
+    }
+
+    reasons.push({
+      tag: 'Killing-Part Timing',
+      title: `${winner.viralLabel} Viral Index ${winner.viralScore} (${winner.viralStartSec <= 60 ? 'Hooks within 60s' : 'Mid-track climax surge'})`,
+      desc: winner.viralStartSec <= 60
+        ? 'Lands the main hook inside the critical first minute where listener skip risk is highest, anchoring completion rate.'
+        : 'Delivering a peak 15-second climax after the buildup makes it ideal for highlight medleys and short-form teasers.',
+    });
+
+    reasons.push({
+      tag: 'Mix & Loudness Balance',
+      title: `Loudness ${winner.loudness}dB · 48kHz Neural Fidelity ${winner.dlScore}`,
+      desc: 'Vocal presence and spectral balance hold up cleanly against commercial playlist rotations without losing punch.',
+    });
+
+    if (simTop) {
+      reasons.push({
+        tag: 'Chart Reference Lineage',
+        title: `Matches "${simTop.title} - ${simTop.artist}" (${simTop.similarity}% Sonic DNA)`,
+        desc: `Tempo (${winner.tempo} BPM), loudness (${winner.loudness}dB), and energy (${winner.energyPct}%) align closely with a proven commercial hit.`,
+      });
+    }
+
+    reasons.push({
+      tag: 'Album Identity & Vocal',
+      title: `${winner.tempo} BPM · ${winner.keyName} · ${vocalMatch?.tone || 'Lead Commercial Vocal Match'}`,
+      desc: `Carries a distinct sonic palette (${winner.genre}, ${winner.valencePct}% mood brightness) suited for ${vocalMatch?.artists || 'modern chart vocal'} delivery.`,
+    });
+
+    return reasons;
+  }
 
   // 1. 전략 핵심 지표 우위
   if (mode === 'viral') {
@@ -426,7 +499,54 @@ function buildRichReasons(winner, allEvaluated, mode) {
 }
 
 // 순위별 앨범 내 포지션(역할) 자동 배정
-function assignAlbumRole(track, rank, winner) {
+function assignAlbumRole(track, rank, winner, isEn = false) {
+  if (isEn) {
+    if (rank === 0) {
+      return {
+        roleBadge: 'Main Title',
+        roleColor: '#1ed760',
+        roleReason: 'Undisputed #1 focus single to drive chart performance and album buzz.',
+      };
+    }
+    if (rank === 1) {
+      const moodDiff = Math.abs(track.valencePct - winner.valencePct);
+      return {
+        roleBadge: 'Pre-Release · Sub Title',
+        roleColor: '#38bdf8',
+        roleReason:
+          moodDiff >= 15
+            ? `Offers contrasting mood (${track.valencePct}% vs. ${winner.valencePct}% brightness)—ideal as a pre-release or double title.`
+            : `Near-title hit potential (${track.genreScore} score), perfect for a follow-up single or pre-release drop.`,
+      };
+    }
+    if (track.viralScore >= 88 || track.groovePct >= 80) {
+      return {
+        roleBadge: 'Viral B-Side',
+        roleColor: '#a855f7',
+        roleReason: `High 15s viral score (${track.viralScore}) & groove (${track.groovePct}%) built for short-form dance challenges and sleeper hits.`,
+      };
+    }
+    if (track.acousticPct >= 40 || track.valencePct <= 48) {
+      return {
+        roleBadge: 'Mood Maker',
+        roleColor: '#fbbf24',
+        roleReason: `Deep emotional texture (brightness ${track.valencePct}%, acoustic ${track.acousticPct}%) anchoring the album's mid-to-late narrative.`,
+      };
+    }
+    if (track.soundDoctorReadyScore < 50 || track.loudness < -10.0) {
+      return {
+        roleBadge: 'Needs Polish',
+        roleColor: '#f87171',
+        roleReason: `Strong melodic raw material that will shine once loudness (${track.loudness}dB) and mix balance are tightened.`,
+      };
+    }
+    return {
+      roleBadge: 'Album Core',
+      roleColor: '#60a5fa',
+      roleReason: `Solid energy (${track.energyPct}%) and ${track.tempo} BPM drive supporting the core pacing of the release.`,
+    };
+  }
+
   if (rank === 0) {
     return {
       roleBadge: '메인 타이틀 (Main Title)',
@@ -652,7 +772,7 @@ export default function TitleSelector({
   const winner = rankedList[0] || null;
   const runnerUp = rankedList[1] || null;
   const activeStrategyInfo = strategyModes.find((m) => m.id === strategyMode) || strategyModes[0];
-  const winnerReasons = winner ? buildRichReasons(winner, rankedList, strategyMode) : [];
+  const winnerReasons = winner ? buildRichReasons(winner, rankedList, strategyMode, isEn) : [];
 
   // 추천 트랙리스트 배치
   const buildRecommendedTracklist = (tracks) => {
@@ -1030,7 +1150,7 @@ export default function TitleSelector({
               {runnerUp.cleanName}
             </div>
             <div style={{ fontSize: '12px', color: '#a1a1aa', lineHeight: 1.45 }}>
-              {assignAlbumRole(runnerUp, 1, winner).roleReason} ·{' '}
+              {assignAlbumRole(runnerUp, 1, winner, isEn).roleReason} ·{' '}
               {isEn
                 ? `(Genre ${runnerUp.genreScore} / Global ${runnerUp.globalScore} / Viral ${runnerUp.viralScore})`
                 : `(장르 ${runnerUp.genreScore}점 / 글로벌 ${runnerUp.globalScore}점 / 바이럴 ${runnerUp.viralScore}점)`}
@@ -1061,7 +1181,7 @@ export default function TitleSelector({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
             {rankedList.map((t, idx) => {
-              const roleInfo = assignAlbumRole(t, idx, winner);
+              const roleInfo = assignAlbumRole(t, idx, winner, isEn);
               const isOpen = expandedTrack === t.fileName;
               return (
                 <div
@@ -1140,7 +1260,12 @@ export default function TitleSelector({
                         gap: '5px',
                       }}
                     >
-                      <div>• <strong>{isEn ? 'Right-Brain Deep Scan:' : '우뇌 딥러닝 총평:'}</strong> {t.raw.dual_brain?.right_brain_dl?.comment}</div>
+                      <div>
+                        • <strong>{isEn ? 'Right-Brain Deep Scan:' : '우뇌 딥러닝 총평:'}</strong>{' '}
+                        {isEn
+                          ? `48kHz audio fidelity ${t.dlScore} · ${t.goodCount}/${t.totalFb} commercial mix targets aligned.`
+                          : t.raw.dual_brain?.right_brain_dl?.comment}
+                      </div>
                       {t.raw.similar_tracks?.[0] && (
                         <div>
                           • <strong>{isEn ? 'Closest Reference Hit:' : '유사 히트곡:'}</strong> {t.raw.similar_tracks[0].title} - {t.raw.similar_tracks[0].artist} ({t.raw.similar_tracks[0].similarity}%)
@@ -1148,7 +1273,9 @@ export default function TitleSelector({
                       )}
                       <div>
                         • <strong>{isEn ? 'Sound Doctor Diagnostics:' : '사운드 닥터 요약:'}</strong>{' '}
-                        {(t.raw.feedback || []).map((fb) => fb.category).join(' / ')}
+                        {(t.raw.feedback || [])
+                          .map((fb) => (isEn ? localizeFeedbackItemEn(fb, t.raw)?.category : fb.category))
+                          .join(' / ')}
                       </div>
                     </div>
                   )}

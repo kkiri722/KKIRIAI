@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { CHANGELOG_CONFIG } from '../changelogConfig';
+import { CHANGELOG_CONFIG, CHANGELOG_CONFIG_EN } from '../changelogConfig';
 
 const STORAGE_KEY = 'kkiri_changelog_dismissed';
 
@@ -23,7 +23,9 @@ function getTodayStr() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspendAutoOpen = false }) {
+export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspendAutoOpen = false, lang = 'ko' }) {
+  const isEn = lang === 'en';
+  const cfg = isEn ? CHANGELOG_CONFIG_EN : CHANGELOG_CONFIG;
   const configHash = useMemo(() => computeConfigHash(CHANGELOG_CONFIG), []);
   const [open, setOpen] = useState(false);
 
@@ -124,12 +126,12 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
                 display: 'inline-block',
               }}
             />
-            {CHANGELOG_CONFIG.badge}
+            {cfg.badge}
           </span>
           <button
             type="button"
             onClick={handleClose}
-            aria-label="닫기"
+            aria-label={isEn ? 'Close' : '닫기'}
             style={{
               background: 'rgba(255,255,255,0.06)',
               border: '1px solid rgba(255,255,255,0.1)',
@@ -147,15 +149,15 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
         </div>
 
         <h3 style={{ margin: '0 0 6px', fontSize: '18px', fontWeight: 900, color: '#ffffff', lineHeight: 1.35 }}>
-          {CHANGELOG_CONFIG.title}
+          {cfg.title}
         </h3>
         <p style={{ margin: '0 0 16px', fontSize: '12.5px', color: '#a1a1aa', lineHeight: 1.55 }}>
-          {CHANGELOG_CONFIG.subtitle}
+          {cfg.subtitle}
         </p>
 
         {/* 업데이트 항목 카드 리스트 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
-          {CHANGELOG_CONFIG.items.map((item, idx) => {
+          {cfg.items.map((item, idx) => {
             const col = item.color || '#1ed760';
             return (
               <div
@@ -211,7 +213,7 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
               cursor: 'pointer',
             }}
           >
-            오늘 하루 그만보기
+            {isEn ? 'Hide Today' : '오늘 하루 그만보기'}
           </button>
           <button
             type="button"
@@ -228,7 +230,7 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
               cursor: 'pointer',
             }}
           >
-            확인하고 스튜디오 시작하기
+            {isEn ? 'Got It · Enter Studio' : '확인하고 스튜디오 시작하기'}
           </button>
         </div>
       </div>
