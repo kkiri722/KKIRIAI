@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import tempfile
 import threading
@@ -10,7 +11,7 @@ import librosa
 import numpy as np
 import pandas as pd
 import torch
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
+from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from catboost import CatBoostRegressor
@@ -39,6 +40,8 @@ ALLOWED_ORIGINS = [
     "https://kkiri-ai.netlify.app",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
 ]
 
 app.add_middleware(
@@ -91,6 +94,19 @@ def _check_predict_quota(ip: str):
 # 1. 좌뇌(CatBoostRegressor v1.0 검증 모델) + 듀얼 스코어 벤치마크 로드
 # =====================================================================
 _HERE_DIR = os.path.dirname(os.path.abspath(__file__))
+if _HERE_DIR not in sys.path:
+    sys.path.insert(0, _HERE_DIR)
+
+from pro_dsp import extract_studio_pro_metering
+from deep_coach import (
+    SupabaseShellGuard,
+    generate_deep_audio_coaching,
+    slice_highlight_mp3_bytes,
+)
+
+_DEEP_COACH_GUARD = SupabaseShellGuard()
+_DEEP_COACH_SHELL_COST = 3
+
 print("🧠 [좌뇌] CatBoostRegressor(73,975곡 정예 모델) & 듀얼 벤치마크 로딩 중...")
 MODEL = CatBoostRegressor()
 MODEL.load_model(os.path.join(_HERE_DIR, "best_catboost_regressor.cbm"))
@@ -321,6 +337,43 @@ def extract_full_audio_features(file_path: str):
     energy = float(np.clip((mean_rms * 5.2 * 0.6) + (norm_centroid * 0.4), 0.10, 0.98))
 
     y_harm, y_perc = librosa.effects.hpss(y)
+    studio_metering = extract_studio_pro_metering(
+        y_full,
+        highlight_offset=highlight_offset,
+        y_scan_11k=y_scan,
+        y_harm_22k=y_harm,
+        y_perc_22k=y_perc,
+        sr_full=48000,
+    )
+
+    # 동적 구조 분석 결과가 있으면 전곡 4구간 타임라인 경계를 실제 Intro/Verse/Chorus/Outro로 업그레이드
+    dyn_sections = (studio_metering.get("structure_analysis") or {}).get("sections") or []
+    if total_duration >= 25.0 and len(dyn_sections) == 4:
+        display_names = [
+            "Intro (도입부)",
+            "Verse (전개부)",
+            "Chorus (메인 드롭)",
+            "Outro (마무리)",
+        ]
+        upgraded_timeline = []
+        for idx_s, sec_info in enumerate(dyn_sections):
+            s_sec = round(float(sec_info.get("start_sec", 0.0)), 1)
+            e_sec = round(float(sec_info.get("end_sec", total_duration)), 1)
+            f_s = max(0, min(total_frames - 1, int(round((s_sec / max(total_duration, 1e-6)) * total_frames))))
+            f_e = max(f_s + 1, min(total_frames, int(round((e_sec / max(total_duration, 1e-6)) * total_frames))))
+            sec_rms = float(np.mean(frame_rms[f_s:f_e]))
+            sec_db = round(float(np.clip(20 * np.log10(sec_rms + 1e-6) + 4.5, -30.0, -1.0)), 1)
+            sec_energy = int(np.clip(sec_rms * 5.5 * 100, 18, 98))
+            upgraded_timeline.append({
+                "name": display_names[idx_s],
+                "start_sec": s_sec,
+                "end_sec": e_sec,
+                "time_label": f"{fmt_sec(s_sec)} ~ {fmt_sec(e_sec)}",
+                "energy": sec_energy,
+                "loudness": sec_db,
+            })
+        timeline_sections = upgraded_timeline
+
     onset_env = librosa.onset.onset_strength(y=y_perc, sr=sr)
     pulse = librosa.beat.plp(onset_envelope=onset_env, sr=sr)
     beat_clarity = float(np.mean(pulse))
@@ -481,6 +534,7 @@ def extract_full_audio_features(file_path: str):
         "valence": round(valence, 3),
         "tempo": round(tempo, 1),
         "spectral_profile": spectral_profile,
+        "studio_metering": studio_metering,
         "section_dynamics": {
             "drop_jump_db": drop_jump_db,
             "verse_energy": timeline_sections[1]["energy"] if len(timeline_sections) >= 3 else 60,
@@ -1293,6 +1347,263 @@ def build_doctor_qa_context(
     }
 
 
+def compute_studio_engine_b(
+    audio_feats: dict[str, Any],
+    studio_metering: dict[str, Any] | None,
+    detected_genre: str,
+    clap_raw_score: float,
+) -> tuple[float, dict[str, Any]]:
+    """
+    Studio-Anchored Engine B v2:
+    Positive Mastering Quality Core (LUFS/Grace, TruePeak+Dynamics, M/S Phase, Pocket+Air)
+    combined with CLAP (0.78 / 0.22) minus Studio Hygiene Defect Penalties.
+    Falls back cleanly to legacy 5-band physics if studio_metering is unavailable.
+    """
+    spec_prof = audio_feats.get("spectral_profile", {})
+    crest = float(spec_prof.get("crest_factor_db", 9.5))
+    air = float(spec_prof.get("air_pct", 8.0))
+    low_sum = float(spec_prof.get("sub_pct", 15.0) + spec_prof.get("low_mud_pct", 22.0))
+
+    required_keys = ("loudness_standard", "true_peak", "stereo_phase", "mix_separation_proxy")
+    if not studio_metering or any(k not in studio_metering for k in required_keys):
+        raw_loud = float(audio_feats.get("loudness", -8.5))
+        raw_width = float(spec_prof.get("stereo_width_pct", 30))
+        loud_s = float(np.clip((raw_loud + 16.5) / 11.5, 0.0, 1.0)) * 100.0
+        air_s = float(np.clip(air / 12.0, 0.0, 1.0)) * 100.0
+        crest_s = float(np.clip(1.0 - max(0.0, crest - 10.8) / 5.5, 0.25, 1.0)) * 100.0
+        low_bal_s = 100.0 if 12.0 <= low_sum <= 42.0 else max(30.0, 100.0 - abs(low_sum - 27.0) * 2.2)
+        width_s = float(np.clip(raw_width / 32.0, 0.35, 1.0)) * 100.0
+        phys_sound = loud_s * 0.42 + air_s * 0.23 + crest_s * 0.15 + low_bal_s * 0.10 + width_s * 0.10
+        fallback_b = round(float(np.clip(phys_sound * 0.65 + clap_raw_score * 0.35, 22.0, 94.0)), 1)
+        return fallback_b, {
+            "fallback": True,
+            "studio_phys": round(phys_sound, 1),
+            "clap_raw": round(clap_raw_score, 1),
+            "penalties": 0.0,
+        }
+
+    genre_lower = detected_genre.lower()
+    lufs_target_map = {
+        "edm": -6.5,
+        "k-pop": -7.5,
+        "rock": -7.5,
+        "pop": -8.0,
+        "hip-hop": -8.0,
+        "r-n-b": -9.0,
+        "indie": -9.2,
+        "acoustic": -8.8,
+        "jazz": -11.5,
+    }
+    target = lufs_target_map.get(genre_lower, -8.5)
+
+    ls = studio_metering["loudness_standard"]
+    tp_info = studio_metering["true_peak"]
+    sp = studio_metering["stereo_phase"]
+    mx = studio_metering["mix_separation_proxy"]
+
+    lufs = float(ls["integrated_lufs"])
+    lra = float(ls["lra_lu"])
+    tp = float(tp_info["true_peak_dbtp"])
+
+    corr = float(sp["phase_correlation"])
+    min_corr = float(sp["min_phase_corr_1s"])
+    low_side = float(sp["low_120hz_side_pct"])
+    low_corr = float(sp["low_120hz_phase_corr"])
+    is_mono = bool(sp["is_mono_source"])
+
+    v_mud = float(mx["vocal_to_mud_db"])
+    c_foc = mx["center_vocal_focus_db"]
+    perc_harm = float(mx.get("perc_to_harm_db", 0.0))
+    punch_db = float(mx.get("transient_punch_db", 12.0))
+
+    # Detect Clean Normalized Commercial Master (e.g., streaming-normalized polished hit)
+    is_clean_normalized_master = (
+        (-14.8 <= lufs < target - 1.0)
+        and (-2.8 <= tp <= -0.8)
+        and (not is_mono and 0.35 <= corr <= 0.90 and low_side <= 16.0)
+        and (air >= 7.5 and v_mud >= -1.5)
+        and (c_foc is not None and 1.5 <= c_foc <= 13.5)
+        and (clap_raw_score >= 75.0)
+    )
+
+    # 1) Genre-Calibrated ITU-R Integrated LUFS (weight 0.28)
+    if lufs < target - 1.0:
+        deficit = (target - 1.0) - lufs
+        lufs_score = max(18.0, 100.0 - deficit * 9.5)
+        if is_clean_normalized_master:
+            lufs_score = max(lufs_score, 85.0)
+    elif lufs > target + 2.5:
+        excess = lufs - (target + 2.5)
+        lufs_score = max(62.0, 100.0 - excess * 8.0 - (6.0 if lra < 2.2 else 0.0))
+    else:
+        lufs_score = 100.0
+
+    # 2) 4x True Peak & Dynamic Range Health (weight 0.14)
+    if -2.6 <= tp <= -0.1:
+        tp_s = 100.0 if (lufs >= target - 3.5 or is_clean_normalized_master) else 72.0
+    elif tp < -2.6:
+        tp_s = max(48.0, 88.0 - (-2.6 - tp) * 11.0)
+    elif tp <= 1.2:
+        tp_s = 88.0 if lufs >= -9.6 else 72.0
+    elif tp <= 2.8:
+        tp_s = 82.0 if lufs >= -9.0 else 60.0
+    else:
+        tp_s = 72.0 if lufs >= -9.0 else 52.0
+
+    if 2.8 <= lra <= 8.5:
+        lra_s = 100.0
+    elif lra < 2.8:
+        lra_s = max(55.0, 100.0 - (2.8 - lra) * 18.0)
+    else:
+        lra_s = max(55.0, 100.0 - (lra - 8.5) * 6.5)
+
+    if 6.0 <= crest <= 11.5:
+        crest_s = 100.0
+    elif crest < 6.0:
+        crest_s = max(55.0, 100.0 - (6.0 - crest) * 14.0)
+    else:
+        crest_s = max(42.0, 100.0 - (crest - 11.5) * 8.0)
+
+    tp_dyn_score = tp_s * 0.50 + lra_s * 0.25 + crest_s * 0.25
+
+    # 3) M/S Stereo Phase & Sub-120Hz Mono Compatibility (weight 0.20)
+    if corr < 0.0 or min_corr < -0.25:
+        phase_score = 10.0
+    elif is_mono or corr > 0.985:
+        phase_score = 26.0
+    elif corr > 0.955:
+        base_p = max(46.0, 88.0 - (corr - 0.955) * 1100.0)
+        if low_side > 18.0 or low_corr < 0.65:
+            base_p = min(base_p, 56.0)
+        phase_score = base_p
+    elif low_side > 22.0 or low_corr < 0.55:
+        phase_score = 50.0
+    elif low_side > 18.0 or low_corr < 0.65:
+        phase_score = 65.0
+    else:
+        base_p = 97.0 if corr <= 0.92 else max(80.0, 97.0 - (corr - 0.92) * 350.0)
+        phase_score = base_p - min(12.0, max(0.0, low_side - 10.0) * 1.4)
+
+    # 4) Spectral Air, Low-Mid Clarity & Center-Vocal Pocket (weight 0.38)
+    mud_s = 100.0 if v_mud >= -1.0 else max(20.0, 100.0 - (-1.0 - v_mud) * 10.0)
+    if c_foc is None:
+        focus_s = 32.0
+    elif c_foc < 1.5:
+        focus_s = max(35.0, 62.0 - (1.5 - c_foc) * 12.0)
+    elif c_foc > 14.0:
+        focus_s = max(38.0, 90.0 - (c_foc - 14.0) * 3.5)
+    else:
+        focus_s = 98.0
+
+    air_s = float(np.clip((air - 1.0) / 9.5, 0.05, 1.0)) * 100.0
+    low_bal_s = 100.0 if 14.0 <= low_sum <= 40.0 else max(25.0, 100.0 - abs(low_sum - 27.0) * 2.5)
+    pocket_spec_score = mud_s * 0.35 + focus_s * 0.25 + air_s * 0.30 + low_bal_s * 0.10
+
+    studio_phys = (
+        lufs_score * 0.28
+        + tp_dyn_score * 0.14
+        + phase_score * 0.20
+        + pocket_spec_score * 0.38
+    )
+
+    # 5) Studio Hygiene Defect Penalties
+    penalties = 0.0
+    if corr < 0.0 or min_corr < -0.25:
+        penalties += 18.0
+    if is_mono or corr > 0.985:
+        penalties += 12.0
+    elif corr > 0.965 and (c_foc is None or c_foc > 13.5):
+        penalties += 10.0
+
+    # Unmastered peak spikes at sub-commercial loudness
+    if lufs < -9.5 and tp > 1.2:
+        penalties += min(10.0, (tp - 1.2) * 5.0 + (-9.5 - lufs) * 2.0)
+
+    # Excess headroom / attenuated unmastered ceiling
+    if tp < -2.8:
+        penalties += min(9.0, (-2.8 - tp) * 4.0)
+
+    # Under-loudness / unmastered quiet floor (unless clean normalized hit)
+    if lufs < -12.0 and not is_clean_normalized_master:
+        penalties += min(14.0, (-12.0 - lufs) * 3.2)
+
+    # Unmastered low-loudness + high-crest bounce (e.g., unmastered AI/demo mix in pop/hip-hop/k-pop)
+    if (
+        genre_lower not in {"acoustic", "jazz"}
+        and not is_clean_normalized_master
+        and lufs < -11.0
+        and crest >= 11.2
+    ):
+        penalties += min(6.5, (-11.0 - lufs) * 2.5 + max(0.0, crest - 11.0) * 1.5)
+
+    # High-frequency deficiency (phone mic / 6kHz LPF / muffled bounce)
+    if air < 5.5:
+        penalties += min(16.0, (5.5 - air) * 3.5)
+
+    # Combined low-mid mud + dull top-end (muddy bedroom / raw bounce)
+    if v_mud < -4.0 and air < 5.0:
+        penalties += 4.5
+
+    # Unpolished bedroom/raw acoustic recording (only when real recording defects exist)
+    if genre_lower == "acoustic" and not is_clean_normalized_master:
+        has_raw_recording_defect = (
+            (v_mud < -3.5)
+            or (c_foc is None or c_foc > 11.0)
+            or (air < 5.5)
+        )
+        if has_raw_recording_defect and (crest > 11.0 or lufs < -10.0):
+            penalties += 10.0
+
+    raw_engine_b = studio_phys * 0.78 + clap_raw_score * 0.22 - penalties
+    if corr < 0.0 or min_corr < -0.25:
+        raw_engine_b = min(raw_engine_b, 55.0)
+
+    engine_b_v5 = round(float(np.clip(raw_engine_b, 20.0, 95.0)), 1)
+    breakdown = {
+        "lufs_score": round(lufs_score, 1),
+        "tp_dyn_score": round(tp_dyn_score, 1),
+        "phase_score": round(phase_score, 1),
+        "pocket_spec_score": round(pocket_spec_score, 1),
+        "studio_phys": round(studio_phys, 1),
+        "clap_raw": round(clap_raw_score, 1),
+        "penalties": round(penalties, 1),
+        "clean_norm_grace": is_clean_normalized_master,
+        "air_pct": round(air, 2),
+        "crest_db": round(crest, 2),
+        "lra_lu": round(lra, 2),
+        "vocal_to_mud_db": round(v_mud, 2),
+        "center_vocal_focus_db": c_foc,
+        "low_120hz_side_pct": round(low_side, 1),
+        "low_120hz_phase_corr": round(low_corr, 3),
+        "perc_to_harm_db": round(perc_harm, 2),
+        "transient_punch_db": round(punch_db, 1),
+    }
+    return engine_b_v5, breakdown
+
+
+def _combine_dual_scores_with_gate(
+    engine_a_genre: float,
+    engine_a_global: float,
+    engine_b: float,
+    trend_bonus: float,
+    w_a: float,
+    w_b: float,
+) -> tuple[float, float]:
+    """Combine Engine A & Engine B with the Rough Diamond gate (EngA >= 75 and EngB < 70)."""
+    raw_g = engine_a_genre * w_a + engine_b * w_b + trend_bonus
+    raw_gl = engine_a_global * w_a + engine_b * w_b + trend_bonus
+    if engine_a_genre >= 75.0 and engine_b < 70.0:
+        capped_g = 65.0 + (engine_b / 70.0) * 6.5 + min(3.0, (engine_a_genre - 75.0) * 0.2)
+        return (
+            round(float(np.clip(min(raw_g, capped_g), 65.0, 74.5)), 1),
+            round(float(np.clip(min(raw_gl, capped_g), 62.0, 74.5)), 1),
+        )
+    return (
+        round(float(np.clip(raw_g, 5.0, 92.0)), 1),
+        round(float(np.clip(raw_gl, 5.0, 92.0)), 1),
+    )
+
+
 @app.post("/api/predict")
 async def predict_hit(
     request: Request,
@@ -1424,23 +1735,17 @@ async def predict_hit(
             anchored_global = np.clip(raw_global_score, engine_a_score - 12.0, engine_a_score + 3.0)
         engine_a_global = round(float(np.clip(anchored_global, 5.0, 92.0)), 1)
 
-        # 5. [v3.0 엔진 B] 원본 파형 기반 믹싱 & 사운드 완성도 점수 산출 (5-Band FFT + Crest + Width + Loudness + CLAP)
+        # 5. [v5.0 엔진 B v2] 스튜디오 Pro DSP 미터링(78%) + CLAP 48kHz(22%) - 위생 결함 감점
         raw_loud = float(audio_feats["loudness"])
-        raw_air = float(spec_prof.get("air_pct", 8.0))
-        raw_low_sum = float(spec_prof.get("sub_pct", 15.0) + spec_prof.get("low_mud_pct", 22.0))
-        raw_width = float(spec_prof.get("stereo_width_pct", 30))
-
-        loud_s = float(np.clip((raw_loud + 16.5) / 11.5, 0.0, 1.0)) * 100.0
-        air_s = float(np.clip(raw_air / 12.0, 0.0, 1.0)) * 100.0
-        crest_s = float(np.clip(1.0 - max(0.0, crest_val - 10.8) / 5.5, 0.25, 1.0)) * 100.0
-        low_bal_s = 100.0 if 12.0 <= raw_low_sum <= 42.0 else max(30.0, 100.0 - abs(raw_low_sum - 27.0) * 2.2)
-        width_s = float(np.clip(raw_width / 32.0, 0.35, 1.0)) * 100.0
-        phys_sound = loud_s * 0.42 + air_s * 0.23 + crest_s * 0.15 + low_bal_s * 0.10 + width_s * 0.10
-
         clap_raw_score = float(clap_info["dl_score"])
-        engine_b_score = round(float(np.clip(phys_sound * 0.65 + clap_raw_score * 0.35, 22.0, 94.0)), 1)
+        engine_b_score, engine_b_breakdown = compute_studio_engine_b(
+            audio_feats,
+            audio_feats.get("studio_metering"),
+            detected_genre,
+            clap_raw_score,
+        )
 
-        # 6. 월간 최신 차트 기준점 대비 트렌드 정렬 보정 & 스마트 종합 점수(원석 vs 완성곡)
+        # 6. 월간 최신 차트 기준점 대비 트렌드 정렬 보정 & 비율 분리(단일곡 55:45 / 타이틀 선정 75:25) + 원석 게이트
         targets_map = MONTHLY_CHART_DB.get("chart_dna_targets", DEFAULT_CHART_DNA)
         chart_target = targets_map.get(genre_key_lower, DEFAULT_CHART_DNA["pop"])
 
@@ -1456,17 +1761,14 @@ async def predict_hit(
         elif engine_a_score >= 75.0 and engine_b_score < 70.0:
             dl_comment = f"작곡·편곡 구조({engine_a_score:.1f}점)는 상업 히트급이나 마스터링 음압·고역 믹싱 보강이 시급합니다."
 
-        raw_combined_genre = engine_a_score * 0.75 + engine_b_score * 0.25 + trend_bonus
-        raw_combined_global = engine_a_global * 0.75 + engine_b_score * 0.25 + trend_bonus
-
-        # 원석 게이트: 엔진 A >= 75 이고 엔진 B < 70 인 미마스터링/데모 트랙은 종합 점수를 65~74.5점대('다이아몬드 원석')로 스마트 밸런싱
-        if engine_a_score >= 75.0 and engine_b_score < 70.0:
-            capped_g = 65.0 + (engine_b_score / 70.0) * 6.5 + min(3.0, (engine_a_score - 75.0) * 0.2)
-            final_genre_score = round(float(np.clip(min(raw_combined_genre, capped_g), 65.0, 74.5)), 1)
-            final_global_score = round(float(np.clip(min(raw_combined_global, capped_g), 62.0, 74.5)), 1)
-        else:
-            final_genre_score = round(float(np.clip(raw_combined_genre, 5.0, 92.0)), 1)
-            final_global_score = round(float(np.clip(raw_combined_global, 5.0, 92.0)), 1)
+        # 단일곡 정밀 분석: 작곡·구조 55% + 사운드 45%
+        final_genre_score, final_global_score = _combine_dual_scores_with_gate(
+            engine_a_score, engine_a_global, engine_b_score, trend_bonus, 0.55, 0.45
+        )
+        # 타이틀곡 선정(A&R 다중 비교): 상업성·편곡 우선 75% + 사운드 25%
+        title_genre_score, title_global_score = _combine_dual_scores_with_gate(
+            engine_a_score, engine_a_global, engine_b_score, trend_bonus, 0.75, 0.25
+        )
 
         if engine_a_score >= 74.0 and engine_b_score >= 70.0:
             xray_verdict = "🔥 차트인 마스터피스"
@@ -1532,29 +1834,39 @@ async def predict_hit(
             "dual_scores": {
                 "genre_score": final_genre_score,
                 "global_score": final_global_score,
+                "title_genre_score": title_genre_score,
+                "title_global_score": title_global_score,
                 "engine_a_score": engine_a_score,
                 "engine_b_score": engine_b_score,
                 "xray_verdict": xray_verdict,
                 "xray_desc": xray_desc,
                 "trend_bonus": trend_bonus,
-                "chart_updated_at": MONTHLY_CHART_DB.get("updated_at", "최신 차트")
+                "chart_updated_at": MONTHLY_CHART_DB.get("updated_at", "최신 차트"),
+                "scoring_weights": {
+                    "single": {"engine_a": 0.55, "engine_b": 0.45},
+                    "title_selector": {"engine_a": 0.75, "engine_b": 0.25},
+                },
+                "engine_b_breakdown": engine_b_breakdown,
             },
             "dual_brain": {
                 "final_hit_score": final_genre_score,
                 "left_brain_ml": {
                     "score": engine_a_score,
                     "global_score": engine_a_global,
-                    "weight": "75%",
-                    "role": "엔진 A · 작곡·편곡 구조 & 장르 백분위 (볼륨 불변)"
+                    "weight": "55%",
+                    "role": "엔진 A · 73,975곡 차트 학습 작곡·편곡 구조 & 장르 백분위"
                 },
                 "right_brain_dl": {
                     "score": engine_b_score,
-                    "weight": "25%",
-                    "role": "엔진 B · 5-Band FFT + CLAP 48kHz 사운드 완성도",
-                    "comment": dl_comment
+                    "weight": "45%",
+                    "role": "엔진 B v2 · 스튜디오 Pro 미터링(LUFS·True Peak·M/S 위상·보컬 포켓) + CLAP 48kHz",
+                    "comment": dl_comment,
+                    "breakdown": engine_b_breakdown,
                 }
             },
             "extracted_features": audio_feats,
+            "highlight_offset": round(float(highlight_offset), 2),
+            "studio_metering": audio_feats.get("studio_metering"),
             "section_dynamics": audio_feats.get("section_dynamics", {}),
             "chart_benchmark": chart_target,
             "timeline": timeline_sections,
@@ -1571,6 +1883,139 @@ async def predict_hit(
         print(f"[predict_hit] 분석 오류: {e}")
         raise HTTPException(status_code=500, detail="음원 분석 처리 중 오류가 발생했습니다. 파일 형식을 확인해 주세요.")
     finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def _extract_bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1].strip()
+    return ""
+
+
+@app.post("/api/deep-coach")
+async def deep_coach_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    daw_id: str = Form("universal"),
+    lang: str = Form("ko"),
+    detected_genre: str = Form("auto"),
+    bpm: str = Form(""),
+    key_name: str = Form(""),
+    highlight_offset: str = Form(""),
+    studio_metering_json: str = Form(""),
+    spectral_profile_json: str = Form("{}"),
+    authorization: str | None = Header(default=None),
+):
+    bearer = _extract_bearer_token(authorization)
+    wallet = _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=_DEEP_COACH_SHELL_COST)
+    user_id = wallet["user_id"]
+
+    _DEEP_COACH_GUARD.check_quota(_get_client_ip(request))
+    if not _DEEP_COACH_GUARD.acquire_user_inflight(user_id):
+        raise HTTPException(status_code=429, detail="이전 정밀 청음 코칭을 처리 중입니다. 잠시 후 다시 시도해 주세요.")
+
+    suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
+    if suffix not in _ALLOWED_AUDIO_EXTS:
+        _DEEP_COACH_GUARD.release_user_inflight(user_id)
+        raise HTTPException(status_code=400, detail="지원하지 않는 파일 형식입니다.")
+
+    total_bytes = 0
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_AUDIO_BYTES:
+                    max_mb = _MAX_AUDIO_BYTES // (1024 * 1024)
+                    raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
+                tmp.write(chunk)
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail="빈 파일은 분석할 수 없습니다.")
+
+        parsed_metering = None
+        if studio_metering_json:
+            try:
+                cand_m = json.loads(studio_metering_json)
+                if isinstance(cand_m, dict) and "loudness_standard" in cand_m:
+                    parsed_metering = cand_m
+            except Exception:
+                parsed_metering = None
+
+        parsed_hl = None
+        if highlight_offset != "":
+            try:
+                hl_cand = float(highlight_offset)
+                if hl_cand >= 0.0:
+                    parsed_hl = hl_cand
+            except Exception:
+                parsed_hl = None
+
+        try:
+            spec_prof = json.loads(spectral_profile_json) if spectral_profile_json else {}
+        except Exception:
+            spec_prof = {}
+
+        if parsed_metering is not None and parsed_hl is not None:
+            metering = parsed_metering
+            hl_offset = parsed_hl
+            bpm_val = float(bpm) if bpm else None
+            key_val = key_name or None
+        else:
+            audio_feats, _, _, hl_offset, _ = extract_full_audio_features(temp_path)
+            metering = audio_feats.get("studio_metering") or {}
+            bpm_val = float(bpm) if bpm else audio_feats.get("tempo")
+            key_val = key_name or audio_feats.get("key_name")
+            if not spec_prof:
+                spec_prof = audio_feats.get("spectral_profile") or {}
+
+        mp3_bytes, clip_dur = slice_highlight_mp3_bytes(
+            source_audio_path=temp_path,
+            highlight_offset=hl_offset,
+            clip_seconds=36.0,
+        )
+
+        context_info = {
+            "file_name": file.filename or "Untitled Track",
+            "detected_genre": detected_genre,
+            "bpm": bpm_val,
+            "key_name": key_val,
+            "spectral_profile": spec_prof if isinstance(spec_prof, dict) else {},
+        }
+
+        coach_res = generate_deep_audio_coaching(
+            mp3_bytes=mp3_bytes,
+            clip_dur=clip_dur,
+            highlight_offset=hl_offset,
+            metering=metering,
+            context_info=context_info,
+            daw_id=daw_id,
+            lang=lang,
+        )
+
+        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_DEEP_COACH_SHELL_COST)
+        return {
+            "status": "success",
+            "file_name": file.filename,
+            "highlight_offset": round(float(hl_offset), 2),
+            "deep_coach": coach_res,
+            "shells_spent": _DEEP_COACH_SHELL_COST,
+            "tokens_remaining": deduct.get("tokens"),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[deep_coach] 코칭 오류: {e}")
+        raise HTTPException(status_code=500, detail="AI 정밀 청음 코칭 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
+    finally:
+        _DEEP_COACH_GUARD.release_user_inflight(user_id)
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
 

@@ -260,8 +260,8 @@ const SAMPLE_ALBUM_TRACKS = [
 
 // 곡 하나에 대해 4가지 전략별 점수 및 세부 지표를 계산하는 함수
 function evaluateTrackForStrategies(track) {
-  const genreScore = Number(track.dual_scores?.genre_score ?? track.dual_brain?.final_hit_score ?? 70);
-  const globalScore = Number(track.dual_scores?.global_score ?? genreScore);
+  const genreScore = Number(track.dual_scores?.title_genre_score ?? track.dual_scores?.genre_score ?? track.dual_brain?.final_hit_score ?? 70);
+  const globalScore = Number(track.dual_scores?.title_global_score ?? track.dual_scores?.global_score ?? genreScore);
   const dlScore = Number(track.dual_brain?.right_brain_dl?.score ?? 72);
   const trendBonus = Number(track.dual_scores?.trend_bonus ?? 0);
   const viralScore = Number(track.viral_hook?.viral_score ?? 75);
@@ -793,7 +793,9 @@ export default function TitleSelector({
     const currentLeader =
       rawResults.length > 0
         ? [...rawResults].sort(
-            (a, b) => (b.dual_scores?.genre_score ?? 0) - (a.dual_scores?.genre_score ?? 0)
+            (a, b) =>
+              (b.dual_scores?.title_genre_score ?? b.dual_scores?.genre_score ?? 0) -
+              (a.dual_scores?.title_genre_score ?? a.dual_scores?.genre_score ?? 0)
           )[0]
         : null;
 
@@ -896,7 +898,7 @@ export default function TitleSelector({
             >
               <strong>{isEn ? 'Current Front-Runner:' : '현재 잠정 1위 선두:'}</strong>{' '}
               <span style={{ color: '#1ed760', fontWeight: 800 }}>{currentLeader.file_name}</span>{' '}
-              ({currentLeader.dual_scores?.genre_score}{isEn ? ' pts' : '점'})
+              ({currentLeader.dual_scores?.title_genre_score ?? currentLeader.dual_scores?.genre_score}{isEn ? ' pts' : '점'})
             </div>
           )}
 
@@ -933,8 +935,8 @@ export default function TitleSelector({
                     </span>
                     <strong style={{ color: '#1ed760', flexShrink: 0 }}>
                       {isEn
-                        ? `Genre ${r.dual_scores?.genre_score} · Global ${r.dual_scores?.global_score}`
-                        : `장르 ${r.dual_scores?.genre_score}점 · 글로벌 ${r.dual_scores?.global_score}점`}
+                        ? `Genre ${r.dual_scores?.title_genre_score ?? r.dual_scores?.genre_score} · Global ${r.dual_scores?.title_global_score ?? r.dual_scores?.global_score}`
+                        : `장르 ${r.dual_scores?.title_genre_score ?? r.dual_scores?.genre_score}점 · 글로벌 ${r.dual_scores?.title_global_score ?? r.dual_scores?.global_score}점`}
                     </strong>
                   </div>
                 ))}
@@ -958,8 +960,8 @@ export default function TitleSelector({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
           <span className="lounge-step-tag" style={{ margin: 0 }}>
             {isEn
-              ? `A&R TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED`
-              : `A&R TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료`}
+              ? `A&R TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED (75:25 Commercial-First)`
+              : `A&R TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료 (75:25 상업성 우선)`}
           </span>
           <button
             type="button"
