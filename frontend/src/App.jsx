@@ -855,11 +855,24 @@ export default function App() {
             <>
               <button
                 type="button"
-                className="header-auth-btn"
-                onClick={openMyPage}
-                title={isEn ? "Studio Pass · What's New · Support" : '내 스튜디오 패스 · 새소식 · 고객센터'}
+                className="header-shell-pill"
+                onClick={() => openShellShop()}
+                title={isEn ? 'Top up Shells' : '조개 충전하기'}
               >
-                {isEn ? `Studio Pass · 🐚 ${wallet?.tokens ?? 0}` : `마이페이지 · 🐚 ${wallet?.tokens ?? 0}`}
+                <span className="header-shell-count">🐚 {wallet?.tokens ?? 0}</span>
+                <span className="header-shell-charge">{isEn ? '+ Top Up' : '+ 충전'}</span>
+              </button>
+              <button
+                type="button"
+                className="header-mypage-icon-btn"
+                onClick={openMyPage}
+                aria-label={isEn ? 'My Page · Support' : '마이페이지 · 고객지원'}
+                title={isEn ? 'Studio Pass · Support' : '마이페이지 · 고객지원'}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
               </button>
               <button type="button" className="header-logout-btn" onClick={handleLogout}>
                 {isEn ? 'Sign Out' : '로그아웃'}
@@ -869,17 +882,22 @@ export default function App() {
             <>
               <button
                 type="button"
-                className="header-logout-btn"
-                onClick={openMyPage}
-              >
-                {isEn ? "Support · What's New" : '고객지원 · 새소식'}
-              </button>
-              <button
-                type="button"
                 className="header-auth-btn"
                 onClick={() => setAuthModalOpen(true)}
               >
                 {isEn ? 'Sign In / Join' : '로그인 / 가입'}
+              </button>
+              <button
+                type="button"
+                className="header-mypage-icon-btn"
+                onClick={openMyPage}
+                aria-label={isEn ? 'My Page · Support' : '마이페이지 · 고객지원'}
+                title={isEn ? "Support · What's New" : '마이페이지 · 고객지원'}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
               </button>
             </>
           )}
@@ -1173,36 +1191,18 @@ export default function App() {
                             : '매일 첫 로그인 시 일일 출석 보상 🐚 조개 +1개 자동 적립'}
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <div
-                          style={{
-                            padding: '6px 12px',
-                            borderRadius: '999px',
-                            background: 'rgba(0, 0, 0, 0.36)',
-                            border: '1px solid rgba(30, 215, 96, 0.45)',
-                            color: '#1ed760',
-                            fontSize: '13px',
-                            fontWeight: 900,
-                          }}
-                        >
-                          {isEn ? `🐚 ${wallet?.tokens ?? 0}` : `🐚 ${wallet?.tokens ?? 0}개`}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => openShellShop()}
-                          style={{
-                            padding: '6px 12px',
-                            borderRadius: '999px',
-                            border: 'none',
-                            background: 'linear-gradient(90deg, #1ed760, #16a34a)',
-                            color: '#04130a',
-                            fontSize: '12px',
-                            fontWeight: 900,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {isEn ? '🐚 Top Up' : '🐚 충전'}
-                        </button>
+                      <div
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '999px',
+                          background: 'rgba(0, 0, 0, 0.36)',
+                          border: '1px solid rgba(30, 215, 96, 0.45)',
+                          color: '#1ed760',
+                          fontSize: '13px',
+                          fontWeight: 900,
+                        }}
+                      >
+                        {isEn ? `🐚 ${wallet?.tokens ?? 0}` : `🐚 ${wallet?.tokens ?? 0}개`}
                       </div>
                     </div>
                   ) : (
@@ -1210,34 +1210,16 @@ export default function App() {
                       <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700 }}>
                         {isEn ? 'Sign in to earn free 🐚 Shell Tokens daily' : '로그인하고 매일 무료 🐚 조개 토큰 적립받기'}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <button
-                          type="button"
-                          onClick={() => openShellShop()}
-                          style={{
-                            padding: '7px 11px',
-                            borderRadius: '999px',
-                            border: '1px solid rgba(30, 215, 96, 0.45)',
-                            background: 'rgba(30, 215, 96, 0.12)',
-                            color: '#86efac',
-                            fontSize: '12px',
-                            fontWeight: 800,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {isEn ? '🐚 Shell Store' : '🐚 조개 팩 보기'}
-                        </button>
-                        <button
-                          type="button"
-                          className="header-auth-btn"
-                          onClick={() => {
-                            closeMyPage();
-                            setAuthModalOpen(true);
-                          }}
-                        >
-                          {isEn ? 'Sign In / Join' : '로그인 / 가입하기'}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        className="header-auth-btn"
+                        onClick={() => {
+                          closeMyPage();
+                          setAuthModalOpen(true);
+                        }}
+                      >
+                        {isEn ? 'Sign In / Join' : '로그인 / 가입하기'}
+                      </button>
                     </div>
                   )}
                 </div>
