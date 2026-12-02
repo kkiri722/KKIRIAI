@@ -24,7 +24,7 @@ const ART_STYLES_EN = [
   { id: 'dark_cyberpunk', label: 'Dark Cyberpunk', colors: ['#06b6d4', '#d946ef', '#0f172a'] },
 ];
 
-const MOOD_CHIPS = ['#비오는새벽', '#빈티지필름', '#3D크롬', '#몽환적밤하늘', '#미니멀오브제'];
+const MOOD_CHIPS = ['#비오는새벽', '#빈티지필름', '#3D크롬', '#몽환적밤하늘', '#미니멀소품'];
 const MOOD_CHIPS_EN = ['#RainyMidnight', '#VintageFilm', '#3DChrome', '#DreamySky', '#MinimalObject'];
 
 // 오프라인/로딩 전에도 즉시 보여줄 장르별 TF-IDF 시그니처 컬러 기본값 (15,824곡 DB 실측치)
@@ -202,10 +202,10 @@ export default function AlbumCoverStudio({
   const [userPrompt, setUserPrompt] = useState('');
   const [artStyle, setArtStyle] = useState('y2k_chrome');
   const [styleTouched, setStyleTouched] = useState(false);
+  const [wizardStep, setWizardStep] = useState(1); // 1: 마켓 -> 2: 장르·스타일 -> 3: 타이틀·장면 -> 4: 최종확인·생성
 
   const [loading, setLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState(0);
-  const [showEngSpec, setShowEngSpec] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState('A');
@@ -474,209 +474,351 @@ export default function AlbumCoverStudio({
   const isSpotify = mockupMode === 'spotify';
   const mockTitle = title || (isEn ? 'Track Title' : '곡 제목');
   const mockArtist = artist || (isEn ? 'Artist Name' : '아티스트');
+  const activeGenreLabel =
+    COVER_GENRE_OPTIONS.find((g) => g.value === selectedGenre)?.[isEn ? 'en' : 'ko'] ||
+    selectedGenre.toUpperCase();
+  const activeStyleLabel =
+    activeArtStyles.find((s) => s.id === artStyle)?.label || artStyle;
+
+  const wizardSteps = isEn
+    ? [
+        { num: 1, label: 'Market' },
+        { num: 2, label: 'Style' },
+        { num: 3, label: 'Details' },
+        { num: 4, label: 'Generate' },
+      ]
+    : [
+        { num: 1, label: '차트 감성' },
+        { num: 2, label: '장르·스타일' },
+        { num: 3, label: '타이틀·장면' },
+        { num: 4, label: '확인·생성' },
+      ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      {/* 0-1. 타겟 차트 감성 기준 선택 */}
-      <div className="glass-panel" style={{ padding: '16px 18px', borderRadius: '14px', border: '1px solid rgba(255,255,255,0.14)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '14px', fontWeight: 900, color: '#ffffff' }}>
-              {isEn ? 'Select Your Target Chart Visual Market' : '어떤 차트 감성 기준으로 앨범 커버를 제작할까요?'}
-            </span>
-          </div>
-          <span style={{ fontSize: '11.5px', color: '#a1a1aa' }}>
-            {isEn
-              ? 'Signature color palette & composition update instantly based on market choice'
-              : '선택한 기준에 따라 AI가 추출하는 시그니처 컬러와 구도가 즉시 바뀝니다'}
-          </span>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
-          {(isEn
-            ? [
-                {
-                  key: 'kr',
-                  badge: 'Korea Chart Optimized',
-                  title: 'KR K-Chart Aesthetic Direction',
-                  sub: 'Melon · Genie · FLO · Bugs Top 100 Trends',
-                  desc: 'High-saturation focal accents, sleek close-up framing, and vivid modern color grading tuned for K-Chart CTR.',
-                  accent: '#1ed760',
-                  bgActive: 'linear-gradient(135deg, rgba(30,215,96,0.20) 0%, rgba(16,185,129,0.06) 100%)',
-                  colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).kr,
-                },
-                {
-                  key: 'global',
-                  badge: 'Worldwide Streaming & Reels',
-                  title: 'GLOBAL 21-Market Chart Aesthetic',
-                  sub: 'Billboard · Apple Music · Spotify Global Trends',
-                  desc: 'Bold high-contrast lighting, cinematic atmosphere, and international streaming artwork grammar.',
-                  accent: '#38bdf8',
-                  bgActive: 'linear-gradient(135deg, rgba(56,189,248,0.22) 0%, rgba(139,92,246,0.08) 100%)',
-                  colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).global,
-                },
-              ]
-            : [
-                {
-                  key: 'kr',
-                  badge: '국내 음원 사이트 최적화',
-                  title: 'KR 국내 K-차트 감성 기준',
-                  sub: '멜론 · 지니 · 플로 · 벅스 TOP 100 트렌드',
-                  desc: '트렌디한 고채도 포인트, 감각적인 인물·오브제 클로즈업, 한국 리스너가 선호하는 선명하고 세련된 색감 가중치 적용',
-                  accent: '#1ed760',
-                  bgActive: 'linear-gradient(135deg, rgba(30,215,96,0.20) 0%, rgba(16,185,129,0.06) 100%)',
-                  colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).kr,
-                },
-                {
-                  key: 'global',
-                  badge: '해외 스트리밍 & 릴스 최적화',
-                  title: 'GLOBAL 글로벌 21개국 차트 감성 기준',
-                  sub: '미국 빌보드 · 애플뮤직 · 스포티파이 글로벌 트렌드',
-                  desc: '과감한 명암 대비(High-Contrast), 시네마틱 무드, 북미·유럽·글로벌 21개국 차트 히트곡의 아트워크 문법 적용',
-                  accent: '#38bdf8',
-                  bgActive: 'linear-gradient(135deg, rgba(56,189,248,0.22) 0%, rgba(139,92,246,0.08) 100%)',
-                  colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).global,
-                },
-              ]
-          ).map((item) => {
-            const active = market === item.key;
-            return (
-              <div
-                key={item.key}
-                onClick={() => setMarket(item.key)}
-                style={{
-                  padding: '14px 16px',
-                  borderRadius: '12px',
-                  cursor: 'pointer',
-                  background: active ? item.bgActive : 'rgba(0,0,0,0.35)',
-                  border: active ? `2px solid ${item.accent}` : '1px solid rgba(255,255,255,0.1)',
-                  boxShadow: active ? `0 0 22px ${item.accent}33` : 'none',
-                  transition: 'all 0.18s ease',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <span
-                      style={{
-                        fontSize: '10.5px',
-                        fontWeight: 800,
-                        padding: '2px 8px',
-                        borderRadius: '999px',
-                        background: active ? item.accent : 'rgba(255,255,255,0.08)',
-                        color: active ? '#04130a' : '#a1a1aa',
-                      }}
-                    >
-                      {active ? (isEn ? '✓ Selected · ' : '✓ 현재 선택됨 · ') : ''}{item.badge}
-                    </span>
-                    <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                      {item.colors.map((c, idx) => (
-                        <span
-                          key={c + idx}
-                          title={`${isEn ? 'Signature Color' : '시그니처 컬러'} ${c}`}
-                          style={{
-                            width: '14px',
-                            height: '14px',
-                            borderRadius: '50%',
-                            background: c,
-                            border: '1px solid rgba(255,255,255,0.6)',
-                            display: 'inline-block',
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                  <div style={{ fontSize: '15px', fontWeight: 900, color: active ? '#ffffff' : '#d4d4d8' }}>
-                    {item.title}
-                  </div>
-                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: active ? item.accent : '#a1a1aa', marginTop: '2px' }}>
-                    {item.sub}
-                  </div>
-                </div>
-                <div style={{ fontSize: '11.5px', color: active ? '#e4e4e7' : '#71717a', lineHeight: 1.5 }}>
-                  {item.desc}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+    <div className="app-stage-container" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <div className="lounge-header" style={{ marginBottom: 0 }}>
+        <h2 className="lounge-title">
+          {isEn ? 'Create your album cover step by step' : '앨범 커버를 단계별로 만들어보세요'}
+        </h2>
+        <p className="lounge-subtitle">
+          {isEn
+            ? 'Pick 4 quick steps to generate 3 chart-tuned cover concepts.'
+            : '차트 감성부터 장면까지 4단계만 고르면 커버 3종을 바로 제작해 드려요.'}
+        </p>
       </div>
 
-      {/* 1. 커버 장르 & 곡 연동 */}
-      <div className="glass-panel" style={{ padding: '16px', borderRadius: '14px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <div style={{ fontSize: '14px', fontWeight: 900, color: '#1ed760' }}>
-            {isEn ? 'Cover Genre & Track Sync' : '커버 장르 & 곡 연동'}
+      {/* 단계형 위자드 진행 바 (생성 중/결과 화면 제외) */}
+      {!loading && !result && (
+        <div className="glass-panel cover-wizard-bar">
+          <div className="cover-wizard-steps">
+            {wizardSteps.map((st) => {
+              const isCurrent = wizardStep === st.num;
+              const isDone = wizardStep > st.num;
+              return (
+                <button
+                  key={st.num}
+                  type="button"
+                  className={`cover-wizard-pill ${isCurrent ? 'current' : ''} ${isDone ? 'done' : ''}`}
+                  onClick={() => setWizardStep(st.num)}
+                >
+                  <span className="cover-wizard-num">{isDone ? '✓' : st.num}</span>
+                  <span>{st.label}</span>
+                </button>
+              );
+            })}
           </div>
-          <button
-            type="button"
-            onClick={refreshTracks}
-            style={{ fontSize: '11px', background: 'transparent', color: '#a1a1aa', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '8px', padding: '4px 8px', cursor: 'pointer' }}
-          >
-            {isEn ? 'Refresh' : '최근 분석 새로고침'}
-          </button>
+          {wizardStep > 1 && (
+            <button
+              type="button"
+              className="cover-wizard-back-btn"
+              onClick={() => setWizardStep((s) => Math.max(1, s - 1))}
+            >
+              {isEn ? '← Back' : '← 이전 단계'}
+            </button>
+          )}
         </div>
+      )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' }}>
-          {tracks.length > 0 && (
+      {/* STEP 1: 타겟 차트 감성 기준 선택 (카드 클릭 시 즉시 STEP 2 이동) */}
+      {!loading && !result && wizardStep === 1 && (
+        <div className="glass-panel cover-step-card" style={{ padding: '16px' }}>
+          <div style={{ marginBottom: '14px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 900, color: '#f472b6', letterSpacing: '0.5px', marginBottom: '4px' }}>
+              STEP 1 / 4
+            </div>
+            <div style={{ fontSize: '16px', fontWeight: 900, color: '#ffffff' }}>
+              {isEn ? 'Select Your Target Chart Visual Market' : '어떤 차트 감성 기준으로 앨범 커버를 제작할까요?'}
+            </div>
+            <div style={{ fontSize: '12px', color: '#a1a1aa', marginTop: '4px' }}>
+              {isEn
+                ? 'Tap a card below to pick your market direction and move straight to Step 2.'
+                : '원하는 차트 감성 카드를 클릭하면 바로 다음 단계로 넘어갑니다.'}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+            {(isEn
+              ? [
+                  {
+                    key: 'kr',
+                    badge: 'Korea Chart Optimized',
+                    title: 'KR K-Chart Aesthetic Direction',
+                    sub: 'Melon · Genie · FLO · Bugs Top 100 Trends',
+                    desc: 'High-saturation focal accents, sleek close-up framing, and vivid modern color grading tuned for K-Chart CTR.',
+                    accent: '#1ed760',
+                    bgActive: 'linear-gradient(135deg, rgba(30,215,96,0.20) 0%, rgba(16,185,129,0.06) 100%)',
+                    colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).kr,
+                  },
+                  {
+                    key: 'global',
+                    badge: 'Worldwide Streaming & Reels',
+                    title: 'GLOBAL 21-Market Chart Aesthetic',
+                    sub: 'Billboard · Apple Music · Spotify Global Trends',
+                    desc: 'Bold high-contrast lighting, cinematic atmosphere, and international streaming artwork grammar.',
+                    accent: '#38bdf8',
+                    bgActive: 'linear-gradient(135deg, rgba(56,189,248,0.22) 0%, rgba(139,92,246,0.08) 100%)',
+                    colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).global,
+                  },
+                ]
+              : [
+                  {
+                    key: 'kr',
+                    badge: '국내 음원 사이트 최적화',
+                    title: 'KR 국내 K-차트 감성 기준',
+                    sub: '멜론 · 지니 · 플로 · 벅스 TOP 100 트렌드',
+                    desc: '트렌디한 고채도 포인트, 감각적인 인물·소품 클로즈업, 한국 리스너가 선호하는 선명하고 세련된 색감 가중치 적용',
+                    accent: '#1ed760',
+                    bgActive: 'linear-gradient(135deg, rgba(30,215,96,0.20) 0%, rgba(16,185,129,0.06) 100%)',
+                    colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).kr,
+                  },
+                  {
+                    key: 'global',
+                    badge: '해외 스트리밍 & 릴스 최적화',
+                    title: 'GLOBAL 글로벌 21개국 차트 감성 기준',
+                    sub: '미국 빌보드 · 애플뮤직 · 스포티파이 글로벌 트렌드',
+                    desc: '과감한 명암 대비(High-Contrast), 시네마틱 무드, 북미·유럽·글로벌 21개국 차트 히트곡의 아트워크 문법 적용',
+                    accent: '#38bdf8',
+                    bgActive: 'linear-gradient(135deg, rgba(56,189,248,0.22) 0%, rgba(139,92,246,0.08) 100%)',
+                    colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).global,
+                  },
+                ]
+            ).map((item) => {
+              const active = market === item.key;
+              return (
+                <div
+                  key={item.key}
+                  onClick={() => {
+                    setMarket(item.key);
+                    setWizardStep(2);
+                  }}
+                  style={{
+                    padding: '16px 18px',
+                    borderRadius: '13px',
+                    cursor: 'pointer',
+                    background: active ? item.bgActive : 'rgba(0,0,0,0.35)',
+                    border: active ? `2px solid ${item.accent}` : '1px solid rgba(255,255,255,0.12)',
+                    boxShadow: active ? `0 0 22px ${item.accent}2e` : 'none',
+                    transition: 'all 0.18s ease',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 800,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: active ? item.accent : 'rgba(255,255,255,0.08)',
+                          color: active ? '#04130a' : '#a1a1aa',
+                        }}
+                      >
+                        {item.badge}
+                      </span>
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                        {item.colors.map((c, idx) => (
+                          <span
+                            key={c + idx}
+                            title={`${isEn ? 'Signature Color' : '시그니처 컬러'} ${c}`}
+                            style={{
+                              width: '14px',
+                              height: '14px',
+                              borderRadius: '50%',
+                              background: c,
+                              border: '1px solid rgba(255,255,255,0.6)',
+                              display: 'inline-block',
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div style={{ fontSize: '15.5px', fontWeight: 900, color: '#ffffff' }}>
+                      {item.title}
+                    </div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 700, color: item.accent, marginTop: '3px' }}>
+                      {item.sub}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#d4d4d8', lineHeight: 1.55 }}>
+                    {item.desc}
+                  </div>
+                  <div style={{ fontSize: '12px', fontWeight: 800, color: item.accent, textAlign: 'right' }}>
+                    {isEn ? 'Select & Next →' : '선택하고 다음으로 →'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2: 커버 장르 & 아트 스타일 선택 (아트 스타일 클릭 시 즉시 STEP 3 이동) */}
+      {!loading && !result && wizardStep === 2 && (
+        <div className="glass-panel cover-step-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div>
+            <div style={{ fontSize: '11px', fontWeight: 900, color: '#f472b6', letterSpacing: '0.5px', marginBottom: '4px' }}>
+              STEP 2 / 4
+            </div>
+            <div style={{ fontSize: '16px', fontWeight: 900, color: '#ffffff' }}>
+              {isEn ? 'Pick Cover Genre & Art Style' : '커버 분위기와 아트 스타일을 골라주세요'}
+            </div>
+            <div style={{ fontSize: '12px', color: '#a1a1aa', marginTop: '4px' }}>
+              {isEn
+                ? 'Choose a cover mood genre if needed, then tap an Art Style card to jump to Step 3.'
+                : '원하는 장르 감성을 확인한 뒤, 아래 아트 스타일을 클릭하면 바로 다음 단계로 넘어갑니다.'}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', borderRadius: '11px', background: 'rgba(0,0,0,0.28)', border: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 800, color: '#1ed760' }}>
+                {isEn ? 'Cover Genre & Track Sync (Optional)' : '커버 장르 & 최근 분석곡 연동 (선택)'}
+              </span>
+              <button
+                type="button"
+                onClick={refreshTracks}
+                style={{ fontSize: '11px', background: 'transparent', color: '#a1a1aa', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '8px', padding: '3px 8px', cursor: 'pointer' }}
+              >
+                {isEn ? 'Refresh' : '새로고침'}
+              </button>
+            </div>
+
+            {tracks.length > 0 && (
+              <select
+                value={trackKey}
+                onChange={(e) => {
+                  const nextKey = e.target.value;
+                  setTrackKey(nextKey);
+                  const picked = tracks.find((t) => t.key === nextKey);
+                  if (picked?.genre) setSelectedGenre(picked.genre);
+                  setTitle('');
+                }}
+                style={inputStyle}
+              >
+                {tracks.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <select
-              value={trackKey}
-              onChange={(e) => {
-                const nextKey = e.target.value;
-                setTrackKey(nextKey);
-                const picked = tracks.find((t) => t.key === nextKey);
-                if (picked?.genre) setSelectedGenre(picked.genre);
-                setTitle('');
-              }}
+              value={selectedGenre}
+              onChange={(e) => setSelectedGenre(e.target.value)}
+              aria-label={isEn ? 'Cover Genre' : '커버 장르'}
               style={inputStyle}
             >
-              {tracks.map((t) => (
-                <option key={t.key} value={t.key}>
-                  {t.name}
+              {COVER_GENRE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {isEn ? `Cover Genre: ${opt.en}` : `커버 장르: ${opt.ko}`}
                 </option>
               ))}
             </select>
-          )}
-
-          <select
-            value={selectedGenre}
-            onChange={(e) => setSelectedGenre(e.target.value)}
-            aria-label={isEn ? 'Cover Genre' : '커버 장르'}
-            style={inputStyle}
-          >
-            {COVER_GENRE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {isEn ? `Cover Genre: ${opt.en}` : `커버 장르: ${opt.ko}`}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div style={{ fontSize: '11.5px', color: '#a1a1aa', lineHeight: 1.55, marginTop: '10px' }}>
-          {isEn
-            ? 'Your analyzed track’s genre is pre-selected, but you can freely switch it to match any cover mood (e.g., choose Ballad / Acoustic for a Hip-Hop track).'
-            : '분석된 곡의 장르가 기본 선택되지만, 원하는 자켓 분위기에 맞춰 자유롭게 바꿀 수 있어요. (예: 힙합 곡도 ‘발라드 · 어쿠스틱’을 고르면 서정적인 발라드 감성 커버로 제작됩니다.)'}
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '14px', alignItems: 'start' }}>
-        {/* 2. 좌측 컨트롤 패널 */}
-        <div className="glass-panel" style={{ padding: '16px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <div>
-            <label style={labelStyle}>{isEn ? 'Album / Single Title' : '앨범 타이틀'}</label>
-            <input style={inputStyle} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isEn ? 'e.g. Midnight Chrome' : '예: Midnight Chrome'} maxLength={40} />
           </div>
+
           <div>
-            <label style={labelStyle}>{isEn ? 'Artist Name' : '아티스트명'}</label>
-            <input style={inputStyle} value={artist} onChange={(e) => setArtist(e.target.value)} placeholder={isEn ? 'e.g. KKIRI' : '예: KKIRI'} maxLength={30} />
+            <label style={labelStyle}>{isEn ? 'Art Direction Style (Tap to continue)' : '아트 스타일 (클릭 시 다음 단계로 이동)'}</label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '10px' }}>
+              {activeArtStyles.map((s) => {
+                const on = artStyle === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setArtStyle(s.id);
+                      setStyleTouched(true);
+                      setWizardStep(3);
+                    }}
+                    style={{
+                      padding: '12px 10px',
+                      borderRadius: '11px',
+                      cursor: 'pointer',
+                      textAlign: 'center',
+                      color: on ? '#1ed760' : '#e4e4e7',
+                      background: on ? 'rgba(30,215,96,0.14)' : 'rgba(0,0,0,0.34)',
+                      border: on ? '1.5px solid rgba(30,215,96,0.7)' : '1px solid rgba(255,255,255,0.12)',
+                      fontSize: '12.5px',
+                      fontWeight: 800,
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    <div style={{ height: '36px', borderRadius: '7px', marginBottom: '8px', background: `linear-gradient(120deg, ${s.colors.join(',')})` }} />
+                    {s.label}
+                    {s.id === recommended && <div style={{ fontSize: '10px', color: '#fbbf24', marginTop: '3px' }}>{isEn ? '★ AI Pick' : '★ AI 추천'}</div>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="cover-wizard-nav-row">
+            <button type="button" className="cover-wizard-sec-btn" onClick={() => setWizardStep(1)}>
+              {isEn ? '← Market' : '← 차트 감성으로'}
+            </button>
+            <button type="button" className="cover-wizard-next-btn" onClick={() => setWizardStep(3)}>
+              {isEn ? 'Next: Title & Scene →' : '다음: 타이틀·장면 →'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 3: 타이틀 · 아티스트 · 장면/물건 입력 */}
+      {!loading && !result && wizardStep === 3 && (
+        <div className="glass-panel cover-step-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div>
+            <div style={{ fontSize: '11px', fontWeight: 900, color: '#f472b6', letterSpacing: '0.5px', marginBottom: '4px' }}>
+              STEP 3 / 4
+            </div>
+            <div style={{ fontSize: '16px', fontWeight: 900, color: '#ffffff' }}>
+              {isEn ? 'Title, Artist & Visual Scene' : '타이틀과 원하는 장면을 적어주세요'}
+            </div>
+            <div style={{ fontSize: '12px', color: '#a1a1aa', marginTop: '4px' }}>
+              {isEn
+                ? 'All fields are optional — leave blank to let KKIRI design purely from chart aesthetics.'
+                : '비워두셔도 괜찮습니다. 원하는 단어만 톡톡 골라 넣고 다음으로 넘어가세요.'}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+            <div>
+              <label style={labelStyle}>{isEn ? 'Album / Single Title' : '앨범 타이틀'}</label>
+              <input style={inputStyle} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isEn ? 'e.g. Midnight Chrome' : '예: Midnight Chrome'} maxLength={40} />
+            </div>
+            <div>
+              <label style={labelStyle}>{isEn ? 'Artist Name' : '아티스트명'}</label>
+              <input style={inputStyle} value={artist} onChange={(e) => setArtist(e.target.value)} placeholder={isEn ? 'e.g. KKIRI' : '예: KKIRI'} maxLength={30} />
+            </div>
           </div>
 
           <div
             onClick={() => setTypography((v) => !v)}
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', padding: '10px 12px', borderRadius: '10px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)' }}
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', padding: '11px 13px', borderRadius: '10px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)' }}
           >
             <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#e4e4e7' }}>
               {isEn ? 'Render Title & Artist Typography on Cover' : '앨범커버에 타이틀명/아티스트명 넣기'}
@@ -687,7 +829,7 @@ export default function AlbumCoverStudio({
           </div>
 
           <div>
-            <label style={labelStyle}>{isEn ? 'Visual Scene & Key Motif' : '넣고 싶은 오브제·장면'}</label>
+            <label style={labelStyle}>{isEn ? 'Scene & Objects to Include' : '넣고 싶은 장면·물건'}</label>
             <input style={inputStyle} value={userPrompt} onChange={(e) => setUserPrompt(e.target.value)} placeholder={isEn ? 'e.g. Rainy midnight city neon reflections' : '예: 비 오는 새벽 서울 네온사인'} maxLength={120} />
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
               {activeMoodChips.map((c) => (
@@ -698,28 +840,71 @@ export default function AlbumCoverStudio({
             </div>
           </div>
 
+          <div className="cover-wizard-nav-row">
+            <button type="button" className="cover-wizard-sec-btn" onClick={() => setWizardStep(2)}>
+              {isEn ? '← Style' : '← 스타일 다시 고르기'}
+            </button>
+            <button type="button" className="cover-wizard-next-btn" onClick={() => setWizardStep(4)}>
+              {isEn ? 'Next: Review & Generate →' : '다음: 최종 확인 →'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 4: 최종 요약 확인 · 시그니처 팔레트 프리뷰 · 생성 실행 */}
+      {!loading && !result && wizardStep === 4 && (
+        <div className="glass-panel cover-step-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label style={labelStyle}>{isEn ? 'Art Direction Style' : '아트 스타일'}</label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px' }}>
-              {activeArtStyles.map((s) => {
-                const on = artStyle === s.id;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => { setArtStyle(s.id); setStyleTouched(true); }}
-                    style={{ padding: '10px 8px', borderRadius: '10px', cursor: 'pointer', textAlign: 'center', color: on ? '#1ed760' : '#d4d4d8', background: on ? 'rgba(30,215,96,0.12)' : 'rgba(0,0,0,0.3)', border: on ? '1px solid rgba(30,215,96,0.6)' : '1px solid rgba(255,255,255,0.1)', fontSize: '12px', fontWeight: 800 }}
-                  >
-                    <div style={{ height: '28px', borderRadius: '6px', marginBottom: '6px', background: `linear-gradient(120deg, ${s.colors.join(',')})` }} />
-                    {s.label}
-                    {s.id === recommended && <div style={{ fontSize: '10px', color: '#fbbf24', marginTop: '2px' }}>{isEn ? '★ AI Pick' : '★ AI 추천'}</div>}
-                  </button>
-                );
-              })}
+            <div style={{ fontSize: '11px', fontWeight: 900, color: '#f472b6', letterSpacing: '0.5px', marginBottom: '4px' }}>
+              STEP 4 / 4
+            </div>
+            <div style={{ fontSize: '16px', fontWeight: 900, color: '#ffffff' }}>
+              {isEn ? 'Review & Paint 3 Cover Concepts' : '선택한 설정을 확인하고 커버 3종을 생성하세요'}
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', padding: '8px 12px', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
+          <div className="cover-summary-grid">
+            <button type="button" className="cover-summary-item" onClick={() => setWizardStep(1)}>
+              <span>{isEn ? 'Market (Edit)' : '차트 감성 (수정)'}</span>
+              <strong>{market === 'global' ? (isEn ? 'GLOBAL 21-Market' : '글로벌 21개국') : (isEn ? 'KR K-Chart' : '국내 K-차트')}</strong>
+            </button>
+            <button type="button" className="cover-summary-item" onClick={() => setWizardStep(2)}>
+              <span>{isEn ? 'Genre · Style (Edit)' : '장르 · 스타일 (수정)'}</span>
+              <strong>{activeGenreLabel} · {activeStyleLabel}</strong>
+            </button>
+            <button type="button" className="cover-summary-item" onClick={() => setWizardStep(3)}>
+              <span>{isEn ? 'Title · Artist (Edit)' : '타이틀 · 아티스트 (수정)'}</span>
+              <strong>
+                {title || artist ? `${title || '-'} / ${artist || '-'}` : (isEn ? 'Auto / Minimal' : '자동 · 타이포 ' + (typography ? 'ON' : 'OFF'))}
+              </strong>
+            </button>
+            <button type="button" className="cover-summary-item" onClick={() => setWizardStep(3)}>
+              <span>{isEn ? 'Scene Motif (Edit)' : '장면 키워드 (수정)'}</span>
+              <strong>{userPrompt || (isEn ? 'Chart Big-Data Auto' : '차트 빅데이터 자동 구성')}</strong>
+            </button>
+          </div>
+
+          {/* 추출된 TF-IDF 시그니처 컬러 팔레트 */}
+          <div style={{ padding: '12px', borderRadius: '11px', background: 'rgba(0,0,0,0.28)', border: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', fontSize: '11.5px' }}>
+              <span style={{ fontWeight: 800, color: '#e4e4e7' }}>
+                {isEn ? 'Chart Signature Color Palette' : '적용될 빅데이터 시그니처 컬러'}
+              </span>
+              <span style={{ color: '#7dd3fc', fontWeight: 700 }}>
+                {genreTrendInfo.sampleCount.toLocaleString()} {isEn ? 'tracks DB' : '곡 실측'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              {genreTrendInfo.sigColors.map((c, idx) => (
+                <div key={c + idx} style={{ flex: 1, textAlign: 'center', fontSize: '10.5px', color: '#d4d4d8' }}>
+                  <div style={{ height: '30px', borderRadius: '7px', background: c, border: '1px solid rgba(255,255,255,0.2)', marginBottom: '4px' }} />
+                  {c}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', padding: '9px 12px', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
             {user ? (
               <>
                 <span style={{ color: '#e4e4e7' }}>
@@ -744,26 +929,31 @@ export default function AlbumCoverStudio({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={handleRequestGenerate}
-            disabled={loading}
-            style={{ padding: '14px', borderRadius: '12px', border: 'none', cursor: loading ? 'wait' : 'pointer', background: (!user || Number(shellTokens) < COVER_SHELL_COST) ? 'linear-gradient(90deg,#3f3f46,#27272a)' : 'linear-gradient(90deg,#1ed760,#16a34a)', color: (!user || Number(shellTokens) < COVER_SHELL_COST) ? '#e4e4e7' : '#04130a', fontWeight: 900, fontSize: '13.5px', opacity: loading ? 0.7 : 1 }}
-          >
-            {loading
-              ? (isEn ? 'KKIRI AI is rendering your 3 cover concepts...' : 'KKIRI가 물감을 섞어 앨범 커버를 그리는 중...')
-              : !user
-                ? (isEn ? `Sign In to Generate 3 Cover Concepts (🐚 ${COVER_SHELL_COST})` : `로그인 후 AI 앨범 커버 3종 생성하기 (🐚 조개 ${COVER_SHELL_COST}개)`)
+          {error && <div style={{ fontSize: '12px', color: '#f87171' }}>{error}</div>}
+
+          <div className="cover-wizard-nav-row">
+            <button type="button" className="cover-wizard-sec-btn" onClick={() => setWizardStep(3)}>
+              {isEn ? '← Details' : '← 이전 단계'}
+            </button>
+            <button
+              type="button"
+              onClick={handleRequestGenerate}
+              disabled={loading}
+              style={{ flex: 1, padding: '14px', borderRadius: '12px', border: 'none', cursor: loading ? 'wait' : 'pointer', background: (!user || Number(shellTokens) < COVER_SHELL_COST) ? 'linear-gradient(90deg,#3f3f46,#27272a)' : 'linear-gradient(90deg,#1ed760,#16a34a)', color: (!user || Number(shellTokens) < COVER_SHELL_COST) ? '#e4e4e7' : '#04130a', fontWeight: 900, fontSize: '13.5px', opacity: loading ? 0.7 : 1 }}
+            >
+              {!user
+                ? (isEn ? `Sign In to Generate 3 Covers (🐚 ${COVER_SHELL_COST})` : `로그인 후 AI 앨범 커버 3종 생성하기 (🐚 ${COVER_SHELL_COST}개)`)
                 : Number(shellTokens) < COVER_SHELL_COST
                   ? (isEn ? `Low 🐚 Shells (${shellTokens}/${COVER_SHELL_COST}) · Check in daily` : `🐚 조개 부족 (${shellTokens}/${COVER_SHELL_COST}개) · 출석으로 모으기`)
-                  : (isEn ? `Generate 3 Chart-Tuned Cover Concepts (🐚 ${COVER_SHELL_COST})` : `빅데이터 AI 앨범 커버 3종 생성하기 (🐚 조개 ${COVER_SHELL_COST}개)`)}
-          </button>
-          {error && <div style={{ fontSize: '12px', color: '#f87171' }}>{error}</div>}
+                  : (isEn ? `Generate 3 Cover Concepts (🐚 ${COVER_SHELL_COST})` : `✨ 빅데이터 AI 앨범 커버 3종 생성하기 (🐚 ${COVER_SHELL_COST}개)`)}
+            </button>
+          </div>
         </div>
+      )}
 
-        {/* 3. 우측 결과 쇼케이스 & 아틀리에 로딩 스튜디오 */}
-        <div className="glass-panel" style={{ padding: '16px', borderRadius: '14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {/* 로딩 중: KKIRI 아틀리에 라이브 페인팅 스테퍼 화면 */}
+      {/* 생성 중 & 결과 쇼케이스 */}
+      {(loading || result) && (
+        <div className="glass-panel cover-step-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {loading && (
             <div style={{ padding: '18px 14px', borderRadius: '12px', background: 'rgba(15, 15, 22, 0.75)', border: '1px solid rgba(30,215,96,0.35)', textAlign: 'center' }}>
               <div className="ai-pulse-orb" style={{ margin: '0 auto 12px', position: 'relative', width: '68px', height: '68px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -779,7 +969,6 @@ export default function AlbumCoverStudio({
                 {activeCoverSteps[loadingStep]}
               </div>
 
-              {/* 물감 팔레트 버블 애니메이션 바 */}
               <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', marginBottom: '12px' }}>
                 {genreTrendInfo.sigColors.map((c, idx) => (
                   <span
@@ -826,69 +1015,19 @@ export default function AlbumCoverStudio({
             </div>
           )}
 
-          {!loading && !result && (
-            <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                <div style={{ fontSize: '14px', fontWeight: 900, color: '#e4e4e7' }}>
-                  {isEn
-                    ? (locked ? 'PRO Exclusive · Signature Color Palette' : 'Chart Signature Palette Analysis')
-                    : (locked ? 'PRO 전용 · 빅데이터 시그니처 컬러 팔레트' : '빅데이터 시그니처 컬러 팔레트 분석')}
-                </div>
-                <span style={{ fontSize: '11px', color: '#7dd3fc', fontWeight: 700 }}>
-                  {market === 'kr'
-                    ? (isEn ? 'K-Chart Weighted' : 'K-차트 가중 시그니처')
-                    : (isEn ? 'Global 21-Market Chart' : '글로벌 21개국 시그니처')} ({dna.genre.toUpperCase()})
-                </span>
-              </div>
-
-              {/* 장르 고유 TF-IDF 시그니처 컬러 3종 */}
-              <div style={{ display: 'flex', gap: '8px' }}>
-                {genreTrendInfo.sigColors.map((c, idx) => (
-                  <div key={c + idx} style={{ flex: 1, textAlign: 'center', fontSize: '10.5px', color: '#d4d4d8' }}>
-                    <div style={{ height: '38px', borderRadius: '8px', background: c, border: '1px solid rgba(255,255,255,0.2)', marginBottom: '4px', boxShadow: `0 4px 14px ${c}44` }} />
-                    <strong>{isEn ? `Sig #${idx + 1}` : `시그니처 #${idx + 1}`}</strong> · {c}
-                  </div>
-                ))}
-              </div>
-
-              <div style={{ fontSize: '12px', color: '#a1a1aa', lineHeight: 1.6 }}>
-                {isEn ? (
-                  <>
-                    Combines top TF-IDF signature colors from <strong>{genreTrendInfo.sampleCount.toLocaleString()}</strong> <strong>{dna.genre.toUpperCase()}</strong> covers (across {genreTrendInfo.totalDbCount.toLocaleString()} total) with your track’s Valence ({pct(dna.valence)}) and Energy ({pct(dna.energy)}) to render <strong>3 Concepts (Chart / Moody / Custom)</strong>.
-                  </>
-                ) : (
-                  <>
-                    <strong>{genreTrendInfo.totalDbCount.toLocaleString()}곡</strong> 커버 DB 중 <strong>{dna.genre.toUpperCase()}</strong> 장르({genreTrendInfo.sampleCount.toLocaleString()}곡)에서 상대 빈도(TF-IDF Lift)가 가장 높은 시그니처 색상과 내 곡의 밝기({pct(dna.valence)})·에너지({pct(dna.energy)})를 결합해 <strong>3종 시안(차트 트렌드 / 감성 아트 / 유저 커스텀)</strong>을 그립니다.
-                  </>
-                )}
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
-                {['A', 'B', 'C'].map((id, i) => (
-                  <div
-                    key={id}
-                    onClick={() => locked && setShowUpgrade(true)}
-                    style={{ position: 'relative', aspectRatio: '1 / 1', borderRadius: '10px', overflow: 'hidden', background: sampleGradient(palette, i), cursor: locked ? 'pointer' : 'default' }}
-                  >
-                    <div style={{ position: 'absolute', inset: 0, backdropFilter: locked ? 'blur(14px)' : 'none', WebkitBackdropFilter: locked ? 'blur(14px)' : 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.25)', color: '#fff', fontSize: '11px', fontWeight: 800, gap: '4px' }}>
-                      {isEn ? `Concept ${id}` : `시안 ${id}`}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              {locked && (
-                <button type="button" onClick={() => setShowUpgrade(true)} style={{ padding: '10px', borderRadius: '10px', border: '1px solid rgba(30,215,96,0.5)', background: 'rgba(30,215,96,0.12)', color: '#1ed760', fontWeight: 800, fontSize: '12.5px', cursor: 'pointer' }}>
-                  {isEn ? 'Upgrade to PRO to Unlock 3 HD Concepts' : 'PRO 업그레이드하고 고화질 시안 3종 잠금 해제'}
-                </button>
-              )}
-            </>
-          )}
-
           {!loading && result && (
             <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                <div style={{ fontSize: '14px', fontWeight: 900, color: '#e4e4e7' }}>
-                  {isEn ? '3 Generated Concepts · Pick Your Favorite' : '3종 시안 · 마음에 드는 1장을 선택하세요'}
-                </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <button
+                  type="button"
+                  className="cover-wizard-back-btn"
+                  onClick={() => {
+                    setResult(null);
+                    setWizardStep(1);
+                  }}
+                >
+                  {isEn ? '← New Cover Settings' : '← 설정 바꿔서 새로 만들기'}
+                </button>
                 <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
                   <Badge color="#38bdf8">
                     {result.market === 'global'
@@ -897,6 +1036,9 @@ export default function AlbumCoverStudio({
                   </Badge>
                   {result.mode === 'mock' && <Badge color="#fbbf24">{isEn ? 'Sample Preview' : '샘플(Mock) 모드'}</Badge>}
                 </div>
+              </div>
+              <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#e4e4e7' }}>
+                {isEn ? '3 Generated Concepts · Pick Your Favorite' : '3종 시안 완성 · 마음에 드는 1장을 선택하세요'}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
                 {result.covers.map((c) => {
@@ -958,37 +1100,7 @@ export default function AlbumCoverStudio({
             </>
           )}
         </div>
-      </div>
-
-      {/* 하단 기술적 신뢰 장치: 엔지니어링 상세 스펙 접이식 토글 */}
-      <div style={{ marginTop: '4px' }}>
-        <button
-          type="button"
-          className="eng-spec-toggle-btn"
-          onClick={() => setShowEngSpec((prev) => !prev)}
-        >
-          {showEngSpec
-            ? (isEn ? 'Hide Engineering Specs ▴' : '엔지니어링 상세 스펙 접기 ▴')
-            : (isEn ? 'View Engineering Specs ▾' : '엔지니어링 상세 스펙 보기 ▾')}
-        </button>
-        {showEngSpec && (
-          <div className="eng-spec-content">
-            {isEn ? (
-              <>
-                <p>• <strong>Big Data A&amp;R Art Engine:</strong> Built on <strong>73,975 audio DNA specs × {genreTrendInfo.totalDbCount.toLocaleString()} global &amp; K-Chart cover visuals</strong>—designed from chart data, not guesswork.</p>
-                <p>• <strong>TF-IDF Signature Color Extraction:</strong> Crosses <strong>TF-IDF color, saturation &amp; luminance signatures across 21 chart regions</strong> with your track&apos;s audio DNA to generate 3 high-CTR commercial cover concepts.</p>
-                <p>• <strong>Distribution &amp; Short-Form Export:</strong> Includes live Spotify/Melon player mockups plus high-res <strong>1:1 (3000×3000 PNG)</strong> master artwork and <strong>9:16 (1080×1920 PNG)</strong> vertical promo exports.</p>
-              </>
-            ) : (
-              <>
-                <p>• <strong>빅데이터 A&amp;R 아트 엔진:</strong> <strong>73,975곡 음원 스펙 × {genreTrendInfo.totalDbCount.toLocaleString()}곡 글로벌·K-차트 앨범 커버 빅데이터</strong>를 기반으로 감이 아닌 데이터로 자켓을 설계합니다.</p>
-                <p>• <strong>TF-IDF 시그니처 컬러 추출:</strong> <strong>21개국 차트 히트곡 자켓의 색상·채도·명도 분포(TF-IDF 상대 빈도)</strong>와 내 곡의 오디오 DNA를 교차 연산해 스트리밍 차트 클릭률(CTR)에 최적화된 상업 자켓 3종을 생성합니다.</p>
-                <p>• <strong>유통·숏폼 마스터 출력:</strong> 스포티파이·멜론 모바일 플레이어 실시간 목업과 유통사 등록용 <strong>1:1(3000×3000 PNG)</strong> · 릴스/쇼츠용 <strong>9:16(1080×1920 PNG)</strong> 고해상도 내보내기를 지원합니다.</p>
-              </>
-            )}
-          </div>
-        )}
-      </div>
+      )}
 
       {/* 업그레이드 모달 */}
       {showUpgrade && (

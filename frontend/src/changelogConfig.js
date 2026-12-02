@@ -7,60 +7,66 @@
  */
 export const CHANGELOG_CONFIG = {
   enabled: true, // false 로 바꾸면 팝업을 아예 끕니다
-  badge: 'STUDIO UPDATE · v1.3',
-  title: '더 정확해진 사운드 진단 & Deep Coach 업데이트',
-  subtitle: '음원 분석 정확도를 한층 끌어올리고, 막막하던 수정 지점을 명확하게 짚어주는 Deep Coach와 16마디 라임 기능을 더했습니다.',
+  badge: 'STUDIO UPDATE · v1.4',
+  title: 'AI 마스터링 & Deep Coach 업데이트',
+  subtitle: '',
   items: [
     {
       step: '01',
-      tag: '정밀 사운드 진단 강화',
+      tag: 'NEW · AI 마스터링',
       color: '#1ed760',
-      title: '스튜디오 표준 실측 기반 · 더 정확해진 무료 AI 사운드 닥터',
-      desc: '음압(LUFS)·트루 피크·스테레오 위상·보컬 포켓 등 핵심 사운드 지표를 스튜디오 표준 기준으로 정교하게 진단합니다. 보컬 트랙과 반주(Instrumental) 트랙도 자동 구분해 믿을 수 있는 개선 포인트를 짚어드립니다.',
+      title: '원클릭 AI 마스터링 (KKIRI MASTER)',
+      desc: '음원을 올리면 30초 무료 Before·After로 변화를 먼저 듣고, 마음에 들 때만 풀버전 마스터를 저장할 수 있습니다.',
+      details: [
+        '밸런스·펀치·선명 3가지 질감과 부드럽게·표준·강하게 3단계 음압을 장르 편향 없이 조합',
+        '모든 출력에 -1.0 dBTP 클리핑 안전 리미터 적용으로 유통사 음원 기준 충족',
+        '30초 A/B 비교는 무제한 무료 · 마음에 들 때만 풀버전 MP3 320k / WAV 48kHz 저장 (조개 5개)',
+      ],
     },
     {
       step: '02',
       tag: 'DEEP COACH · 🐚 3개',
       color: '#a78bfa',
-      title: '초 단위 구간 진단부터 DAW 실전 세팅까지, Deep Coach 출시',
-      desc: '단순한 현상 설명을 넘어 어디를 어떻게 고쳐야 하는지 초(0:00) 단위로 명확한 해결책을 처방합니다. Logic·Ableton·FL·Cubase·무료 플러그인까지 내 DAW에 맞는 구체적인 세팅값을 바로 확인해 보세요.',
-    },
-    {
-      step: '03',
-      tag: '16마디 라임 업그레이드',
-      color: '#38bdf8',
-      title: '1벌스(16마디) 풀지원 · 작업 중인 데모 가사 라임 완성도 향상',
-      desc: '최대 16마디 가사의 라임 흐름을 한눈에 살피고, 막히는 마디에 어울리는 추천 단어 대입과 어미 다듬기를 그 자리에서 자연스럽게 이어갈 수 있습니다.',
+      title: '더 정확하고 깊어진 1:1 정밀 코칭, Deep Coach',
+      desc: '어디가 아쉬운지 초(0:00) 단위로 짚어주고, 내 DAW에서 바로 따라 할 수 있는 노브 세팅까지 처방합니다.',
+      details: [
+        '음압(LUFS)·트루 피크·위상·보컬 포켓 실측 정확도 강화 및 보컬/반주 트랙 자동 구분',
+        '문제 구간을 클릭해 바로 들어보는 초(0:00) 단위 타임스탬프 노트와 보컬·편곡·훅 3축 청음',
+        '범용 DSP부터 Logic·Ableton·FL·Cubase·무료 플러그인까지 우선순위별 실전 세팅 제공',
+      ],
     },
   ],
 };
 
 export const CHANGELOG_CONFIG_EN = {
   enabled: true,
-  badge: 'STUDIO UPDATE · v1.3',
-  title: 'Sharper Sound Diagnosis & Deep Coach Update',
-  subtitle: 'We upgraded overall track measurement accuracy and launched Deep Coach plus 16-bar demo rhyme support so every fix is crystal clear.',
+  badge: 'STUDIO UPDATE · v1.4',
+  title: 'AI Mastering & Deep Coach Update',
+  subtitle: '',
   items: [
     {
       step: '01',
-      tag: 'Precision Audio Diagnosis',
+      tag: 'NEW · AI Mastering',
       color: '#1ed760',
-      title: 'Studio-Standard Metering & More Reliable AI Sound Doctor',
-      desc: 'Measures LUFS loudness, True Peak, stereo phase, and vocal pocket with studio-grade precision—automatically adapting between vocal tracks and instrumentals for trustworthy takeaways.',
+      title: 'One-Click AI Mastering (KKIRI MASTER)',
+      desc: 'Audition a free 30-second Before/After preview first, and save the full-length master only when you love the sound.',
+      details: [
+        'Combine 3 tonal characters (Balanced, Punch, Bright) × 3 loudness targets with zero genre bias',
+        'True-Peak safe -1.0 dBTP limiter on every output, ready for streaming distribution',
+        'Unlimited free 30s A/B previews — export full MP3 320k or 48kHz WAV only when ready (5 Shells)',
+      ],
     },
     {
       step: '02',
       tag: 'DEEP COACH · 🐚 3',
       color: '#a78bfa',
-      title: 'Clear 0:00 Timestamp Fixes & DAW-Ready Knob Prescriptions',
-      desc: 'Go beyond summaries with exact problem timestamps and actionable fixes. Switch instantly between Logic, Ableton, FL Studio, Cubase, and free plugins with no extra cost.',
-    },
-    {
-      step: '03',
-      tag: '16-Bar Demo Rhyme Assist',
-      color: '#38bdf8',
-      title: 'Full 16-Bar Verse Support & Smoother Lyric Polishing',
-      desc: 'Map an entire 16-bar verse at once, drop in matching rhyme words on unfinished bars, and refine line endings inline without breaking your flow.',
+      title: 'Sharper, Deeper 1:1 Mixing Diagnosis',
+      desc: 'Pinpoints exact problem moments down to the second (0:00) and gives you concrete DAW knob settings to fix them.',
+      details: [
+        'Studio-standard LUFS, True Peak, phase, and vocal pocket metering with automatic vocal/instrumental detection',
+        'Clickable 0:00 timestamp notes plus 3-axis Vocal, Arrangement, and Hook deep audit',
+        'Priority knob-by-knob prescriptions across Universal DSP, Logic, Ableton, FL Studio, Cubase & free plugins',
+      ],
     },
   ],
 };

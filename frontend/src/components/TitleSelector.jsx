@@ -1383,17 +1383,18 @@ export default function TitleSelector({
   // =====================================================================
   return (
     <div className="app-stage-container">
-      <div className="lounge-step-tag">ALBUM A&amp;R · MULTI-TRACK TITLE SELECTOR</div>
-      <h2 className="lounge-title">
-        {isEn
-          ? 'Compare album demos to crown your lead single'
-          : '앨범 후보곡들을 한 번에 올려 타이틀곡을 뽑아보세요'}
-      </h2>
-      <p className="lounge-subtitle">
-        {isEn
-          ? 'Drop 2 to 10 demos at once—AI ranks your best lead single across 4 release strategies with A&R reasoning.'
-          : '2곡부터 최대 10곡까지 동시에 드래그해 넣으면, AI가 4가지 컴백 전략(종합·숏폼·글로벌·완성도)별로 최적의 타이틀곡과 6가지 선정 이유를 브리핑합니다.'}
-      </p>
+      <div className="lounge-header">
+        <h2 className="lounge-title">
+          {isEn
+            ? 'Drop candidate tracks to pick your title'
+            : '타이틀 후보곡을 스튜디오에 올려주세요'}
+        </h2>
+        <p className="lounge-subtitle">
+          {isEn
+            ? 'Compare 2 to 10 demos at once to find your strongest lead single.'
+            : '2~10곡을 한 번에 비교해 가장 경쟁력 있는 타이틀곡을 선정해 드려요.'}
+        </p>
+      </div>
 
       {/* 멀티 드롭존 */}
       <div

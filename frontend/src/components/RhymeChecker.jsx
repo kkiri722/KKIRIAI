@@ -303,7 +303,6 @@ export default function RhymeChecker({ lang = 'ko' }) {
   const suggestionCardRef = useRef(null);
 
   const [viewStep, setViewStep] = useState('input');
-  const [showFooterEngSpec, setShowFooterEngSpec] = useState(false);
   const [lyrics, setLyrics] = useState('');
   const [undoLyrics, setUndoLyrics] = useState('');
 
@@ -562,7 +561,7 @@ export default function RhymeChecker({ lang = 'ko' }) {
           <div className="lounge-header" style={{ textAlign: 'left', marginBottom: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <h2 className="lounge-title" style={{ margin: 0 }}>
-                {isEn ? 'Drop your demo lyrics into the studio' : '작업 중인 데모 가사를 스튜디오에 넣어주세요'}
+                {isEn ? 'Drop your demo lyrics into the studio' : '데모 가사를 스튜디오에 넣어주세요'}
               </h2>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 {result && (
@@ -602,10 +601,10 @@ export default function RhymeChecker({ lang = 'ko' }) {
                 </span>
               </div>
             </div>
-            <p className="lounge-subtitle" style={{ marginTop: '6px', marginBottom: 0 }}>
+            <p className="lounge-subtitle" style={{ marginTop: '4px', marginBottom: 0 }}>
               {isEn
-                ? 'Rough demo bars are welcome — KKIRI reads your flow and suggests tighter rhyme words to upgrade your verse.'
-                : '아직 러프한 데모 가사도 괜찮아요. KKIRI가 운율 흐름을 읽고 더 찰진 라임 단어를 제안해 드려요.'}
+                ? 'KKIRI maps your flow and suggests tighter rhyme words.'
+                : 'KKIRI가 운율 흐름을 읽고 더 찰진 라임 단어를 바로 제안해 드려요.'}
             </p>
           </div>
 
@@ -1645,36 +1644,6 @@ export default function RhymeChecker({ lang = 'ko' }) {
           </div>
         </div>
       )}
-
-      {/* ⑤ 하단 기술적 신뢰 장치: 1곡 분석과 동일한 엔지니어링 상세 스펙 접이식 토글 */}
-      <div style={{ marginTop: '4px' }}>
-        <button
-          type="button"
-          className="eng-spec-toggle-btn"
-          onClick={() => setShowFooterEngSpec((prev) => !prev)}
-        >
-          {showFooterEngSpec
-            ? (isEn ? 'Hide Engineering Specs ▴' : '엔지니어링 상세 스펙 접기 ▴')
-            : (isEn ? 'View Engineering Specs ▾' : '엔지니어링 상세 스펙 보기 ▾')}
-        </button>
-        {showFooterEngSpec && (
-          <div className="eng-spec-content">
-            {isEn ? (
-              <>
-                <p>• <strong>Training Corpus:</strong> Built from <strong>7,127 curated hip-hop tracks</strong> (85% KR · 15% US) and <strong>82,000 verse patterns</strong> with an anonymized phonetic rhyme lexicon.</p>
-                <p>• <strong>KR/EN Pronunciation Engine:</strong> Evaluates real spoken pronunciation (<strong>Korean liaison · nasalization · palatalization + English CMU dictionary</strong>) with <strong>32D phoneme embeddings</strong> to catch multisyllabic and cross-lingual rhymes.</p>
-                <p>• <strong>Songwriting Assist:</strong> Distinguishes grammatical-ending echoes from core stem rhymes, shows bar syllable counts, and recommends rhyme words matching surrounding phonetics.</p>
-              </>
-            ) : (
-              <>
-                <p>• <strong>학습 데이터:</strong> 실제 힙합 <strong>7,127곡(국힙 85% · 미힙 15%)</strong>에서 정제한 <strong>82,000개 벌스 패턴</strong>과 익명 운율 사전을 기반으로 합니다.</p>
-                <p>• <strong>한·영 실제 발음 엔진:</strong> 표기 글자가 아닌 <strong>실제 발음(연음·비음화·구개음화 + 영어 CMU 발음사전)</strong>과 <strong>32차원 음운 임베딩</strong>으로 띄어쓰기를 넘나드는 다음절·한영 교차 라임까지 찾아냅니다.</p>
-                <p>• <strong>작사 어시스트:</strong> <code>~했어 / ~됐어</code> 같은 단순 어미 반복을 구분하고, 마디별 음절 수 표기와 앞뒤 운율에 맞는 추천 단어를 제안합니다.</p>
-              </>
-            )}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

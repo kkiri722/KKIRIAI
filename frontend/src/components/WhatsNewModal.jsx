@@ -28,6 +28,7 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
   const cfg = isEn ? CHANGELOG_CONFIG_EN : CHANGELOG_CONFIG;
   const configHash = useMemo(() => computeConfigHash(CHANGELOG_CONFIG), []);
   const [open, setOpen] = useState(false);
+  const [expandedIdx, setExpandedIdx] = useState(null);
 
   useEffect(() => {
     if (!CHANGELOG_CONFIG.enabled || suspendAutoOpen) return;
@@ -148,29 +149,51 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
           </button>
         </div>
 
-        <h3 style={{ margin: '0 0 6px', fontSize: '18px', fontWeight: 900, color: '#ffffff', lineHeight: 1.35 }}>
+        <h3 style={{ margin: cfg.subtitle ? '0 0 6px' : '0 0 16px', fontSize: '18px', fontWeight: 900, color: '#ffffff', lineHeight: 1.35 }}>
           {cfg.title}
         </h3>
-        <p style={{ margin: '0 0 16px', fontSize: '12.5px', color: '#a1a1aa', lineHeight: 1.55 }}>
-          {cfg.subtitle}
-        </p>
+        {cfg.subtitle && (
+          <p style={{ margin: '0 0 16px', fontSize: '12.5px', color: '#a1a1aa', lineHeight: 1.55 }}>
+            {cfg.subtitle}
+          </p>
+        )}
 
         {/* 업데이트 항목 카드 리스트 */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
           {cfg.items.map((item, idx) => {
             const col = item.color || '#1ed760';
+            const hasDetails = Array.isArray(item.details) && item.details.length > 0;
+            const isExpanded = expandedIdx === idx;
+            const toggleCard = () => {
+              if (!hasDetails) return;
+              setExpandedIdx(isExpanded ? null : idx);
+            };
             return (
               <div
                 key={idx}
+                role={hasDetails ? 'button' : undefined}
+                tabIndex={hasDetails ? 0 : undefined}
+                aria-expanded={hasDetails ? isExpanded : undefined}
+                onClick={toggleCard}
+                onKeyDown={(e) => {
+                  if (hasDetails && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    toggleCard();
+                  }
+                }}
                 style={{
                   padding: '14px 15px',
                   borderRadius: '13px',
-                  background: 'linear-gradient(145deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.02) 100%)',
-                  border: '1px solid rgba(255, 255, 255, 0.09)',
+                  background: isExpanded
+                    ? 'linear-gradient(145deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.03) 100%)'
+                    : 'linear-gradient(145deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.02) 100%)',
+                  border: isExpanded ? `1px solid ${col}55` : '1px solid rgba(255, 255, 255, 0.09)',
                   borderLeft: `3px solid ${col}`,
+                  cursor: hasDetails ? 'pointer' : 'default',
+                  transition: 'border-color 0.16s ease, background 0.16s ease',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', marginBottom: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
                   <span
                     style={{
                       fontSize: '10.5px',
@@ -185,6 +208,18 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
                   >
                     {item.step ? `${item.step} · ${item.tag}` : item.tag}
                   </span>
+                  {hasDetails && (
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        color: isExpanded ? col : '#a1a1aa',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {isEn ? (isExpanded ? 'Hide ▴' : 'Details ▾') : (isExpanded ? '접기 ▴' : '자세히 보기 ▾')}
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: '13.5px', fontWeight: 850, color: '#ffffff', letterSpacing: '-0.2px', lineHeight: 1.35, marginBottom: '5px' }}>
                   {item.title}
@@ -192,6 +227,25 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
                 <div style={{ fontSize: '12px', color: '#c4c4cc', lineHeight: 1.56 }}>
                   {item.desc}
                 </div>
+                {isExpanded && hasDetails && (
+                  <ul
+                    style={{
+                      margin: '11px 0 0',
+                      padding: '10px 0 0 16px',
+                      borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                      fontSize: '11.8px',
+                      color: '#d4d4d8',
+                      lineHeight: 1.55,
+                    }}
+                  >
+                    {item.details.map((detail, dIdx) => (
+                      <li key={dIdx}>{detail}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
             );
           })}

@@ -4,6 +4,7 @@ uvicorn
 python-multipart
 joblib
 librosa
+soundfile
 numpy
 scipy
 pandas

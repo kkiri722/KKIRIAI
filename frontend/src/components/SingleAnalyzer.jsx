@@ -272,6 +272,7 @@ export default function SingleAnalyzer({
   onSaveHistory = null,
   onUpdateHistory = null,
   onOpenMyPageTracks = null,
+  onOpenMasterWithTrack = null,
   pendingTrackAction = null,
   onConsumePendingTrackAction = null,
   viewStep: externalViewStep = null,
@@ -314,7 +315,8 @@ export default function SingleAnalyzer({
   const [currentTime, setCurrentTime] = useState('0:00');
   const [duration, setDuration] = useState('0:00');
   const [cardExporting, setCardExporting] = useState(false);
-  const [showFooterEngSpec, setShowFooterEngSpec] = useState(false);
+  const [expandedDoctorId, setExpandedDoctorId] = useState(null);
+  const [coachSubTab, setCoachSubTab] = useState('rx');
   const [deepCoachLoading, setDeepCoachLoading] = useState(false);
   const [deepCoachLoadStep, setDeepCoachLoadStep] = useState(0);
   const [deepCoachError, setDeepCoachError] = useState('');
@@ -345,6 +347,8 @@ export default function SingleAnalyzer({
   useEffect(() => {
     setDeepCoachError('');
     setDeepCoachConfirmOpen(false);
+    setExpandedDoctorId(null);
+    setCoachSubTab('rx');
   }, [result]);
 
   const [localHistory, setLocalHistory] = useState(() => {
@@ -1869,14 +1873,6 @@ export default function SingleAnalyzer({
         style={{ display: 'none' }}
         onChange={handleReattachAudioFile}
       />
-      {/* ① 결과 카드 상단 1줄 요약 배지 */}
-      <div className="verified-summary-banner">
-        <span style={{ color: '#1ed760', marginRight: '4px' }}>●</span>{' '}
-        {isEn
-          ? 'Highlight Extracted · 74K Chart AI · 48kHz Deep Audio Scan · Chart Verified'
-          : '하이라이트 추출 · 7만 곡 학습 AI 분석 · 보컬·사운드 딥러닝 청음 · 최신 차트 검증 완료'}
-      </div>
-
       {/* 상단 네비게이션 바 (PDF 대신 리포트 카드 PNG 저장) */}
       <div className="report-nav-header">
         <button
@@ -2397,42 +2393,59 @@ export default function SingleAnalyzer({
 
               {doctorImprovements.length > 0 ? (
                 <div className="doctor-1line-list">
-                  {doctorImprovements.map((item) => (
-                    <div key={item.id} className="doctor-detail-card">
-                      <div className="doctor-detail-head">
-                        <div className="doctor-summary-left">
-                          <span
-                            className="doctor-status-badge"
-                            style={{
-                              color: item.badgeCol,
-                              background: `${item.badgeCol}18`,
-                              border: `1px solid ${item.badgeCol}44`,
-                            }}
-                          >
-                            {item.badge}
-                          </span>
-                          <span className="doctor-summary-title">{item.line}</span>
-                        </div>
-                        {item.gain && (
-                          <span className="doctor-gain-pill">{item.gain}</span>
+                  {doctorImprovements.map((item) => {
+                    const isExpanded = expandedDoctorId === item.id;
+                    return (
+                      <div key={item.id} className={`doctor-detail-card${isExpanded ? ' is-open' : ''}`}>
+                        <button
+                          type="button"
+                          className="doctor-accordion-btn"
+                          onClick={() => setExpandedDoctorId((prev) => (prev === item.id ? null : item.id))}
+                          aria-expanded={isExpanded}
+                        >
+                          <div className="doctor-summary-left">
+                            <span
+                              className="doctor-status-badge"
+                              style={{
+                                color: item.badgeCol,
+                                background: `${item.badgeCol}18`,
+                                border: `1px solid ${item.badgeCol}44`,
+                              }}
+                            >
+                              {item.badge}
+                            </span>
+                            <span className="doctor-summary-title">{item.line}</span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                            {item.gain && (
+                              <span className="doctor-gain-pill">{item.gain}</span>
+                            )}
+                            <span className="doctor-accordion-chevron" aria-hidden="true">
+                              {isExpanded ? '▴' : '▾'}
+                            </span>
+                          </div>
+                        </button>
+                        {isExpanded && (
+                          <div className="doctor-detail-body">
+                            {item.delta && (
+                              <div className="doctor-detail-meta">
+                                {isEn ? `Measured: ${item.delta}` : `실측 근거 · ${item.delta}`}
+                              </div>
+                            )}
+                            {item.summary && (
+                              <div className="doctor-detail-summary">{item.summary}</div>
+                            )}
+                            {item.action && (
+                              <div className="doctor-detail-action">
+                                <strong>{isEn ? 'Quick Fix: ' : '1차 처방: '}</strong>
+                                <span>{item.action}</span>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
-                      {item.delta && (
-                        <div className="doctor-detail-meta">
-                          {isEn ? `Measured: ${item.delta}` : `실측 근거 · ${item.delta}`}
-                        </div>
-                      )}
-                      {item.summary && (
-                        <div className="doctor-detail-summary">{item.summary}</div>
-                      )}
-                      {item.action && (
-                        <div className="doctor-detail-action">
-                          <strong>{isEn ? 'Quick Fix: ' : '1차 처방: '}</strong>
-                          <span>{item.action}</span>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="doctor-detail-card ok">
@@ -2477,105 +2490,132 @@ export default function SingleAnalyzer({
               )}
             </div>
 
-            {/* STEP 2. Deep Coach (🐚 3개 · 초 단위 구간 핀셋 + DAW 풀 처방전) */}
+            {/* STEP 2. 다음 단계 선택지: 직접 DAW 믹싱(Deep Coach) vs 자동 해결(AI 마스터링) */}
             <div className="deep-coach-wrap">
               {!coaching ? (
-                <div className="deep-coach-promo-card">
-                  <div className="deep-coach-promo-head">
-                    <div>
-                      <span className="deep-coach-badge">
-                        {isEn ? 'DEEP COACH · PRO PRESCRIPTIONS' : 'DEEP COACH · PRO 처방전'}
-                      </span>
-                      <h4 className="deep-coach-promo-title">
-                        {isEn
-                          ? 'Beyond the Summary: Timestamped Mix & DAW Knob Prescriptions'
-                          : '요약을 넘어, DAW에 바로 쓰는 초 단위 실전 믹싱 처방'}
-                      </h4>
-                      <p className="deep-coach-promo-desc">
-                        {result?.is_instrumental
-                          ? (isEn
-                              ? 'Builds on the diagnosis above with exact 0:00 problem timestamps, lead & vocal-pocket audit, and ready-to-dial EQ/Comp/Limiter values.'
-                              : '위 핵심 진단을 바탕으로 문제가 되는 초(0:00) 단위 구간 노트, 리드·보컬 포켓 여유도 진단, EQ·컴프·리미터 실제 노브 수치까지 한 번에 뽑아줍니다.')
-                          : (isEn
-                              ? 'Builds on the diagnosis above with exact 0:00 problem timestamps, vocal/arrangement/hook audit, and ready-to-dial EQ/Comp/Limiter values.'
-                              : '위 핵심 진단을 바탕으로 문제가 되는 초(0:00) 단위 구간 노트, 보컬·편곡·훅 3축 정밀 진단, EQ·컴프·리미터 실제 노브 수치까지 한 번에 뽑아줍니다.')}
-                      </p>
-                    </div>
+                <div className="doctor-next-section">
+                  <div className="doctor-next-label">
+                    {isEn ? 'NEXT STEP · HOW WOULD YOU LIKE TO FIX IT?' : '다음 단계 · 어떻게 개선할까요?'}
                   </div>
 
-                  {deepCoachError && (
-                    <div className="deep-coach-error-box">{deepCoachError}</div>
-                  )}
+                  <div className={`doctor-next-grid ${onOpenMasterWithTrack ? 'two-col' : ''}`}>
+                    {/* 선택지 1: 직접 믹싱 (Deep Coach) */}
+                    <div className="doctor-next-card coach">
+                      <div className="doctor-next-eyebrow coach">
+                        {isEn ? 'MANUAL MIX · DAW KNOBS' : '직접 믹싱 · DAW 처방'}
+                      </div>
+                      <h4 className="doctor-next-title">
+                        {isEn ? 'Timestamp & Knob Prescriptions' : '초 단위 정밀 처방전'}
+                      </h4>
+                      <p className="doctor-next-desc">
+                        {isEn
+                          ? 'See exact 0:00 problem moments and EQ, Comp & Limiter settings to dial yourself.'
+                          : '문제 타임코드와 EQ·컴프·리미터 실전 수치를 바로 확인합니다.'}
+                      </p>
 
-                  {isBuiltInSample ? (
-                    <button
-                      type="button"
-                      className="deep-coach-cta-btn"
-                      onClick={() => setViewStep('input')}
-                    >
-                      {isEn
-                        ? '🎛️ Upload My Track for Full Prescriptions'
-                        : '🎛️ 내 음원 올리고 정밀 처방 열기'}
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className={`deep-coach-cta-btn${deepCoachLoading ? ' is-loading' : ''}`}
-                        onClick={handleRequestDeepCoach}
-                        disabled={deepCoachLoading}
-                      >
-                        {deepCoachLoading ? (
-                          (() => {
-                            const loadingSteps = isEn
-                              ? [
-                                  result?.is_instrumental
-                                    ? '🎧 Auditing highlight mix balance in detail...'
-                                    : '🎧 Auditing vocal & mix balance in detail...',
-                                  '⏱️ Pinpointing exact 0:00 problem timestamps...',
-                                  '🎛️ Calculating DAW EQ, Comp & Limiter settings...',
-                                ]
-                              : [
-                                  result?.is_instrumental
-                                    ? '🎧 하이라이트 사운드 밸런스 정밀 청음 중...'
-                                    : '🎧 하이라이트 보컬 · 반주 밸런스 정밀 청음 중...',
-                                  '⏱️ 귀에 걸리는 초 단위 타임코드 짚어내는 중...',
-                                  '🎛️ DAW별 EQ · 컴프 · 리미터 노브값 계산 중...',
-                                ];
-                            return (
-                              <>
-                                <span className="deep-coach-live-spinner" aria-hidden="true" />
-                                <span>{loadingSteps[deepCoachLoadStep % loadingSteps.length]}</span>
-                                <span className="deep-coach-step-dots" aria-hidden="true">
-                                  {loadingSteps.map((_, idx) => (
-                                    <span
-                                      key={idx}
-                                      className={`deep-coach-step-dot${idx === deepCoachLoadStep ? ' active' : ''}`}
-                                    />
-                                  ))}
-                                </span>
-                              </>
-                            );
-                          })()
-                        ) : !user ? (
-                          isEn
-                            ? '🎛️ Sign In & Unlock Free with 🐚 3'
-                            : '🎛️ 로그인하고 무료 🐚 3개로 정밀 처방 열기'
-                        ) : isEn ? (
-                          `🎛️ Unlock Timestamp & DAW Prescriptions (🐚 ${DEEP_COACH_SHELL_COST})`
-                        ) : (
-                          `🎛️ 초 단위 · DAW 정밀 처방 열기 (🐚 ${DEEP_COACH_SHELL_COST}개)`
-                        )}
-                      </button>
-                      {!(file instanceof File) && user && (
-                        <div className="deep-coach-relink-hint">
-                          {isEn
-                            ? 'Saved report — clicking above lets you select your audio file and start immediately.'
-                            : '저장된 기록입니다. 클릭 후 원음 파일(.mp3/.wav)을 선택하면 즉시 청음 진단이 시작됩니다.'}
-                        </div>
+                      {deepCoachError && (
+                        <div className="deep-coach-error-box" style={{ marginBottom: '8px' }}>{deepCoachError}</div>
                       )}
-                    </>
-                  )}
+
+                      <div className="doctor-next-footer">
+                        {isBuiltInSample ? (
+                          <button
+                            type="button"
+                            className="deep-coach-cta-btn"
+                            onClick={() => setViewStep('input')}
+                          >
+                            {isEn ? 'Upload My Track for Prescriptions' : '내 음원 올리고 처방 열기'}
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className={`deep-coach-cta-btn${deepCoachLoading ? ' is-loading' : ''}`}
+                              onClick={handleRequestDeepCoach}
+                              disabled={deepCoachLoading}
+                            >
+                              {deepCoachLoading ? (
+                                (() => {
+                                  const loadingSteps = isEn
+                                    ? [
+                                        'Auditing highlight balance...',
+                                        'Pinpointing 0:00 timestamps...',
+                                        'Calculating DAW knob settings...',
+                                      ]
+                                    : [
+                                        '하이라이트 밸런스 정밀 청음 중...',
+                                        '귀에 걸리는 초 단위 타임코드 분석 중...',
+                                        'DAW EQ·컴프·리미터 노브 계산 중...',
+                                      ];
+                                  return (
+                                    <>
+                                      <span className="deep-coach-live-spinner" aria-hidden="true" />
+                                      <span>{loadingSteps[deepCoachLoadStep % loadingSteps.length]}</span>
+                                      <span className="deep-coach-step-dots" aria-hidden="true">
+                                        {loadingSteps.map((_, idx) => (
+                                          <span
+                                            key={idx}
+                                            className={`deep-coach-step-dot${idx === deepCoachLoadStep ? ' active' : ''}`}
+                                          />
+                                        ))}
+                                      </span>
+                                    </>
+                                  );
+                                })()
+                              ) : !user ? (
+                                isEn
+                                  ? 'Sign In & Unlock (🐚 3)'
+                                  : '로그인하고 처방 열기 (🐚 3개)'
+                              ) : isEn ? (
+                                `Open Prescriptions (🐚 ${DEEP_COACH_SHELL_COST})`
+                              ) : (
+                                `정밀 처방 열기 (🐚 ${DEEP_COACH_SHELL_COST}개)`
+                              )}
+                            </button>
+                            {!(file instanceof File) && user && (
+                              <div className="deep-coach-relink-hint" style={{ marginTop: '6px' }}>
+                                {isEn
+                                  ? 'Saved report — tap above to re-select your audio file.'
+                                  : '저장된 기록입니다. 클릭 후 원음 파일을 선택하면 바로 시작됩니다.'}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 선택지 2: 자동 해결 (AI 마스터링) */}
+                    {onOpenMasterWithTrack && (
+                      <div className="doctor-next-card master">
+                        <div className="doctor-next-eyebrow master">
+                          {isEn ? 'AUTO MASTER · FREE 30s A/B' : '자동 해결 · 30초 무료'}
+                        </div>
+                        <h4 className="doctor-next-title">
+                          {isEn ? 'KKIRI AI Mastering' : 'KKIRI AI 마스터링'}
+                        </h4>
+                        <p className="doctor-next-desc">
+                          {isEn
+                            ? 'Skip the manual knobs—audition a pro 30s Before / After master right away.'
+                            : '직접 만지기 번거롭다면 지금 곡을 바로 마스터링해 비교합니다.'}
+                        </p>
+                        <div className="doctor-next-footer">
+                          <button
+                            type="button"
+                            className="doctor-next-master-btn"
+                            onClick={() =>
+                              onOpenMasterWithTrack(
+                                file instanceof File
+                                  ? { file, highlightOffset: result?.highlight_offset ?? null, fileName: result?.file_name || file.name }
+                                  : null
+                              )
+                            }
+                          >
+                            {isEn ? 'AI Mastering A/B →' : '마스터링 비교 →'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ) : (
                   <div className="deep-coach-report-card">
@@ -2587,15 +2627,51 @@ export default function SingleAnalyzer({
                       </span>
                       <span className="deep-coach-meta-pill">
                         {activeDeepCoach?.daw_id && activeDeepCoach.daw_id !== 'universal'
-                          ? `${activeDeepCoach.daw_id.toUpperCase()} · `
-                          : 'STUDIO DSP · '}
-                        {Math.round((activeDeepCoach?.latency_ms || 8000) / 100) / 10}s
+                          ? activeDeepCoach.daw_id.toUpperCase()
+                          : 'STUDIO DSP'}
                       </span>
                     </div>
 
                     <div className="deep-coach-headline">{coaching.headline}</div>
 
-                    {coaching.ear_audit && (
+                    {/* 3분할 서브 탭: 실전 처방 | 구간 노트 | 3축 정밀 청음 */}
+                    <div className="deep-coach-subtabs" role="tablist">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={coachSubTab === 'rx'}
+                        className={`deep-coach-subtab-btn ${coachSubTab === 'rx' ? 'active' : ''}`}
+                        onClick={() => setCoachSubTab('rx')}
+                      >
+                        {isEn ? 'DAW Fixes' : '실전 처방'}
+                        {Array.isArray(coaching.daw_prescriptions) && coaching.daw_prescriptions.length > 0 && (
+                          <span> ({coaching.daw_prescriptions.length})</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={coachSubTab === 'notes'}
+                        className={`deep-coach-subtab-btn ${coachSubTab === 'notes' ? 'active' : ''}`}
+                        onClick={() => setCoachSubTab('notes')}
+                      >
+                        {isEn ? 'Timestamps' : '구간 노트'}
+                        {Array.isArray(coaching.timecode_notes) && coaching.timecode_notes.length > 0 && (
+                          <span> ({coaching.timecode_notes.length})</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={coachSubTab === 'audit'}
+                        className={`deep-coach-subtab-btn ${coachSubTab === 'audit' ? 'active' : ''}`}
+                        onClick={() => setCoachSubTab('audit')}
+                      >
+                        {isEn ? '3-Axis Audit' : '3축 정밀 청음'}
+                      </button>
+                    </div>
+
+                    {coachSubTab === 'audit' && coaching.ear_audit && (
                       <div className="deep-coach-audit-grid">
                         <div className="deep-coach-audit-item">
                           <div className="deep-coach-audit-label">
@@ -2620,7 +2696,7 @@ export default function SingleAnalyzer({
                       </div>
                     )}
 
-                    {Array.isArray(coaching.timecode_notes) && coaching.timecode_notes.length > 0 && (
+                    {coachSubTab === 'notes' && Array.isArray(coaching.timecode_notes) && coaching.timecode_notes.length > 0 && (
                       <div className="deep-coach-section">
                         <div className="deep-coach-sec-title">
                           {isEn ? 'Timecode Ear Notes (Tap to Jump)' : '초 단위 청음 구간 노트 (터치 시 파형 이동)'}
@@ -2655,7 +2731,7 @@ export default function SingleAnalyzer({
                       </div>
                     )}
 
-                    {Array.isArray(coaching.daw_prescriptions) && coaching.daw_prescriptions.length > 0 && (
+                    {coachSubTab === 'rx' && Array.isArray(coaching.daw_prescriptions) && coaching.daw_prescriptions.length > 0 && (
                       <div className="deep-coach-section">
                         <div className="deep-coach-sec-title">
                           {isEn ? 'Priority Mix & Master Prescriptions (Switch DAW Free)' : '우선순위별 실전 DAW 처방전 (DAW 즉시 전환)'}
@@ -2696,7 +2772,7 @@ export default function SingleAnalyzer({
                       </div>
                     )}
 
-                    {coaching.release_action && (
+                    {coachSubTab === 'rx' && coaching.release_action && (
                       <div className="deep-coach-release-box">
                         <div>
                           <strong style={{ color: '#1ed760' }}>
@@ -2710,6 +2786,26 @@ export default function SingleAnalyzer({
                           </strong>
                           <span>{coaching.release_action.shortform_cut_strategy}</span>
                         </div>
+                      </div>
+                    )}
+
+                    {onOpenMasterWithTrack && (
+                      <div className="doctor-report-master-bar">
+                        <span>
+                          {isEn ? 'Want KKIRI to apply mastering automatically?' : '직접 수정 대신 바로 마스터링해 볼까요?'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenMasterWithTrack(
+                              file instanceof File
+                                ? { file, highlightOffset: result?.highlight_offset ?? null, fileName: result?.file_name || file.name }
+                                : null
+                            )
+                          }
+                        >
+                          {isEn ? 'AI Mastering A/B →' : '마스터링 비교 →'}
+                        </button>
                       </div>
                     )}
                   </div>
@@ -2882,44 +2978,6 @@ export default function SingleAnalyzer({
         </div>
         );
       })()}
-
-      {/* ⑤ 하단 기술적 신뢰 장치: 엔지니어링 상세 스펙 접이식 토글 */}
-      <div style={{ marginTop: '4px' }}>
-        <button
-          type="button"
-          className="eng-spec-toggle-btn"
-          onClick={() => setShowFooterEngSpec((prev) => !prev)}
-        >
-          {showFooterEngSpec
-            ? (isEn ? 'Hide Engineering Specs ▴' : '엔지니어링 상세 스펙 접기 ▴')
-            : (isEn ? 'View Engineering Specs ▾' : '엔지니어링 상세 스펙 보기 ▾')}
-        </button>
-        {showFooterEngSpec && (
-          <div className="eng-spec-content">
-            {isEn ? (
-              <>
-                <p>• <strong>Training Dataset:</strong> Trained on <strong>73,975 curated commercial chart tracks</strong> (filtered for non-music & duplicates)</p>
-                <p>• <strong>Dual-Brain Scoring Split:</strong> Single Track Analysis uses <strong>55 : 45</strong> (Composition 55% + Studio Sound Engine B v2 45%), while Multi-Track Title Picker uses <strong>75 : 25</strong> (Commercial-First), with Rough Diamond protection (Composition &ge; 75 &amp; Sound &lt; 70)</p>
-                <p>• <strong>Left Brain (ML Engine A · 55%):</strong> CatBoostRegressor dual-percentile · <strong>71.3% Hit Precision</strong> · <strong>78.0% Top-15% Genre Accuracy</strong></p>
-                <p>• <strong>Right Brain (Studio Engine B v2 · 45%):</strong> <strong>ITU-R BS.1770 Integrated LUFS · LRA · 4x Oversampling True Peak (dBTP) · M/S Stereo Phase &amp; Sub-120Hz Mono Compatibility · Center-Vocal Pocket &amp; Air Band physics (78%)</strong> + <strong>LAION-CLAP 48kHz neural audition (22%)</strong>, with Pro Studio Acoustic Ballad &amp; Streaming-Normalized Master protection</p>
-                <p>• <strong>AI Sound Doctor (Free) &amp; Deep Coach (3 🐚):</strong> Free Doctor gives a concise <strong>1-line summary of your top mix improvements</strong> (21-module scan); optional Deep Coach audits the 36s highlight via Zero-Retention audio audition with <strong>precision studio mix/mastering parameter prescriptions</strong> &amp; timestamps</p>
-                <p>• <strong>Live Chart Calibration &amp; 48kHz DSP Pipeline:</strong> Benchmarked against Korean &amp; Global YouTube Music chart standards, plus full-track dynamic structure, 1st chorus arrival, and 15s viral hook tracking</p>
-                <p>• <strong>Evaluation Scope:</strong> Pure sonic &amp; mastering market-fit independent of artist fame, marketing spend, or fandom bias</p>
-              </>
-            ) : (
-              <>
-                <p>• <strong>학습 데이터셋:</strong> 글로벌 상업 음원 <strong>73,975곡 차트 학습</strong> (중복·비음악 노이즈 제거 정예 DB)</p>
-                <p>• <strong>듀얼 브레인 점수 비율 분리:</strong> 단일곡 정밀 분석은 <strong>55 : 45</strong>(작곡·편곡 55% + 스튜디오 사운드 Engine B v2 45%), 타이틀곡 선정은 <strong>75 : 25</strong>(상업성 우선)로 산출하며 <strong>다이아몬드 원석 보호 게이트</strong>(작곡 75점↑ &amp; 사운드 70점↓)가 적용됩니다</p>
-                <p>• <strong>좌뇌(ML Engine A · 55%):</strong> CatBoostRegressor 듀얼 백분위 · <strong>히트곡 정밀도 71.3%</strong> · <strong>장르별 상위 15% 정확도 78.0%</strong></p>
-                <p>• <strong>우뇌(Studio Engine B v2 · 45%):</strong> <strong>ITU-R BS.1770 통합 음압(LUFS) · LRA · 4x 오버샘플링 True Peak(dBTP) · M/S 위상 및 120Hz 이하 모노 호환성 · 보컬 포켓/에어 대역 물리 분석(78%)</strong> + <strong>LAION-CLAP 48kHz 딥러닝 청음(22%)</strong> 결합 (프로 어쿠스틱 발라드·스트리밍 노멀라이즈 마스터 보호 로직 탑재)</p>
-                <p>• <strong>AI 사운드 닥터(무료) &amp; Deep Coach(🐚 3개):</strong> 무료 사운드 닥터는 21종 음향 결함 모듈 기반 <strong>핵심 개선 포인트를 1줄씩 간결하게 요약</strong>하며, 선택형 Deep Coach는 Zero-Retention 36초 직접 청음으로 <strong>스튜디오 정밀 믹싱·마스터링 파라미터</strong>와 초 단위 구간 코멘트를 처방합니다</p>
-                <p>• <strong>최신 차트 보정 &amp; 48kHz 신호 처리 파이프라인:</strong> <strong>YouTube Music</strong> 한국·글로벌 차트 기준점 연동 및 전곡 다이내믹 구조·첫 후렴 진입·15초 숏폼 킬링파트 자동 추적</p>
-                <p>• <strong>평가 기준 정의:</strong> 아티스트 인지도·마케팅 자본 등 외부 요인을 제외한 순수 오디오 파형·마스터링 스펙 기반의 상업적 시장 부합도 산출</p>
-              </>
-            )}
-          </div>
-        )}
-      </div>
 
     </div>
   );

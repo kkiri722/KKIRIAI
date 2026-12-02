@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import asyncio
 import tempfile
 import threading
 import warnings
@@ -11,7 +12,7 @@ import librosa
 import numpy as np
 import pandas as pd
 import torch
-from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, Request
+from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from catboost import CatBoostRegressor
@@ -50,6 +51,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Accept", "Origin"],
+    expose_headers=[
+        "Content-Disposition",
+        "X-KKIRI-Master-Metrics",
+        "X-KKIRI-Shells-Spent",
+        "X-KKIRI-Tokens-Remaining",
+    ],
 )
 
 _ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".webm", ".mp4"}
@@ -103,11 +110,21 @@ from deep_coach import (
     generate_deep_audio_coaching,
     slice_highlight_mp3_bytes,
 )
+from mastering_engine import (
+    VALID_INTENSITIES as _MASTER_INTENSITIES,
+    VALID_STYLES as _MASTER_STYLES,
+    render_master_full,
+    render_master_preview,
+)
 
 _DEEP_COACH_GUARD = SupabaseShellGuard()
 _DEEP_COACH_SHELL_COST = 3
 _COVER_SHELL_COST = 10
 _TITLE_SHELL_COST = 3
+_MASTER_FULL_SHELL_COST = 5
+_MASTER_CONCURRENCY_SEM = asyncio.Semaphore(2)
+_MASTER_PREVIEW_LOCK = threading.Lock()
+_MASTER_PREVIEW_IP_LOG: dict[str, list[float]] = {}
 
 print("🧠 [좌뇌] CatBoostRegressor(73,975곡 정예 모델) & 듀얼 벤치마크 로딩 중...")
 MODEL = CatBoostRegressor()
@@ -2261,6 +2278,182 @@ async def deep_coach_endpoint(
     except Exception as e:
         print(f"[deep_coach] 코칭 오류: {e}")
         raise HTTPException(status_code=500, detail="AI 정밀 청음 코칭 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
+    finally:
+        _DEEP_COACH_GUARD.release_user_inflight(user_id)
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+# =====================================================================
+# ✨ KKIRI MASTER — 30초 무료 A/B 미리듣기 & 전곡 마스터링 다운로드 (🐚 5개)
+# =====================================================================
+def _check_master_preview_quota(ip: str):
+    import time as _t
+    max_calls = int(os.environ.get("MASTER_PREVIEW_LIMIT_10MIN", "30"))
+    if max_calls <= 0:
+        return
+    now = _t.time()
+    with _MASTER_PREVIEW_LOCK:
+        recent = [ts for ts in _MASTER_PREVIEW_IP_LOG.get(ip, []) if now - ts < 600]
+        if len(recent) >= max_calls:
+            raise HTTPException(
+                status_code=429,
+                detail="무료 마스터링 미리듣기 요청이 잠시 집중되었습니다. 몇 분 후 다시 시도해 주세요.",
+            )
+        recent.append(now)
+        _MASTER_PREVIEW_IP_LOG[ip] = recent
+        if len(_MASTER_PREVIEW_IP_LOG) > 3000:
+            for k in [k for k, v in _MASTER_PREVIEW_IP_LOG.items() if not v or now - v[-1] > 600]:
+                _MASTER_PREVIEW_IP_LOG.pop(k, None)
+
+
+@app.post("/api/master-preview")
+async def master_preview_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    style: str = Form("balanced"),
+    intensity: str = Form("standard"),
+    highlight_offset: str = Form(""),
+):
+    _check_master_preview_quota(_get_client_ip(request))
+    style_norm = style.strip().lower() if style.strip().lower() in _MASTER_STYLES else "balanced"
+    inten_norm = intensity.strip().lower() if intensity.strip().lower() in _MASTER_INTENSITIES else "standard"
+
+    suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
+    if suffix not in _ALLOWED_AUDIO_EXTS:
+        raise HTTPException(status_code=400, detail="지원하지 않는 오디오 파일 형식입니다.")
+
+    parsed_hl = None
+    if highlight_offset != "":
+        try:
+            hl_val = float(highlight_offset)
+            if hl_val >= 0.0:
+                parsed_hl = hl_val
+        except Exception:
+            parsed_hl = None
+
+    total_bytes = 0
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_AUDIO_BYTES:
+                    max_mb = _MAX_AUDIO_BYTES // (1024 * 1024)
+                    raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
+                tmp.write(chunk)
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail="빈 파일은 마스터링할 수 없습니다.")
+
+        async with _MASTER_CONCURRENCY_SEM:
+            preview = await asyncio.to_thread(
+                render_master_preview,
+                temp_path,
+                style_norm,
+                inten_norm,
+                parsed_hl,
+                30.0,
+            )
+
+        return {
+            "status": "success",
+            "file_name": file.filename or "track.mp3",
+            "style": style_norm,
+            "intensity": inten_norm,
+            **preview,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[master_preview] 마스터링 미리듣기 오류: {e}")
+        raise HTTPException(status_code=500, detail="마스터링 미리듣기 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+@app.post("/api/master-full")
+async def master_full_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    style: str = Form("balanced"),
+    intensity: str = Form("standard"),
+    output_format: str = Form("mp3"),
+    authorization: str | None = Header(default=None),
+):
+    bearer = _extract_bearer_token(authorization)
+    wallet = _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=_MASTER_FULL_SHELL_COST)
+    user_id = wallet["user_id"]
+
+    _DEEP_COACH_GUARD.check_quota(_get_client_ip(request))
+    if not _DEEP_COACH_GUARD.acquire_user_inflight(user_id):
+        raise HTTPException(status_code=429, detail="이전 마스터링/분석 작업을 처리 중입니다. 잠시 후 다시 시도해 주세요.")
+
+    style_norm = style.strip().lower() if style.strip().lower() in _MASTER_STYLES else "balanced"
+    inten_norm = intensity.strip().lower() if intensity.strip().lower() in _MASTER_INTENSITIES else "standard"
+    fmt_norm = "wav" if str(output_format).strip().lower() == "wav" else "mp3"
+
+    suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
+    if suffix not in _ALLOWED_AUDIO_EXTS:
+        _DEEP_COACH_GUARD.release_user_inflight(user_id)
+        raise HTTPException(status_code=400, detail="지원하지 않는 오디오 파일 형식입니다.")
+
+    total_bytes = 0
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_AUDIO_BYTES:
+                    max_mb = _MAX_AUDIO_BYTES // (1024 * 1024)
+                    raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
+                tmp.write(chunk)
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail="빈 파일은 마스터링할 수 없습니다.")
+
+        async with _MASTER_CONCURRENCY_SEM:
+            audio_bytes, media_type, ext, metrics = await asyncio.to_thread(
+                render_master_full,
+                temp_path,
+                style_norm,
+                inten_norm,
+                fmt_norm,
+            )
+
+        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_MASTER_FULL_SHELL_COST)
+        tokens_rem = deduct.get("tokens")
+
+        import base64 as _m_b64
+        import re as _m_re
+        import urllib.parse as _m_urlparse
+
+        raw_stem = os.path.splitext(os.path.basename(file.filename or "track"))[0]
+        safe_ascii = _m_re.sub(r"[^A-Za-z0-9._-]+", "_", raw_stem).strip("_") or "kkiri_track"
+        dl_name_ascii = f"{safe_ascii}_KKIRI_MASTER_{style_norm}.{ext}"
+        dl_name_utf8 = _m_urlparse.quote(f"{raw_stem}_KKIRI_MASTER_{style_norm}.{ext}")
+        metrics_b64 = _m_b64.b64encode(json.dumps(metrics, ensure_ascii=False).encode("utf-8")).decode("ascii")
+
+        headers = {
+            "Content-Disposition": f'attachment; filename="{dl_name_ascii}"; filename*=UTF-8\'\'{dl_name_utf8}',
+            "X-KKIRI-Master-Metrics": metrics_b64,
+            "X-KKIRI-Shells-Spent": str(_MASTER_FULL_SHELL_COST),
+            "X-KKIRI-Tokens-Remaining": "" if tokens_rem is None else str(tokens_rem),
+            "Cache-Control": "no-store",
+        }
+        return Response(content=audio_bytes, media_type=media_type, headers=headers)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[master_full] 전곡 마스터링 오류: {e}")
+        raise HTTPException(status_code=500, detail="전곡 마스터링 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
     finally:
         _DEEP_COACH_GUARD.release_user_inflight(user_id)
         if temp_path and os.path.exists(temp_path):
