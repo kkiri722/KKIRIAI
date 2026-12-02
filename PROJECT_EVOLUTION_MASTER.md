@@ -456,4 +456,8 @@
   * **개발 환경 fetch 오류 제거 & 어미 반복 참고 메모 (`subtle_hint`):** 불필요한 `127.0.0.1:7862` 선요청을 제거하고, `~했어/~됐어` 어미 반복이 섞여 있을 때는 경고 강조 없이 차분한 1줄 `subtle_hint` 참고 메모로만 안내합니다(`top_styles` 닮은 래퍼 미노출 유지).
   * **스마트 조사 보존 치환 & 즉시 추천 패널:** 비-`?` 마디에서도 받침 조화를 맞춘 한국어 조사 보존 치환(`buildSmartSwappedLine`), `[바로 대입 | 어미 직접 다듬기]` 모드 전환, 추천 카드 내 인라인 마디 수정, 분석 직후 actionable 마디 자동 선택, 16마디 뷰 구간 필터(`전체 | 1~8마디 | 9~16마디`) 및 데모 작사 동반자 톤 문구 개편을 반영했습니다.
 
+#### 5) Deep Coach 라이브 로딩 & `STUDIO UPDATE · v1.3` 프로덕션 배포 (`17e6ddc` → `a6e7b6d`)
+* **Deep Coach 순환 로딩 UX (`frontend/src/components/SingleAnalyzer.jsx`, `frontend/src/App.css`):** 고정 대기 시간(`약 8초`) 표기를 제거하고 회전 스피너·3단계 점 표시기와 함께 3종 상태 멘트(청음 → 타임코드 탐색 → DAW 노브 계산)가 2.6초마다 순환되도록 개선했습니다.
+* **새소식 `STUDIO UPDATE · v1.3` 갱신 & 실서버 배포 (`frontend/src/changelogConfig.js`, `.gitignore`):** 대용량 `KKIRI AI - Microsoft Store package/` 바이너리를 `.gitignore`로 격리한 뒤 GitHub `main`(`17e6ddc`, `a6e7b6d`) 푸시, GitHub Actions → Hugging Face Space 백엔드 동기화(`#12` 성공) 및 Netlify 프로덕션 반영을 완료했습니다.
+
 

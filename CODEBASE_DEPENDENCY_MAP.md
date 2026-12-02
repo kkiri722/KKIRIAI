@@ -1,5 +1,5 @@
 # KKIRI AI — 전체 코드베이스 의존성 맵 (`CODEBASE_DEPENDENCY_MAP.md`)
-> **스캔 일시:** 2026-11-16 (소스 코드 수정 0%, 전수 스캔 기준)
+> **최종 갱신 일시:** 2026-12-02 (v5.0 Engine B v2 · Deep Coach · 라임 v3.5 반영)
 > **목적:** v1.0 출시 전 문구 다듬기 및 향후 v2.0 모델/백엔드 업그레이드 시 기존 컴포넌트·API·스토리지 연동이 깨지지 않도록 의존성 경계와 충돌 주의 구역을 명확히 문서화합니다.
 
 ---
@@ -14,23 +14,25 @@
 | `frontend/src/App.css` | ~62KB | 다크 네온 스튜디오 디자인 시스템(`glass-panel`, `#1ed760` 포인트, 게이지·로딩 스테퍼·리포트 카드·성장 비교 카드·스플래시·퇴근 모달·반응형 하단 네비게이션 스타일) |
 | `frontend/src/index.css` | 358B | 글로벌 폰트/기본 리셋 스타일 |
 | `frontend/src/supabaseClient.js` | 540B | `@supabase/supabase-js` 클라이언트 싱글톤 (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) |
-| `frontend/src/changelogConfig.js` | ~1.8KB | 업데이트 안내 팝업(`WhatsNewModal`) 설정 객체 (`UPDATE v1.2 · 2026.11`, 내용 해시 기반 자동 재노출 제어) |
+| `frontend/src/changelogConfig.js` | ~2.5KB | 업데이트 안내 팝업(`WhatsNewModal`) 설정 객체 (`STUDIO UPDATE · v1.3`, 내용 해시 기반 자동 재노출 제어) |
 | `frontend/src/utils/historyGrowth.js` | 9.5KB | 20곡 히스토리 아카이브 유틸(`HISTORY_STORAGE_KEY`, `MAX_HISTORY_ITEMS`), 파일명 정규화(`normalizeTrackStem`), 오디오 골격 기반 이전 버전 자동 매칭(`findBestPreviousMatch`) 및 성장 델타·KKIRI 코멘트 생성(`buildGrowthComparison`) |
 | `frontend/src/utils/i18n.js` | - | 브라우저 언어 및 `localStorage('kkiri_lang')` 기반 KR/EN 다국어 유틸 (`getInitialLang`, `setStoredLang`) |
-| `frontend/src/utils/predictCache.js` | 1.1KB | 1번·2번 탭 공용 `sessionStorage` 분석 결과 캐시 (`makePredictCacheKey`, `getCachedPrediction`, `setCachedPrediction`) |
+| `frontend/src/utils/predictCache.js` | 1.5KB | 1번·2번 탭 공용 `sessionStorage` 분석 결과 캐시 (`kkiri_predict_cache_v5_2`, `makePredictCacheKey`, `getCachedPrediction`, `setCachedPrediction`) |
 | `frontend/src/components/AuthModal.jsx` | 9.1KB | 로그인/회원가입 모달. Google Identity Services(GSI) SHA-256 Nonce 기반 `signInWithIdToken`, OAuth 폴백(`signInWithOAuth`), 이메일/비밀번호 로그인·가입 |
 | `frontend/src/components/WhatsNewModal.jsx` | ~6.5KB | 부팅 스플래시 대기(`suspendAutoOpen`) 및 해시 기반 1회 자동 업데이트 노트 모달 (탈이모지 모던 카드 레이아웃) |
-| `frontend/src/components/SingleAnalyzer.jsx` | ~85KB | **1번 탭 (`1곡 분석`)**. `API_BASE_URL` export, `WaveSurfer.js v8` 파형 플레이어, 4단계 Minimum Pacing 로딩, **히스토리 성장 비교 카드 & 수정본 핀 비교 모드**, KKIRI AI Producer 1:1 DAW 코칭 챗봇, 레퍼런스 TOP 5, 오디오 DNA 6대 스펙, Canvas(`1080×1350`) + QR 리포트 카드 PNG 저장 |
-| `frontend/src/components/RhymeChecker.jsx` | ~29KB | **2번 탭 (`라임 체커`)**. `/api/analyze-rhyme` 연동 (`bpm` UI·진단 제거, `{ lyrics, genre, lang }` 전송), `viewStep`('input'\|'result') 2단 전환, 최대 8마디 입력(`X / 8마디` 카운터·초과 자동 활성화 배너), **원탭 가사 전체 지우기(`지우기`/`Clear`) 및 모바일 축약 헤더(`가사 입력 (최대 8마디)`)**, `?` 마디 원클릭 단어 추천/치환·되돌리기, **결과 화면 선택 마디 인라인 수정(`수정`→`적용`/`취소`) & 1탭 가사 전체 복사(`가사 복사`)**, 어절 단위 다중 형광펜(`A·B 배지` 기본 OFF, 줄바꿈 클론), `[모음결]` 요약 칩, 점수 없는 스타일/핀포인트 코멘트·선택적 `여기서 라임을 더 살려볼 수도 있어요` 점프 카드, 하단 접이식 82k벌스 엔지니어링 스펙, 전체 KR/EN 호환 |
-| `frontend/src/components/TitleSelector.jsx` | 55.3KB | **3번 탭 (`타이틀 선정`)**. 2~10곡 다중 드래그 앤 드롭, 1곡씩 `/api/predict` 순차 분석 큐, 4가지 전략(`balanced`, `viral`, `global`, `ready`) 즉시 재선정, 6대 선정 근거, 앨범 역할 배정, 5곡 샘플 앨범 체험 |
+| `frontend/src/components/SingleAnalyzer.jsx` | ~110KB | **1번 탭 (`1곡 분석`)**. `API_BASE_URL` export, `WaveSurfer.js v8`(dynamic import) 파형 플레이어, 무료 `AI 사운드 닥터` 기본 탭 + `Deep Coach` 36초 정밀 청음 & 0-API 6종 DAW 스위처·3단계 순환 로딩 스피너, 스튜디오 마스터링 미터(`LUFS`·`True Peak`·`M/S 위상`·`보컬 포켓`), 히스토리 성장 비교 카드, Canvas(`1080×1350`) + QR 리포트 카드 PNG 저장 |
+| `frontend/src/components/RhymeChecker.jsx` | ~45KB | **2번 탭 (`라임 체커`)**. `/api/analyze-rhyme` 연동 (`MAX_BARS = 16` 1벌스 풀지원, `viewStep` `'input'\|'result'`), `9~16마디` 구간 필터, 한국어 조사 보존 스마트 치환(`buildSmartSwappedLine`) + `[바로 대입 \| 어미 직접 다듬기]` 인라인 수정, `?` 빈칸 추천, `~했어/~됐어` 1줄 참고(`subtle_hint`), 어절 단위 8색 형광펜 맵, 전체 KR/EN 호환 |
+| `frontend/src/components/TitleSelector.jsx` | 57KB | **3번 탭 (`타이틀 선정`)**. 2~10곡 다중 드래그 앤 드롭, 서버 조개 검증·차감(`/api/verify-title-shells`, `/api/consume-title-shells` 🐚 3개), 1곡씩 `/api/predict` 순차 분석 큐, 4가지 전략 즉시 재선정 |
 | `frontend/src/components/TrendAnalyzer.jsx` | 43.5KB | **마이페이지 내 `KKIRI TREND LAB` 서브뷰 (`myPageView === 'trend'`)**. `/api/chart-trends` 연동, 장르×컨셉 AI 설계도, BPM 연동 DAW 세팅값 계산기, KR/GLOBAL TOP 5 차트 해부 |
-| `frontend/src/components/AlbumCoverStudio.jsx` | 43.9KB | **4번 탭 (`앨범 커버 PRO`)**. `anr_last_active_result` / `anr_studio_history` DNA 연동, `/api/cover-trends-stats` & `/api/generate-cover` 연동, 국내(`kr`)/글로벌(`global`) 2분할 마켓 카드, KKIRI 5단계 페인팅 로딩, 스포티파이/멜론 목업, Canvas `3000×3000` & `1080×1920` PNG 저장, `consume_shells` RPC(🐚 5개) |
+| `frontend/src/components/AlbumCoverStudio.jsx` | 45KB | **4번 탭 (`앨범 커버`)**. `/api/generate-cover`(서버 측 JWT 검증 & 🐚 10개 차감) 연동, 국내(`kr`)/글로벌(`global`) 마켓 카드, KKIRI 5단계 페인팅 로딩, Canvas `3000×3000` & `1080×1920` PNG 저장 |
 | `frontend/src/assets/*` | - | 기본 정적 에셋 (`hero.png`, `react.svg`, `vite.svg`) |
 
 ### 1-2. Backend (`backend/`)
 | 파일 경로 | 크기 | 핵심 역할 |
 | :--- | :---: | :--- |
-| `backend/main.py` | 87.1KB | FastAPI 메인 서버. `.env` 로더, CORS 미들웨어, `CatBoostRegressor`(좌뇌 80%) + `LAION-CLAP`(우뇌 20%) + `librosa` DSP 파이프라인, 월간 차트/커버 빅데이터 자동 갱신 워커, `/`, `/api/predict`, `/api/chart-trends`, `/api/cover-trends-stats`, `/api/generate-cover` 제공 |
+| `backend/main.py` | ~151KB | FastAPI 메인 서버. `CatBoostRegressor`(좌뇌 55%) + `Studio Engine B v2`(`pro_dsp` 78% + `LAION-CLAP` 22%, 우뇌 45%), 인스트루멘탈 자동 판별(`is_instrumental`), 월간 차트/커버 빅데이터 자동 갱신 워커, `/api/predict`, `/api/deep-coach`, `/api/verify-title-shells`, `/api/consume-title-shells`, `/api/chart-trends`, `/api/cover-trends-stats`, `/api/generate-cover`, `/api/analyze-rhyme` 제공 |
+| `backend/pro_dsp.py` | ~22KB | Tier 1 CPU 스튜디오 물리 계측 엔진 (`ITU-R BS.1770 LUFS`, `LRA`, `4x True Peak dBTP`, `M/S 위상` 및 `120Hz` 이하 모노 호환성, 보컬 포켓, 전곡 다이내믹 구조) |
+| `backend/deep_coach.py` | ~37KB | Tier 2 하이브리드 청음 코칭 엔진 (`ffmpeg` 자동 탐색 + 36초 하이라이트 MP3 인코딩, Gemini Flash Structured JSON, 5대 DAW 동시 노브 처방 `daw_plugins`, Supabase JWT 인증 & RPC 조개 차감) |
 | `backend/best_catboost_regressor.cbm` | 4.76MB | 학습 완료된 좌뇌 CatBoost 회귀 모델 파일 |
 | `backend/model_columns.pkl` | 261B | CatBoost 입력 피처 컬럼 순서 정의(19개 피처: 기본 14 + 파생변수 5) |
 | `backend/dual_score_benchmarks.json` | 305.9KB | 글로벌 및 장르별 예측값 백분위 캘리브레이션 테이블 (`global_percentiles`, `genre_percentiles`) |
@@ -106,12 +108,16 @@
      * `feedback`: 사운드 닥터 처방 배열 `[{ part, status, badge, issue, prescription: { title, step1, step2 } }]`
 4. **`GET /api/cover-trends-stats`** (`AlbumCoverStudio.jsx` 호출):
    * 응답: `{ status, meta: { total_rows, kr_rows, countries }, kr: {...}, global: {...} }`
-5. **`POST /api/generate-cover`** (`AlbumCoverStudio.jsx` 호출):
+5. **`POST /api/generate-cover`** (`AlbumCoverStudio.jsx` 호출, Authorization Bearer JWT 필수, 성공 후 서버 RPC 🐚 10개 차감):
    * 요청(`FormData`): `genre`, `valence`, `energy`, `acousticness`, `tempo`, `album_title`, `artist_name`, `include_typography`, `user_prompt`, `art_style`, `market` (`"kr"` | `"global"`)
-   * 응답: `{ status, mode, genre, market, art_style, style_label, palette, signature_colors, trend_sample_count, total_db_count, covers: [{ id, label, image, source, prompt }] }`
+   * 응답: `{ status, mode, genre, market, art_style, style_label, palette, signature_colors, trend_sample_count, total_db_count, covers: [{ id, label, image, source, prompt }], remaining_tokens }`
 6. **`POST /api/analyze-rhyme`** (별칭 `POST /api/check-rhyme`, `RhymeChecker.jsx` 호출, `backend/rhyme_engine.py` + `backend/rhyme_models/*`):
-   * 요청(`JSON`): `{ lyrics, bpm?, genre?, lang }` (프론트엔드는 `{ lyrics, genre, lang }` 전송, 백엔드 미전달 시 `96.0` 폴백)
-   * 응답: `{ status, rhyme_comment, rhyme_style, rhyme_groups: [{ group_id, label, color, vowel_pattern, syllable_depth, kind, examples, bar_indices }], upgrade_spots: [{ bar_index, tag, focus_text, target_vowel, aha_message }], active_bar_count, total_lines_submitted, truncated_over_8, features, bars: [{ line_index, text, syllable_count, group_id, group_label, group_color, end_rhyme_score, has_wildcard, bar_warning, spans, suggestions, anchor_label }], flow_diagnostics, top_styles, feedback_points }`
+   * 요청(`JSON`): `{ lyrics, bpm?, genre?, lang }` (프론트엔드는 `{ lyrics, genre, lang }` 전송, 백엔드 미전달 시 `96.0` 폴백, 최대 `16`마디 활성)
+   * 응답: `{ status, rhyme_comment, subtle_hint, rhyme_style, rhyme_groups: [{ group_id, label, color, vowel_pattern, syllable_depth, kind, examples, bar_indices }], upgrade_spots: [{ bar_index, tag, focus_text, target_vowel, aha_message }], active_bar_count, max_bars, total_lines_submitted, truncated_over_8, truncated_over_max, features, bars: [{ line_index, text, syllable_count, group_id, group_label, group_color, end_rhyme_score, has_wildcard, bar_warning, spans, suggestions, anchor_label }], flow_diagnostics, top_styles, feedback_points }`
+7. **`POST /api/deep-coach`** (`SingleAnalyzer.jsx` 호출, Authorization Bearer JWT 필수, 성공 후 서버 RPC 🐚 3개 차감):
+   * 요청(`FormData`): `file`, `report_json`, `daw_id`, `lang`
+   * 응답: `{ status, daw_id, latency_ms, remaining_tokens, coaching: { headline, ear_audit, timecode_notes, daw_prescriptions, release_action } }`
+8. **`POST /api/verify-title-shells` & `POST /api/consume-title-shells`** (`TitleSelector.jsx` 호출, Authorization Bearer JWT 필수, 2~10곡 비교 성공 후 서버 RPC 🐚 3개 차감)
 
 ---
 

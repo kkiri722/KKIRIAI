@@ -98,3 +98,18 @@
     3. **BPM UI 과감 제거 & 인라인 수정·1탭 전체 복사 (`50cc7f4`):** 입력 BPM 슬라이더·결과 BPM/음절 균형 진단 카드·빈 `[? 단어추천]` 태그 및 요청 바디의 `bpm: 96`까지 제거해 라임 전용 스튜디오로 집중하고, 결과 화면 상단 `가사 복사` 1탭 클립보드 복사 및 선택 마디 `수정`→`적용`/`취소` 인라인 편집·즉시 재분석 추가 (`eslint` 0 errors, `vite build` 411ms 0 errors, 12개 라임 테스트 케이스 통과).
     4. **복합 처소 조사 분리 · 무갭 각운 · 앞+끝 모자이크 라임 고도화 (`8ea0c7a`, `rhyme_engine.py`):** 5음절 이상 붙여 쓴 처소 조사(`자본주의속에서`→`자본주의`+`속에서`)를 어절 토큰 단계(`_COMPOUND_LOCATIVE_SUFFIXES`)에서 분리하고, 하이라이트 Pass A 전용 `_score_highlight_end_pair` 및 `_extract_interline_end_span` 무갭(`gap_budget=0`)·종성 대칭 체크로 `어제의↔어지럽게해`·`자존심↔구걸하듯이/살아남던지` 억지 각운을 차단했으며, Pass B `_is_head_tail_mosaic_rhyme`(`자존심↔자본주의`) 및 Pass C `_inside_end_span_allow`(`담배`+`한대 펴`↔`반대편`, `쳐진↔늘어진`)와 6마디 이상 최대 4그룹 확장을 적용해 12종 회귀 테스트 + 20벌스(Drive 실가사 포함) 검증 완료.
     5. **받침 대칭 정밀 차단 · 파열음/한·영 이중모음 교차 · 빈 마디 구제 & 원탭 지우기 (`d61970b` → `05c8c27`):** 받침 유/무 대칭 차단으로 `도망치듯↔자취를`·`하나↔상황` 오탐을 제거하고 2음절 한국어 리콜 및 `?` 와일드카드 파싱을 안정화(`d61970b`)했으며, 이어서 파열음 종성 교차(`_PLOSIVE_CODAS`, `_codas_compatible` — `희극↔희끗`, `불빛↔규칙`), 한·영 1박 이중모음·비강세 약화모음+종성 교차(`cross_single_beat=True` — `얘기를 해↔믿을래↔middle name↔미룰래`, `바이브↔alive` 유지), 빈 마디 크로스바 구제(최대 5그룹 예외 — `다 찢어놔↔다 비워놔`), 프론트엔드 원탭 `지우기` 버튼 추가 및 모바일 헤더 축약(`가사 입력 (최대 8마디)`)을 적용함(`eslint`/`vite build` 및 홀드아웃 실곡·원슈타인·이센스 2벌스·12종 회귀 테스트 통과).
+
+## 10. 2026-12-02 Studio Engine B v2 · Deep Coach · 라임 v3.5 · 서버 조개 보안 및 v1.3 배포 완료
+- **오디오 엔진 고도화 & 인스트루멘탈 분기 (`backend/pro_dsp.py`, `backend/main.py`, `frontend/src/utils/localizeCoachingEn.js`):**
+  - `pro_dsp.py` 신설로 ITU-R BS.1770 통합 음압(LUFS)·LRA·4x True Peak(dBTP)·M/S 위상 및 120Hz 이하 모노 호환성·보컬 포켓·전곡 다이내믹 구조를 CPU 실측하며, `M16_TRUE_PEAK_CLIP` / `M17_LOW_MONO_PHASE` / `M18_INSTRUMENTAL_POCKET` 모듈(총 21종 KB) 및 `is_instrumental` 자동 판별·EDM 인스트루멘탈 보정을 탑재함 (`predictCache` 키 `kkiri_predict_cache_v5_2`).
+  - `monthly_chart_benchmark.json`과 `musicdata.csv` 경로를 `_HERE_DIR` 기반 절대경로로 고정해 작업 디렉터리와 무관하게 안정 로드되도록 수정함.
+- **Deep Coach 36초 정밀 청음 & 0-API 6종 DAW 스위처 (`backend/deep_coach.py`, `SingleAnalyzer.jsx`, `App.css`):**
+  - 실측 `studio_metering` 수치 + 36초 96kbps MP3 하이라이트를 결합해 5대 DAW(`logic`/`ableton`/`fl`/`cubase`/`free`) 동시 세팅(`daw_plugins`), `timecode_notes.action_fix`, 우선순위 `why_and_effect`를 처방하며 결과 화면에서는 추가 API 호출 없이 DAW 전환 가능.
+  - Windows 환경 FFmpeg 자동 탐색(`_resolve_ffmpeg_binary`) 및 UI 3단계 순환 로딩 스피너(`.deep-coach-live-spinner`, 고정 `(약 8초)` 제거) 적용.
+  - 1곡 분석 리포트 기본 탭을 `🩺 AI 사운드 닥터`로 전환하고, 상단 메인 4탭의 조개 비용 표기(`(🐚 3)`, `(🐚 10)`)를 제거해 진입 저항을 낮춤.
+- **서버 사이드 조개 검증·차감 보안 강화 (`backend/main.py`, `AlbumCoverStudio.jsx`, `TitleSelector.jsx`, `App.jsx`):**
+  - `/api/deep-coach`(3조개), `/api/generate-cover`(10조개), `/api/verify-title-shells` + `/api/consume-title-shells`(3조개) 모두 서버 측 Supabase JWT 인증 및 성공 후 RPC 차감으로 일원화하고, 클라이언트의 직접 `user_wallets` 수정 폴백을 제거함.
+- **라임 체커 v3.5 — 16마디 풀벌스 & 데모 작사 어시스트 (`backend/rhyme_engine.py`, `RhymeChecker.jsx`, `App.jsx`):**
+  - 최대 16마디(1벌스) 확장(`GROUP_LABELS` `A~J`, 8색 `RHYME_PALETTE`, 9~16마디 전용 그룹 상한·구간 필터), `~했어/~됐어` 어미 반복 1줄 참고 메모(`subtle_hint`, `top_styles`·점수 UI 비노출), 한국어 조사 보존 스마트 치환(`buildSmartSwappedLine`) + 추천 카드 내 `[바로 대입 | 어미 직접 다듬기]` 인라인 편집, 개발 환경 `127.0.0.1:7862` 선요청 제거 및 데모 작사 동반자 톤 문구 개편 완료.
+- **`STUDIO UPDATE · v1.3` 배포 완료 (`.gitignore`, `frontend/src/changelogConfig.js`):**
+  - `KKIRI AI - Microsoft Store package/`를 `.gitignore`에 추가, GitHub `main` 푸시(`17e6ddc` → `a6e7b6d`) 및 GitHub Actions → Hugging Face Space 동기화(`#12`) + Netlify 자동 배포 반영 완료. (Android TWA `KKIRI_AI_v1.2.0_vc5.aab` 유지, 웹/API OTA로 v1.3 기능 즉시 반영.)
