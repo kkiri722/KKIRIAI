@@ -339,13 +339,13 @@ export default function ShellShopModal({
         >
           <div>
             {isEn
-              ? 'Usage: Deep Coach (3) · Title Picker (3) · Full Master (5) · Cover Art (10)'
-              : '사용처: Deep Coach (3) · 타이틀 선정 (3) · 풀마스터 저장 (5) · 앨범 커버 (10)'}
+              ? 'Usage: Deep Coach (3) · Master MP3 (3) / WAV (5) · Title (5) · Cover (10)'
+              : '사용처: Deep Coach (3) · 마스터링 MP3 (3) / WAV (5) · 타이틀 (5) · 커버 (10)'}
           </div>
           <div style={{ color: '#7dd3fc', marginTop: '2px', fontWeight: 700 }}>
             {isEn
-              ? 'Tip: +1 free 🐚 Shell is still credited automatically every day on login.'
-              : '꿀팁: 매일 첫 로그인 시 출석 조개 +1개 무료 적립은 계속 유지돼요!'}
+              ? 'Tip: Analyze 1 track daily and KKIRI gifts you +1 Shell!'
+              : '꿀팁: 매일 1곡 분석을 완료하면 끼리가 조개 +1개를 선물해 드려요!'}
           </div>
         </div>
 

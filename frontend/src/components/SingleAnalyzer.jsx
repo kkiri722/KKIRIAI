@@ -243,6 +243,7 @@ export default function SingleAnalyzer({
   shellTokens = 0,
   onOpenAuth = null,
   onSyncShellTokens = null,
+  onAnalysisShellReward = null,
   onOpenShop = null,
   onSaveHistory = null,
   onUpdateHistory = null,
@@ -856,10 +857,21 @@ export default function SingleAnalyzer({
     formData.append('genre', genre);
     formData.append('explicit', explicit);
 
-    const fetchPromise = fetch(`${API_BASE_URL}/api/predict`, {
+    const fetchOptions = {
       method: 'POST',
       body: formData,
-    })
+    };
+    if (supabase && user) {
+      try {
+        const { data: sessData } = await supabase.auth.getSession();
+        const accessToken = sessData?.session?.access_token;
+        if (accessToken) {
+          fetchOptions.headers = { Authorization: `Bearer ${accessToken}` };
+        }
+      } catch { /* ignore auth lookup errors */ }
+    }
+
+    const fetchPromise = fetch(`${API_BASE_URL}/api/predict`, fetchOptions)
       .then(async (res) => {
         if (res.status === 413) {
           return {
@@ -882,7 +894,18 @@ export default function SingleAnalyzer({
         return res.json();
       })
       .then((data) => {
-        if (data?.status === 'success') setCachedPrediction(cacheKey, data);
+        if (data?.status === 'success') {
+          setCachedPrediction(cacheKey, data);
+          const dailyReward = data?.daily_analysis_reward;
+          if (dailyReward && typeof dailyReward === 'object') {
+            if (dailyReward.tokens !== undefined && dailyReward.tokens !== null) {
+              onSyncShellTokens?.(dailyReward.tokens);
+            }
+            if (dailyReward.awarded) {
+              onAnalysisShellReward?.(dailyReward);
+            }
+          }
+        }
         return data;
       });
 

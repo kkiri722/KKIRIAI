@@ -13,6 +13,7 @@ if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
 import billing  # noqa: E402
+from deep_coach import SupabaseShellGuard  # noqa: E402
 
 
 class BillingTests(unittest.TestCase):
@@ -222,6 +223,17 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(mock_revoke.call_count, 2)
         mock_revoke.assert_any_call("void-tok-1", "refunded")
         mock_revoke.assert_any_call("void-tok-2", "refunded")
+
+    def test_daily_analysis_reward_succeeds_and_fails_gracefully(self):
+        guard = SupabaseShellGuard()
+        with patch.object(guard, "_supabase_request", return_value={"awarded": True, "tokens": 4}):
+            res = guard.reward_daily_analysis_shell("a.b.c")
+        self.assertEqual(res, {"awarded": True, "tokens": 4})
+
+        with patch.object(guard, "_supabase_request", side_effect=RuntimeError("rpc missing")):
+            res_err = guard.reward_daily_analysis_shell("a.b.c")
+        self.assertIsNone(res_err)
+        self.assertIsNone(guard.reward_daily_analysis_shell(""))
 
 
 if __name__ == "__main__":

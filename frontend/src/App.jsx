@@ -46,7 +46,7 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q5',
     q: 'Q5. 🐚 조개 토큰은 어떻게 모으고 어디에 사용하나요?',
-    a: '로그인 첫날 웰컴 보너스 2개 + 일일 출석 1개(총 3개)가 지급되며, 이후 매일 접속할 때마다 출석 보상으로 🐚 조개 1개가 자동 적립됩니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 평생 무료이며, 1곡 실전 청음 Deep Coach(🐚 3개)·타이틀곡 선정(🐚 3개)·AI 마스터링 풀버전 저장(🐚 5개)·AI 앨범 커버 3종(🐚 10개)에 조개가 사용됩니다.',
+    a: '첫 가입 시 끼리가 웰컴 조개 3개를 선물해 드리며, 이후 매일 1곡 분석을 완료할 때마다 끼리가 감사 선물로 🐚 조개 1개를 적립해 드립니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 언제나 자유롭게 이용 가능하며, 1곡 실전 청음 Deep Coach(🐚 3개)·AI 마스터링 MP3 저장(🐚 3개)·AI 마스터링 WAV 저장(🐚 5개)·타이틀곡 선정(🐚 5개)·AI 앨범 커버 3종(🐚 10개)에 조개가 사용됩니다.',
   },
 ];
 
@@ -74,7 +74,7 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q5',
     q: 'Q5. How do I earn and spend 🐚 Shell Tokens?',
-    a: 'Sign in to receive +2 Welcome Shells + 1 Daily Check-in (3 Shells on Day 1), plus +1 Shell every day you check in. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are free forever, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), Multi-Track Title Picker (3 🐚), Full-Track AI Mastering Export (5 🐚), and AI Cover 3-Concept Studio (10 🐚).',
+    a: 'New members receive 3 Welcome Shells from KKIRI, plus +1 gift Shell every day you complete a Single Track analysis. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are always open, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), AI Mastering MP3 Export (3 🐚), AI Mastering WAV Export (5 🐚), Multi-Track Title Picker (5 🐚), and AI Cover 3-Concept Studio (10 🐚).',
   },
 ];
 
@@ -94,8 +94,8 @@ const GUIDE_STEPS_KO = [
     tab: 'master',
     title: 'STEP 2 · AI 마스터링 (KKIRI MASTER)',
     bullets: [
-      '밸런스·펀치·선명 3가지 질감과 3단계 음압 강도를 고르고 하이라이트 30초 Before/After A/B 비교를 무료로 마음껏 들어보세요.',
-      '귀로 직접 듣고 마음에 들 때만 풀버전 고음질 MP3(320k) 또는 무손실 WAV(48kHz)를 다운로드(🐚 5개)할 수 있습니다.',
+      '밸런스·펀치·선명 3가지 질감과 3단계 음압 강도를 고르고 하이라이트 30초 Before/After A/B 비교를 먼저 들어보세요.',
+      '귀로 직접 듣고 마음에 들 때만 풀버전 MP3 320k(🐚 3개) 또는 무손실 WAV 48kHz(🐚 5개)를 다운로드할 수 있습니다.',
     ],
   },
   {
@@ -140,8 +140,8 @@ const GUIDE_STEPS_EN = [
     tab: 'master',
     title: 'STEP 2 · KKIRI MASTER (AI Mastering)',
     bullets: [
-      'Audition 30-second Before / After A/B masters for free across Balanced, Punch, and Bright characters with 3 loudness intensities.',
-      'Export full-track 320kbps MP3 or 48kHz lossless WAV (5 🐚) only when your ears love the result.',
+      'Audition 30-second Before / After A/B masters across Balanced, Punch, and Bright characters with 3 loudness intensities.',
+      'Export full-track 320kbps MP3 (3 🐚) or 48kHz lossless WAV (5 🐚) only when your ears love the result.',
     ],
   },
   {
@@ -637,7 +637,7 @@ export default function App() {
         } catch { /* silent Play recovery */ }
       };
 
-      const { data: rpcRes, error: rpcErr } = await supabase.rpc('claim_daily_shell_reward', {
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('sync_studio_wallet', {
         p_email: String(currentUser.email || ''),
         p_display_name: String(fallbackName),
         p_provider: String(currentUser.app_metadata?.provider || 'email'),
@@ -646,24 +646,20 @@ export default function App() {
       if (!rpcErr && rpcRes) {
         const nextTokens = Number(rpcRes.tokens ?? 0);
         setWallet({ user_id: currentUser.id, display_name: fallbackName, tokens: nextTokens });
-        if (rpcRes.awarded) {
+        if (rpcRes.welcome_bonus) {
           setShellToast(
-            rpcRes.welcome_bonus
-              ? (langRef.current === 'en'
-                  ? `🐚 Welcome! +2 Welcome + 1 Check-in = ${nextTokens} Shells credited.`
-                  : `🐚 첫 방문 환영해요! 웰컴 2개 + 출석 1개 = 총 ${nextTokens}개 적립됐어요.`)
-              : (langRef.current === 'en'
-                  ? `🐚 Check-in complete! +1 Shell credited. (Balance: ${nextTokens})`
-                  : `🐚 출석 완료! 오늘의 조개 +1개가 적립됐어요. (보유 ${nextTokens}개)`)
+            langRef.current === 'en'
+              ? `🐚 Welcome! KKIRI gifted you 3 Welcome Shells. (Analyze 1 track daily for +1 Shell!)`
+              : `🐚 첫 방문 환영해요! 끼리가 웰컴 조개 3개를 선물해드렸어요. (매일 1곡 분석 시 +1개 추가 선물!)`
           );
-          setTimeout(() => setShellToast(''), 5000);
+          setTimeout(() => setShellToast(''), 5500);
         }
         await recoverPendingPurchases();
         return;
       }
 
       if (rpcErr) {
-        console.warn('claim_daily_shell_reward RPC 조회 전환:', rpcErr.message || rpcErr);
+        console.warn('sync_studio_wallet RPC 조회 전환:', rpcErr.message || rpcErr);
       }
 
       // RLS 정책상 클라이언트 직접 쓰기는 금지되어 있으므로 읽기 전용 조회만 수행
@@ -785,6 +781,22 @@ export default function App() {
   const handleSyncShellTokens = (nextTokens) => {
     if (nextTokens === null || nextTokens === undefined) return;
     setWallet((prev) => ({ ...(prev || {}), tokens: Number(nextTokens) }));
+  };
+
+  const handleAnalysisShellReward = (reward) => {
+    if (!reward) return;
+    const nextTokens = Number(reward.tokens ?? 0);
+    if (reward.tokens !== undefined && reward.tokens !== null) {
+      setWallet((prev) => ({ ...(prev || {}), tokens: nextTokens }));
+    }
+    if (reward.awarded) {
+      setShellToast(
+        langRef.current === 'en'
+          ? `🐚 Daily track analyzed! KKIRI gifted you +1 Shell! (Balance: ${nextTokens})`
+          : `🐚 오늘의 첫 곡 분석 완료! 끼리가 조개 +1개를 선물해줬어요! (보유 ${nextTokens}개)`
+      );
+      setTimeout(() => setShellToast(''), 6000);
+    }
   };
 
   const faqItems = isEn ? FAQ_ITEMS_EN : FAQ_ITEMS_KO;
@@ -1032,6 +1044,7 @@ export default function App() {
           shellTokens={Number(wallet?.tokens ?? 0)}
           onOpenAuth={() => setAuthModalOpen(true)}
           onSyncShellTokens={handleSyncShellTokens}
+          onAnalysisShellReward={handleAnalysisShellReward}
           onOpenShop={openShellShop}
           onSaveHistory={handleSaveHistory}
           onUpdateHistory={handleUpdateHistory}
@@ -1187,8 +1200,8 @@ export default function App() {
                         </div>
                         <div style={{ fontSize: '11.5px', color: '#d4d4d8', marginTop: '3px' }}>
                           {isEn
-                            ? 'Auto-earn +1 🐚 Shell Token daily on your first studio check-in'
-                            : '매일 첫 로그인 시 일일 출석 보상 🐚 조개 +1개 자동 적립'}
+                            ? 'Analyze 1 track daily and KKIRI gifts you +1 🐚 Shell'
+                            : '매일 1곡 분석을 완료하면 끼리가 🐚 조개 +1개를 선물해줘요'}
                         </div>
                       </div>
                       <div
@@ -1208,7 +1221,7 @@ export default function App() {
                   ) : (
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                       <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700 }}>
-                        {isEn ? 'Sign in to earn free 🐚 Shell Tokens daily' : '로그인하고 매일 무료 🐚 조개 토큰 적립받기'}
+                        {isEn ? 'Sign in for 3 Welcome Shells + 1 daily per track analysis' : '로그인하면 웰컴 🐚 3개 + 매일 1곡 분석 시 +1개 선물'}
                       </div>
                       <button
                         type="button"

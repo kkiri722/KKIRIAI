@@ -128,8 +128,9 @@ from billing import (
 _DEEP_COACH_GUARD = SupabaseShellGuard()
 _DEEP_COACH_SHELL_COST = 3
 _COVER_SHELL_COST = 10
-_TITLE_SHELL_COST = 3
-_MASTER_FULL_SHELL_COST = 5
+_TITLE_SHELL_COST = 5
+_MASTER_MP3_SHELL_COST = 3
+_MASTER_WAV_SHELL_COST = 5
 _MASTER_CONCURRENCY_SEM = asyncio.Semaphore(2)
 _MASTER_PREVIEW_LOCK = threading.Lock()
 _MASTER_PREVIEW_IP_LOG: dict[str, list[float]] = {}
@@ -1856,7 +1857,8 @@ async def predict_hit(
     request: Request,
     file: UploadFile = File(...),
     genre: str = Form("auto"),
-    explicit: int = Form(0)
+    explicit: int = Form(0),
+    authorization: str | None = Header(default=None),
 ):
     _check_predict_quota(_get_client_ip(request))
     ensure_monthly_chart_fresh()
@@ -2068,7 +2070,10 @@ async def predict_hit(
             viral_hook=viral_hook,
         )
 
-        return {
+        bearer = _extract_bearer_token(authorization)
+        daily_reward = _DEEP_COACH_GUARD.reward_daily_analysis_shell(bearer) if bearer else None
+
+        res_payload = {
             "status": "success",
             "file_name": file.filename,
             "genre": detected_genre,
@@ -2128,6 +2133,9 @@ async def predict_hit(
             "ai_sound_doctor": feedback_list,
             "doctor_qa_context": doctor_qa_context,
         }
+        if daily_reward is not None:
+            res_payload["daily_analysis_reward"] = daily_reward
+        return res_payload
     except HTTPException:
         raise
     except Exception as e:
@@ -2445,8 +2453,11 @@ async def master_full_endpoint(
     output_format: str = Form("mp3"),
     authorization: str | None = Header(default=None),
 ):
+    fmt_norm = "wav" if str(output_format).strip().lower() == "wav" else "mp3"
+    master_cost = _MASTER_WAV_SHELL_COST if fmt_norm == "wav" else _MASTER_MP3_SHELL_COST
+
     bearer = _extract_bearer_token(authorization)
-    wallet = _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=_MASTER_FULL_SHELL_COST)
+    wallet = _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=master_cost)
     user_id = wallet["user_id"]
 
     _DEEP_COACH_GUARD.check_quota(_get_client_ip(request))
@@ -2455,7 +2466,6 @@ async def master_full_endpoint(
 
     style_norm = style.strip().lower() if style.strip().lower() in _MASTER_STYLES else "balanced"
     inten_norm = intensity.strip().lower() if intensity.strip().lower() in _MASTER_INTENSITIES else "standard"
-    fmt_norm = "wav" if str(output_format).strip().lower() == "wav" else "mp3"
 
     suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
     if suffix not in _ALLOWED_AUDIO_EXTS:
@@ -2488,7 +2498,7 @@ async def master_full_endpoint(
                 fmt_norm,
             )
 
-        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_MASTER_FULL_SHELL_COST)
+        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=master_cost)
         tokens_rem = deduct.get("tokens")
 
         import base64 as _m_b64
@@ -2504,7 +2514,7 @@ async def master_full_endpoint(
         headers = {
             "Content-Disposition": f'attachment; filename="{dl_name_ascii}"; filename*=UTF-8\'\'{dl_name_utf8}',
             "X-KKIRI-Master-Metrics": metrics_b64,
-            "X-KKIRI-Shells-Spent": str(_MASTER_FULL_SHELL_COST),
+            "X-KKIRI-Shells-Spent": str(master_cost),
             "X-KKIRI-Tokens-Remaining": "" if tokens_rem is None else str(tokens_rem),
             "Cache-Control": "no-store",
         }

@@ -881,3 +881,24 @@ class SupabaseShellGuard:
                 detail=f"조개 차감 실패 (보유: {tokens}개)",
             )
         return res
+
+    def reward_daily_analysis_shell(self, bearer_token: str) -> dict[str, Any] | None:
+        """Best-effort daily +1 shell gift after a logged-in user completes a single track analysis."""
+        clean = (bearer_token or "").strip()
+        if not clean or clean.count(".") != 2:
+            return None
+        try:
+            res = self._supabase_request(
+                "/rest/v1/rpc/reward_daily_analysis_shell",
+                bearer_token=clean,
+                method="POST",
+                payload={},
+            )
+            if isinstance(res, dict) and "tokens" in res:
+                return {
+                    "awarded": bool(res.get("awarded", False)),
+                    "tokens": int(res.get("tokens") or 0),
+                }
+        except Exception as exc:
+            print(f"[daily_analysis_reward] skipped: {exc}")
+        return None

@@ -224,3 +224,115 @@ $$;
 
 REVOKE ALL ON FUNCTION public.revoke_purchased_shells(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.revoke_purchased_shells(TEXT, TEXT) TO service_role;
+
+-- 5) 로그인 시 지갑 동기화 전용 RPC (신규 가입 시 웰컴 조개 3개 지급, 일일 +1은 로그인만으로 지급하지 않음)
+CREATE OR REPLACE FUNCTION public.sync_studio_wallet(
+  p_email TEXT DEFAULT NULL,
+  p_display_name TEXT DEFAULT 'Producer',
+  p_provider TEXT DEFAULT 'email'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_email TEXT := LOWER(COALESCE(auth.jwt() ->> 'email', p_email, ''));
+  v_today TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM-DD');
+  v_is_new BOOLEAN := FALSE;
+  v_already BOOLEAN := FALSE;
+  v_tokens INTEGER := 0;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated';
+  END IF;
+
+  SELECT NOT EXISTS (
+    SELECT 1 FROM public.user_wallets WHERE user_id = v_uid
+  ) INTO v_is_new;
+
+  INSERT INTO public.user_wallets (user_id, email, display_name, provider, tokens)
+  VALUES (v_uid, p_email, COALESCE(p_display_name, 'Producer'), COALESCE(p_provider, 'email'), 3)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT COALESCE(tokens, 0) INTO v_tokens
+  FROM public.user_wallets
+  WHERE user_id = v_uid;
+
+  IF v_email = '436dus@gmail.com' AND COALESCE(v_tokens, 0) < 100 THEN
+    UPDATE public.user_wallets
+    SET tokens = 100
+    WHERE user_id = v_uid
+    RETURNING tokens INTO v_tokens;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.attendance_logs
+    WHERE user_id = v_uid AND attend_date = v_today
+  ) INTO v_already;
+
+  RETURN jsonb_build_object(
+    'welcome_bonus', v_is_new,
+    'tokens', COALESCE(v_tokens, 0),
+    'today_analysis_rewarded', v_already
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.sync_studio_wallet(TEXT, TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.sync_studio_wallet(TEXT, TEXT, TEXT) TO authenticated;
+
+-- 6) 일일 1곡 분석 완료 시 끼리 선물 🐚 조개 +1 적립 RPC (KST 하루 1회 제한)
+CREATE OR REPLACE FUNCTION public.reward_daily_analysis_shell()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_today TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM-DD');
+  v_ym TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM');
+  v_already BOOLEAN := FALSE;
+  v_awarded BOOLEAN := FALSE;
+  v_tokens INTEGER := 0;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated';
+  END IF;
+
+  INSERT INTO public.user_wallets (user_id, display_name, provider, tokens)
+  VALUES (v_uid, 'Producer', 'email', 3)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT COALESCE(tokens, 0) INTO v_tokens
+  FROM public.user_wallets
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.attendance_logs
+    WHERE user_id = v_uid AND attend_date = v_today
+  ) INTO v_already;
+
+  IF NOT v_already THEN
+    INSERT INTO public.attendance_logs (user_id, attend_date, year_month)
+    VALUES (v_uid, v_today, v_ym);
+
+    UPDATE public.user_wallets
+    SET tokens = COALESCE(tokens, 0) + 1
+    WHERE user_id = v_uid
+    RETURNING tokens INTO v_tokens;
+    v_awarded := TRUE;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'awarded', v_awarded,
+    'tokens', COALESCE(v_tokens, 0)
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.reward_daily_analysis_shell() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.reward_daily_analysis_shell() TO authenticated;

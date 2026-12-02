@@ -5,7 +5,7 @@ import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '.
 import ShellConfirmModal from './ShellConfirmModal';
 import { localizeVocalMatchEn, localizeFeedbackItemEn } from '../utils/localizeCoachingEn';
 
-const ALBUM_SHELL_COST = 3;
+const ALBUM_SHELL_COST = 5;
 
 const FUN_LOADING_MESSAGES = [
   'KKIRI가 앨범 타이틀을 신중하게 선정하고 있습니다...',
@@ -687,8 +687,8 @@ export default function TitleSelector({
     if (!user) {
       setShellError(
         isEn
-          ? `Sign in to run Album Multi-Track Screening (${ALBUM_SHELL_COST} 🐚 Shells per run · You get +2 Welcome + 1 Daily = 3 Shells on Day 1!).`
-          : `앨범 다중 분석은 로그인 후 이용할 수 있어요. (가입 첫날 웰컴 2개 + 출석 1개 = 바로 ${ALBUM_SHELL_COST}개 적립!)`
+          ? `Sign in to run Album Multi-Track Screening (${ALBUM_SHELL_COST} 🐚 Shells per run · Welcome 3 Shells + 1 daily per track analysis!).`
+          : `앨범 다중 분석은 로그인 후 이용할 수 있어요. (가입 시 웰컴 조개 3개 + 매일 1곡 분석 시 +1개 선물!)`
       );
       onOpenAuth?.();
       return;
@@ -696,8 +696,8 @@ export default function TitleSelector({
     if (Number(shellTokens) < ALBUM_SHELL_COST) {
       setShellError(
         isEn
-          ? `Not enough 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST} · Earn +1 daily on check-in)`
-          : `🐚 조개가 부족해요! (현재 ${shellTokens}개 / 필요 ${ALBUM_SHELL_COST}개 · 매일 출석 시 +1개 적립)`
+          ? `Not enough 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST} · Analyze 1 track daily for +1 Shell)`
+          : `🐚 조개가 부족해요! (현재 ${shellTokens}개 / 필요 ${ALBUM_SHELL_COST}개 · 매일 1곡 분석 시 +1개 선물)`
       );
       onOpenShop?.({
         requiredShells: ALBUM_SHELL_COST,
@@ -1588,13 +1588,15 @@ export default function TitleSelector({
                 </>
               )}
             </span>
-            <span style={{ color: '#a1a1aa', fontSize: '11px' }}>{isEn ? '+1 daily check-in' : '매일 출석 시 +1개'}</span>
+            <span style={{ color: '#a1a1aa', fontSize: '11px' }}>
+              {isEn ? '+1 per daily track analysis' : '매일 1곡 분석 시 +1개 선물'}
+            </span>
           </>
         ) : (
           <span style={{ color: '#fbbf24' }}>
             {isEn
-              ? `Sign in required · Day 1: +2 Welcome + 1 Daily Check-in = 🐚 ${ALBUM_SHELL_COST} ready`
-              : `로그인 후 이용 가능 · 첫날 웰컴 2개 + 출석 1개 = 🐚 ${ALBUM_SHELL_COST}개 바로 적립`}
+              ? `Sign in required · 3 Welcome Shells + 1 daily per track analysis (Cost: 🐚 ${ALBUM_SHELL_COST})`
+              : `로그인 후 이용 가능 · 웰컴 조개 3개 + 매일 1곡 분석 시 +1개 선물 (1회 🐚 ${ALBUM_SHELL_COST}개)`}
           </span>
         )}
       </div>
@@ -1620,7 +1622,7 @@ export default function TitleSelector({
         {!user
           ? (isEn ? `Sign In to Screen Album Tracks (🐚 ${ALBUM_SHELL_COST})` : `로그인 후 타이틀곡 AI 비교 심사 시작 (🐚 조개 ${ALBUM_SHELL_COST}개)`)
           : Number(shellTokens) < ALBUM_SHELL_COST
-            ? (isEn ? `Low 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST}) · Check in daily` : `🐚 조개 부족 (${shellTokens}/${ALBUM_SHELL_COST}개) · 출석으로 모으기`)
+            ? (isEn ? `Low 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST}) · Top up or analyze 1 track` : `🐚 조개 부족 (${shellTokens}/${ALBUM_SHELL_COST}개) · 충전 또는 1곡 분석`)
             : (isEn
                 ? `Run AI Title Screening${files.length > 0 ? ` (${files.length} Tracks)` : ''} · 🐚 ${ALBUM_SHELL_COST}`
                 : `후보 ${files.length > 0 ? `${files.length}곡` : ''} 타이틀곡 AI 비교 심사 시작 (🐚 조개 ${ALBUM_SHELL_COST}개)`)}
