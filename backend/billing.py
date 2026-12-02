@@ -35,35 +35,46 @@ SHELL_PRODUCTS: dict[str, dict[str, Any]] = {
     "kkiri_shells_10": {
         "product_id": "kkiri_shells_10",
         "shells": 10,
-        "name_ko": "조개 10개 팩",
-        "name_en": "10 Shells Pack",
+        "name_ko": "조개 10개",
+        "name_en": "10 Shells",
         "badge": "",
         "fallback_price_krw": 3300,
         "fallback_price_usd": "2.49",
-        "unit_note_ko": "개당 330원 · 가볍게 시작",
-        "unit_note_en": "$0.25 / shell · Starter",
+        "unit_note_ko": "끼리 커피값",
+        "unit_note_en": "KKIRI's Coffee",
     },
     "kkiri_shells_30": {
         "product_id": "kkiri_shells_30",
         "shells": 30,
-        "name_ko": "조개 30개 팩",
-        "name_en": "30 Shells Pack",
+        "name_ko": "조개 30개",
+        "name_en": "30 Shells",
         "badge": "BEST",
         "fallback_price_krw": 8800,
         "fallback_price_usd": "6.99",
-        "unit_note_ko": "개당 293원 · 11% 절약",
-        "unit_note_en": "$0.23 / shell · Save 11%",
+        "unit_note_ko": "끼리 간식값",
+        "unit_note_en": "KKIRI's Snack",
     },
     "kkiri_shells_100": {
         "product_id": "kkiri_shells_100",
         "shells": 100,
-        "name_ko": "조개 100개 팩",
-        "name_en": "100 Shells Pack",
-        "badge": "PRO",
+        "name_ko": "조개 100개",
+        "name_en": "100 Shells",
+        "badge": "",
         "fallback_price_krw": 24900,
         "fallback_price_usd": "18.99",
-        "unit_note_ko": "개당 249원 · 25% 절약",
-        "unit_note_en": "$0.19 / shell · Save 25%",
+        "unit_note_ko": "끼리 밥값",
+        "unit_note_en": "KKIRI's Meal",
+    },
+    "kkiri_shells_300": {
+        "product_id": "kkiri_shells_300",
+        "shells": 300,
+        "name_ko": "조개 300개",
+        "name_en": "300 Shells",
+        "badge": "",
+        "fallback_price_krw": 50000,
+        "fallback_price_usd": "36.99",
+        "unit_note_ko": "끼리 장비값",
+        "unit_note_en": "KKIRI's Studio Gear",
     },
 }
 
@@ -114,6 +125,7 @@ def load_billing_config() -> dict[str, Any]:
         "supabase_service_role_key": _pick("SUPABASE_SERVICE_ROLE_KEY"),
         "google_play_package_name": _pick("GOOGLE_PLAY_PACKAGE_NAME") or "com.kkiriai.app",
         "google_play_sa_json": _pick("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"),
+        "billing_admin_secret": _pick("BILLING_ADMIN_SECRET"),
         "mock_mode": allow_mock_raw == "true",
     }
 
@@ -445,6 +457,12 @@ def credit_shells_atomic(
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"조개 충전 DB 연결 오류: {e}") from e
 
+    if isinstance(res, dict) and res.get("blocked"):
+        raise HTTPException(
+            status_code=403,
+            detail=str(res.get("message") or "부정 환불 이력으로 결제가 제한된 계정입니다. 1:1 고객센터에 문의해 주세요."),
+        )
+
     if not isinstance(res, dict) or not res.get("ok"):
         raise HTTPException(status_code=502, detail="조개 충전 RPC 응답이 올바르지 않습니다.")
 
@@ -532,3 +550,98 @@ def fetch_purchase_history(bearer_token: str, limit: int = 20) -> list[dict[str,
         raise HTTPException(status_code=502, detail=f"충전 내역 조회 연결 오류: {e}") from e
 
     return rows if isinstance(rows, list) else []
+
+
+def revoke_purchase_in_supabase(purchase_token: str, status: str = "refunded") -> dict[str, Any]:
+    """Revoke a refunded/voided purchase in Supabase via service_role RPC revoke_purchased_shells."""
+    cfg = load_billing_config()
+    service_key = cfg["supabase_service_role_key"]
+    if not service_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase 서비스 롤 키가 설정되지 않아 환불 회수를 처리할 수 없습니다.",
+        )
+
+    url = f"{cfg['supabase_url']}/rest/v1/rpc/revoke_purchased_shells"
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "p_purchase_token": (purchase_token or "").strip(),
+        "p_status": status if status in ("refunded", "revoked") else "refunded",
+    }
+    try:
+        _, res = _http_json_request(url, method="POST", headers=headers, payload=payload, timeout=12.0)
+    except urllib.error.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"환불 회수 DB 처리 오류 (HTTP {e.code})") from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"환불 회수 DB 연결 오류: {e}") from e
+
+    return res if isinstance(res, dict) else {"ok": False}
+
+
+def sync_google_play_voided_purchases(max_results: int = 100) -> dict[str, Any]:
+    """Poll Google Play Voided Purchases API and revoke/block any refunded orders in Supabase."""
+    cfg = load_billing_config()
+    if not cfg["google_play_sa_json"] or not cfg["supabase_service_role_key"]:
+        raise HTTPException(
+            status_code=503,
+            detail="Google Play 또는 Supabase 서비스 설정이 완료되지 않았습니다.",
+        )
+
+    access_token = _mint_google_play_access_token(cfg["google_play_sa_json"])
+    pkg = urllib.parse.quote(cfg["google_play_package_name"], safe="")
+    safe_max = max(1, min(int(max_results or 100), 1000))
+    url = f"{_PLAY_API_BASE}/applications/{pkg}/purchases/voidedpurchases?maxResults={safe_max}"
+
+    try:
+        _, raw_resp = _http_json_request(
+            url,
+            method="GET",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=15.0,
+        )
+    except urllib.error.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"Google Play Voided Purchases 조회 오류 (HTTP {e.code})") from e
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Google Play 연결 오류: {e}") from e
+
+    voided_list = raw_resp.get("voidedPurchases") if isinstance(raw_resp, dict) else None
+    if not isinstance(voided_list, list):
+        voided_list = []
+
+    revoked_count = 0
+    unrecovered_total = 0
+    items: list[dict[str, Any]] = []
+
+    for entry in voided_list:
+        if not isinstance(entry, dict):
+            continue
+        token = str(entry.get("purchaseToken") or "").strip()
+        if not token:
+            continue
+        res = revoke_purchase_in_supabase(token, "refunded")
+        if res.get("ok"):
+            revoked_count += 1
+            unrecovered = int(res.get("unrecovered_shells") or 0)
+            unrecovered_total += unrecovered
+            items.append(
+                {
+                    "order_id": entry.get("orderId") or "",
+                    "shells_revoked": int(res.get("shells_revoked") or 0),
+                    "unrecovered_shells": unrecovered,
+                    "billing_blocked": bool(res.get("billing_blocked", False)),
+                }
+            )
+
+    return {
+        "status": "success",
+        "checked": len(voided_list),
+        "revoked_count": revoked_count,
+        "unrecovered_total": unrecovered_total,
+        "items": items,
+    }

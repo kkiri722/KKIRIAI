@@ -1,23 +1,33 @@
 -- =====================================================================
 -- KKIRI AI 조개 인앱 결제(Google Play Billing) Supabase 스키마 & 보안 RPC
--- (Supabase SQL Editor에서 1회 실행)
+-- (전자상거래법 5년 결제 원장 보존 + 부정 환불 차단 포함 · Supabase SQL Editor 1회 실행)
 -- =====================================================================
 
 -- 1) 결제 원장 테이블 (purchase_token UNIQUE로 중복 지급 / 리플레이 공격 원천 차단)
+--    회원 탈퇴 시에도 전자상거래법상 5년 보존 및 부정 환불 재결제 방지를 위해 user_id는 ON DELETE SET NULL
 CREATE TABLE IF NOT EXISTS public.shell_purchases (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
   provider TEXT NOT NULL DEFAULT 'google_play',
   product_id TEXT NOT NULL,
   purchase_token TEXT NOT NULL UNIQUE,
   order_id TEXT,
   shells_granted INTEGER NOT NULL CHECK (shells_granted > 0),
+  unrecovered_shells INTEGER NOT NULL DEFAULT 0,
   price_amount_micros BIGINT,
   currency_code TEXT,
   status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'refunded', 'revoked')),
   raw_receipt JSONB,
+  revoked_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- 기존 테이블 업그레이드 호환
+ALTER TABLE public.shell_purchases ALTER COLUMN user_id DROP NOT NULL;
+ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS unrecovered_shells INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+
+ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS billing_blocked BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_shell_purchases_user_created
   ON public.shell_purchases (user_id, created_at DESC);
@@ -30,7 +40,7 @@ CREATE POLICY "purchases_select_own"
   ON public.shell_purchases FOR SELECT
   USING (auth.uid() = user_id);
 
--- 3) 서버(service_role) 전용 원자적 조개 충전 RPC
+-- 3) 서버(service_role) 전용 원자적 조개 충전 RPC (부정 환불 차단 계정 체크 포함)
 CREATE OR REPLACE FUNCTION public.credit_purchased_shells(
   p_user_id UUID,
   p_provider TEXT,
@@ -50,6 +60,7 @@ AS $$
 DECLARE
   v_purchase_id UUID;
   v_tokens INTEGER := 0;
+  v_blocked BOOLEAN := FALSE;
   v_clean_token TEXT := BTRIM(COALESCE(p_purchase_token, ''));
 BEGIN
   IF p_user_id IS NULL THEN
@@ -66,6 +77,22 @@ BEGIN
   INSERT INTO public.user_wallets (user_id, display_name, provider, tokens)
   VALUES (p_user_id, 'Producer', COALESCE(NULLIF(BTRIM(p_provider), ''), 'google_play'), 0)
   ON CONFLICT (user_id) DO NOTHING;
+
+  -- 지갑 행 잠금 후 부정 환불 제한 여부 확인
+  SELECT COALESCE(tokens, 0), COALESCE(billing_blocked, FALSE)
+  INTO v_tokens, v_blocked
+  FROM public.user_wallets
+  WHERE user_id = p_user_id
+  FOR UPDATE;
+
+  IF v_blocked THEN
+    RETURN jsonb_build_object(
+      'ok', FALSE,
+      'blocked', TRUE,
+      'tokens', COALESCE(v_tokens, 0),
+      'message', '부정 환불 이력으로 결제가 제한된 계정입니다. 1:1 고객센터에 문의해 주세요.'
+    );
+  END IF;
 
   -- 동일 purchase_token 중복 지급 방지 (원자적 멱등 처리)
   INSERT INTO public.shell_purchases (
@@ -96,10 +123,6 @@ BEGIN
   RETURNING id INTO v_purchase_id;
 
   IF v_purchase_id IS NULL THEN
-    SELECT COALESCE(tokens, 0) INTO v_tokens
-    FROM public.user_wallets
-    WHERE user_id = p_user_id;
-
     RETURN jsonb_build_object(
       'ok', TRUE,
       'already_credited', TRUE,
@@ -129,7 +152,7 @@ GRANT EXECUTE ON FUNCTION public.credit_purchased_shells(
   UUID, TEXT, TEXT, TEXT, TEXT, INTEGER, BIGINT, TEXT, JSONB
 ) TO service_role;
 
--- 4) 서버(service_role) 전용 환불/취소 조개 회수 RPC
+-- 4) 서버(service_role) 전용 환불/취소 조개 회수 및 사용 후 환불(미회수분) 자동 차단 RPC
 CREATE OR REPLACE FUNCTION public.revoke_purchased_shells(
   p_purchase_token TEXT,
   p_status TEXT DEFAULT 'revoked'
@@ -141,7 +164,10 @@ SET search_path = public
 AS $$
 DECLARE
   v_row public.shell_purchases%ROWTYPE;
+  v_current_tokens INTEGER := 0;
   v_tokens INTEGER := 0;
+  v_unrecovered INTEGER := 0;
+  v_blocked BOOLEAN := FALSE;
   v_clean_token TEXT := BTRIM(COALESCE(p_purchase_token, ''));
   v_target_status TEXT := CASE WHEN p_status IN ('refunded', 'revoked') THEN p_status ELSE 'revoked' END;
 BEGIN
@@ -160,19 +186,37 @@ BEGIN
     RETURN jsonb_build_object('ok', FALSE, 'message', 'No completed purchase found for token');
   END IF;
 
-  UPDATE public.shell_purchases
-  SET status = v_target_status
-  WHERE id = v_row.id;
+  IF v_row.user_id IS NOT NULL THEN
+    SELECT COALESCE(tokens, 0), COALESCE(billing_blocked, FALSE)
+    INTO v_current_tokens, v_blocked
+    FROM public.user_wallets
+    WHERE user_id = v_row.user_id
+    FOR UPDATE;
 
-  UPDATE public.user_wallets
-  SET tokens = GREATEST(0, COALESCE(tokens, 0) - v_row.shells_granted)
-  WHERE user_id = v_row.user_id
-  RETURNING tokens INTO v_tokens;
+    IF FOUND THEN
+      v_unrecovered := GREATEST(0, v_row.shells_granted - v_current_tokens);
+      UPDATE public.user_wallets
+      SET
+        tokens = GREATEST(0, v_current_tokens - v_row.shells_granted),
+        billing_blocked = (COALESCE(billing_blocked, FALSE) OR v_unrecovered > 0)
+      WHERE user_id = v_row.user_id
+      RETURNING tokens, billing_blocked INTO v_tokens, v_blocked;
+    END IF;
+  END IF;
+
+  UPDATE public.shell_purchases
+  SET
+    status = v_target_status,
+    unrecovered_shells = v_unrecovered,
+    revoked_at = NOW()
+  WHERE id = v_row.id;
 
   RETURN jsonb_build_object(
     'ok', TRUE,
     'status', v_target_status,
     'shells_revoked', v_row.shells_granted,
+    'unrecovered_shells', v_unrecovered,
+    'billing_blocked', COALESCE(v_blocked, FALSE),
     'tokens', COALESCE(v_tokens, 0)
   );
 END;

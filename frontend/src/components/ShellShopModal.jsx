@@ -37,6 +37,7 @@ export default function ShellShopModal({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyItems, setHistoryItems] = useState([]);
+  const [agreedPolicy, setAgreedPolicy] = useState(false);
 
   const refreshCatalog = useCallback(async () => {
     setCatalogState((prev) => ({ ...prev, loading: true }));
@@ -54,6 +55,7 @@ export default function ShellShopModal({
   useEffect(() => {
     if (!isOpen) return;
     setStatusMsg(null);
+    setAgreedPolicy(false);
     refreshCatalog();
   }, [isOpen, refreshCatalog]);
 
@@ -92,7 +94,7 @@ export default function ShellShopModal({
       setStatusMsg({
         type: 'info',
         text: isEn
-          ? 'Google Play checkout works inside the KKIRI AI Android app. You can preview packs here on web.'
+          ? 'Google Play checkout works inside the KKIRI AI Android app. You can preview options here on web.'
           : 'Google Play 인앱 결제는 KKIRI AI 안드로이드 앱에서 바로 진행할 수 있어요. (현재 웹 미리보기 모드)',
       });
       return;
@@ -103,6 +105,15 @@ export default function ShellShopModal({
         text: isEn
           ? 'In-app billing is currently being connected to Google Play Store. Please check back shortly.'
           : '스토어 결제 연동 준비 중입니다. Play Console 상품 등록 완료 후 바로 오픈됩니다.',
+      });
+      return;
+    }
+    if (!agreedPolicy) {
+      setStatusMsg({
+        type: 'info',
+        text: isEn
+          ? 'Please agree to the Terms & Refund Policy checkbox below before checkout.'
+          : '결제 전 아래 약관 및 환불규정 동의 체크박스를 먼저 선택해 주세요.',
       });
       return;
     }
@@ -386,7 +397,7 @@ export default function ShellShopModal({
                 onClick={() => setSelectedSku(pack.product_id)}
                 style={{
                   borderRadius: '14px',
-                  padding: '12px 13px',
+                  padding: '10px 13px',
                   cursor: 'pointer',
                   background: isSelected
                     ? 'linear-gradient(135deg, rgba(30, 215, 96, 0.15), rgba(16, 185, 129, 0.06))'
@@ -493,7 +504,49 @@ export default function ShellShopModal({
           </div>
         ) : null}
 
-        {/* Primary CTA for selected pack + Utility actions */}
+        {/* Pre-checkout Refund Policy Consent */}
+        {user && (
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '8px',
+              padding: '9px 11px',
+              borderRadius: '10px',
+              background: 'rgba(255, 255, 255, 0.03)',
+              border: agreedPolicy
+                ? '1px solid rgba(30, 215, 96, 0.45)'
+                : '1px solid rgba(255, 255, 255, 0.09)',
+              fontSize: '11.5px',
+              color: '#d4d4d8',
+              lineHeight: 1.45,
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={agreedPolicy}
+              onChange={(e) => setAgreedPolicy(e.target.checked)}
+              style={{ marginTop: '2px', accentColor: '#1ed760', width: '15px', height: '15px', flexShrink: 0 }}
+            />
+            <span>
+              {isEn
+                ? 'I agree to the Terms & Refund Policy (non-refundable once spent; minor consent notice). '
+                : '유료 조개 구매 조건 및 환불 규정(사용 개시 시 청약철회 제한·미성년자 결제 안내)에 동의합니다. '}
+              <a
+                href="/terms.html"
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                style={{ color: '#1ed760', fontWeight: 800, textDecoration: 'underline' }}
+              >
+                {isEn ? '[Terms]' : '[약관·환불규정]'}
+              </a>
+            </span>
+          </label>
+        )}
+
+        {/* Primary CTA for selected option + Utility actions */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '2px' }}>
           {!user ? (
             <button
@@ -648,10 +701,25 @@ export default function ShellShopModal({
         )}
 
         {/* Policy Footer */}
-        <div style={{ fontSize: '10.5px', color: '#71717a', lineHeight: 1.45, textAlign: 'center' }}>
-          {isEn
-            ? 'Purchases are processed securely via Google Play Billing. Unused shells remain in your account; refunds follow Google Play policy.'
-            : '모든 인앱 결제는 Google Play 결제 시스템을 통해 안전하게 처리되며, 미사용 조개는 계정에 영구 보관되고 환불은 Google Play 정책을 따릅니다.'}
+        <div style={{ fontSize: '10.5px', color: '#71717a', lineHeight: 1.5, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          <div>
+            {isEn
+              ? 'Processed via Google Play Billing · Unused paid Shells refundable within 7 days; restricted once spent.'
+              : 'Google Play 인앱 결제 처리 · 미사용 유료 조개는 7일 내 전액 환불 가능하며 사용 개시 시 환불이 제한됩니다.'}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#a1a1aa', textDecoration: 'none' }}>
+              {isEn ? 'Terms & Refunds' : '이용약관·환불규정'}
+            </a>
+            <span>·</span>
+            <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#a1a1aa', textDecoration: 'none' }}>
+              {isEn ? 'Privacy Policy' : '개인정보처리방침'}
+            </a>
+            <span>·</span>
+            <a href="https://open.kakao.com/me/kkiriai" target="_blank" rel="noreferrer" style={{ color: '#1ed760', textDecoration: 'none' }}>
+              {isEn ? '1:1 Refund Support' : '1:1 환불·결제 문의'}
+            </a>
+          </div>
         </div>
       </div>
     </div>

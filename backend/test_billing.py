@@ -22,10 +22,18 @@ class BillingTests(unittest.TestCase):
 
         self.assertEqual(payload["status"], "success")
         products = {p["product_id"]: p for p in payload["products"]}
-        self.assertEqual(set(products.keys()), {"kkiri_shells_10", "kkiri_shells_30", "kkiri_shells_100"})
+        self.assertEqual(
+            set(products.keys()),
+            {"kkiri_shells_10", "kkiri_shells_30", "kkiri_shells_100", "kkiri_shells_300"},
+        )
         self.assertEqual(products["kkiri_shells_10"]["shells"], 10)
         self.assertEqual(products["kkiri_shells_30"]["shells"], 30)
         self.assertEqual(products["kkiri_shells_100"]["shells"], 100)
+        self.assertEqual(products["kkiri_shells_300"]["shells"], 300)
+        self.assertEqual(products["kkiri_shells_10"]["badge"], "")
+        self.assertEqual(products["kkiri_shells_30"]["badge"], "BEST")
+        self.assertEqual(products["kkiri_shells_100"]["badge"], "")
+        self.assertEqual(products["kkiri_shells_300"]["badge"], "")
 
     def test_unknown_sku_rejected_with_400(self):
         with patch.object(billing, "verify_supabase_user", return_value={"user_id": "u-1", "email": "a@b.com"}):
@@ -150,6 +158,70 @@ class BillingTests(unittest.TestCase):
         self.assertTrue(res["already_credited"])
         self.assertEqual(res["shells_added"], 0)
         self.assertEqual(res["tokens_remaining"], 35)
+
+    def test_blocked_account_raises_403(self):
+        cfg = {
+            "supabase_url": "https://example.supabase.co",
+            "supabase_anon_key": "anon",
+            "supabase_service_role_key": "srv",
+            "google_play_package_name": "com.kkiriai.app",
+            "google_play_sa_json": "",
+            "billing_admin_secret": "",
+            "mock_mode": False,
+        }
+        with (
+            patch.object(billing, "load_billing_config", return_value=cfg),
+            patch.object(
+                billing,
+                "_http_json_request",
+                return_value=(200, {"ok": False, "blocked": True, "message": "결제 제한 계정"}),
+            ),
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                billing.credit_shells_atomic(
+                    user_id="user-blocked",
+                    product_id="kkiri_shells_10",
+                    purchase_token="tok-blocked",
+                    order_id="GPA.BLK",
+                    shells=10,
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_sync_voided_purchases_revokes_and_counts(self):
+        cfg = {
+            "supabase_url": "https://example.supabase.co",
+            "supabase_anon_key": "anon",
+            "supabase_service_role_key": "srv",
+            "google_play_package_name": "com.kkiriai.app",
+            "google_play_sa_json": '{"client_email":"x@y.iam.gserviceaccount.com","private_key":"k"}',
+            "billing_admin_secret": "sec",
+            "mock_mode": False,
+        }
+        voided_payload = {
+            "voidedPurchases": [
+                {"purchaseToken": "void-tok-1", "orderId": "GPA.V1"},
+                {"purchaseToken": "void-tok-2", "orderId": "GPA.V2"},
+            ]
+        }
+        revoke_side_effects = [
+            {"ok": True, "shells_revoked": 10, "unrecovered_shells": 0, "billing_blocked": False},
+            {"ok": True, "shells_revoked": 30, "unrecovered_shells": 20, "billing_blocked": True},
+        ]
+        with (
+            patch.object(billing, "load_billing_config", return_value=cfg),
+            patch.object(billing, "_mint_google_play_access_token", return_value="ya29.test"),
+            patch.object(billing, "_http_json_request", return_value=(200, voided_payload)),
+            patch.object(billing, "revoke_purchase_in_supabase", side_effect=revoke_side_effects) as mock_revoke,
+        ):
+            res = billing.sync_google_play_voided_purchases(max_results=50)
+
+        self.assertEqual(res["status"], "success")
+        self.assertEqual(res["checked"], 2)
+        self.assertEqual(res["revoked_count"], 2)
+        self.assertEqual(res["unrecovered_total"], 20)
+        self.assertEqual(mock_revoke.call_count, 2)
+        mock_revoke.assert_any_call("void-tok-1", "refunded")
+        mock_revoke.assert_any_call("void-tok-2", "refunded")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import os
 import sys
+import hmac
 import json
 import asyncio
 import tempfile
@@ -119,6 +120,8 @@ from mastering_engine import (
 from billing import (
     fetch_purchase_history as _fetch_billing_history,
     get_catalog_payload as _get_billing_catalog,
+    load_billing_config as _load_billing_config,
+    sync_google_play_voided_purchases as _sync_voided_purchases,
     verify_and_credit_google_play_purchase as _verify_and_credit_google_play,
 )
 
@@ -2179,6 +2182,21 @@ async def get_billing_history(
     bearer = _extract_bearer_token(authorization)
     items = _fetch_billing_history(bearer_token=bearer, limit=limit)
     return {"status": "success", "items": items}
+
+
+@app.post("/api/billing/google-play/sync-voided")
+async def sync_google_play_voided_endpoint(
+    max_results: int = 100,
+    x_kkiri_admin_secret: str | None = Header(default=None, alias="X-KKIRI-Admin-Secret"),
+):
+    cfg = _load_billing_config()
+    expected = str(cfg.get("billing_admin_secret") or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="BILLING_ADMIN_SECRET is not configured")
+    provided = (x_kkiri_admin_secret or "").strip()
+    if not provided or not hmac.compare_digest(expected, provided):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return _sync_voided_purchases(max_results=max_results)
 
 
 @app.post("/api/verify-title-shells")
