@@ -487,73 +487,84 @@ body {
 }
 
 .hero-verdict-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 160px;
-  gap: 16px;
-  align-items: stretch;
-  padding: 18px;
-  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 16px;
+  border-radius: 15px;
   background: linear-gradient(135deg, rgba(30, 215, 96, 0.11), rgba(139, 92, 246, 0.08));
   border: 1px solid rgba(30, 215, 96, 0.3);
 }
 
-@media (max-width: 560px) {
-  .hero-verdict-card {
-    grid-template-columns: 1fr;
-  }
+.verdict-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.verdict-title-col {
+  min-width: 0;
+  flex: 1;
+}
+
+.verdict-title-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .verdict-top-bar {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 5px;
+  margin-bottom: 5px;
 }
 
 .tier-pill {
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 800;
 }
 
 .mini-tier-prob-chips {
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.45);
   border: 1px solid var(--border-glass);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   color: #1ed760;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .verdict-headline {
   font-size: 20px;
-  font-weight: 850;
-  margin-bottom: 4px;
+  font-weight: 900;
+  letter-spacing: -0.3px;
+  margin-bottom: 0;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.verdict-desc {
-  color: #d4d4d8;
-  font-size: 12.5px;
-  line-height: 1.45;
-  margin-bottom: 12px;
-}
-
 .dual-brain-breakdown-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .brain-score-card {
   border-radius: 10px;
-  padding: 9px 11px;
+  padding: 8px 11px;
 }
 .brain-score-card.blue {
   background: rgba(56, 189, 248, 0.08);
@@ -568,15 +579,15 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 11.5px;
-  margin-bottom: 6px;
+  font-size: 11px;
+  margin-bottom: 4px;
 }
 
 .brain-card-sub {
   display: block;
-  font-size: 10.5px;
+  font-size: 10px;
   color: #a1a1aa;
-  margin-top: 5px;
+  margin-top: 4px;
 }
 
 .bar-track {
@@ -590,6 +601,55 @@ body {
   height: 100%;
   border-radius: 999px;
   transition: width 0.6s ease;
+}
+
+.verdict-score-cluster {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  padding-left: 16px;
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  text-align: right;
+}
+
+.verdict-score-eyebrow {
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.9px;
+  color: #1ed760;
+  margin-bottom: 2px;
+}
+
+.verdict-score-value-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px;
+  line-height: 1;
+}
+
+.verdict-score-num {
+  font-size: 34px;
+  font-weight: 950;
+  letter-spacing: -1.4px;
+  color: #ffffff;
+  text-shadow: 0 0 20px rgba(30, 215, 96, 0.32);
+}
+
+.verdict-score-unit {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #86efac;
+}
+
+.verdict-score-global {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #a1a1aa;
+  margin-top: 3px;
+  white-space: nowrap;
 }
 
 .gauge-box {
@@ -776,7 +836,7 @@ body {
 }
 
 .timeline-mini-item {
-  padding: 9px 6px;
+  padding: 6px 6px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-glass);
@@ -787,7 +847,7 @@ body {
   background: rgba(18, 18, 24, 0.9);
   border: 1px solid rgba(30, 215, 96, 0.28);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: 10px 12px;
 }
 
 .eng-spec-toggle-btn {
@@ -2551,11 +2611,11 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  margin-bottom: 12px;
-  border-radius: 12px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.035);
   border: 1px dashed rgba(56, 189, 248, 0.38);
 }

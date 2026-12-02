@@ -249,6 +249,7 @@ export default function SingleAnalyzer({
   onUpdateHistory = null,
   onOpenMyPageTracks = null,
   onOpenMasterWithTrack = null,
+  onTrackAnalyzed = null,
   pendingTrackAction = null,
   onConsumePendingTrackAction = null,
   viewStep: externalViewStep = null,
@@ -438,7 +439,7 @@ export default function SingleAnalyzer({
         barWidth: 3,
         barGap: 2,
         barRadius: 3,
-        height: 52,
+        height: 40,
         normalize: true,
       });
 
@@ -793,6 +794,11 @@ export default function SingleAnalyzer({
         setCurrentEntryId(savedId);
         if (file instanceof File) {
           rememberSessionAudioFile(savedId, data.file_name || file.name, file);
+          onTrackAnalyzed?.({
+            file,
+            highlightOffset: data.highlight_offset ?? null,
+            fileName: data.file_name || file.name,
+          });
         }
         const pinnedId = pinnedCompareIdRef.current;
         if (pinnedId && String(pinnedId) !== String(savedId)) {
@@ -1956,8 +1962,8 @@ export default function SingleAnalyzer({
         if (!growth) {
           return (
             <div className="growth-manual-bar">
-              <span style={{ fontSize: '12px', fontWeight: 800, color: '#bae6fd' }}>
-                {isEn ? '📈 Compare against a previous demo?' : '📈 이전에 분석한 곡과 점수를 비교해 볼까요?'}
+              <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#bae6fd', whiteSpace: 'nowrap' }}>
+                {isEn ? '📈 Compare' : '📈 이전 곡 비교'}
               </span>
               <select
                 className="growth-compare-select"
@@ -1966,7 +1972,7 @@ export default function SingleAnalyzer({
                 aria-label={isEn ? 'Select previous track to compare' : '비교할 이전 분석 곡 선택'}
               >
                 <option value="none">
-                  {isEn ? 'Select previous track...' : '비교할 이전 곡 선택 ▾'}
+                  {isEn ? 'Select previous track...' : '이전 곡 선택 ▾'}
                 </option>
                 {otherHistoryItems.map((item) => (
                   <option key={item.id} value={String(item.id)}>
@@ -2071,140 +2077,104 @@ export default function SingleAnalyzer({
         );
       })()}
 
-      {/* 1. 올인원 듀얼 브레인 판정 카드 */}
+      {/* 1. 컴팩트 듀얼 브레인 판정 카드 */}
       <div className="hero-verdict-card">
-        <div style={{ minWidth: 0 }}>
-          <div className="verdict-top-bar">
-            <span
-              className="tier-pill"
-              style={{
-                backgroundColor: `${tierTheme.color}22`,
-                color: tierTheme.color,
-                border: `1px solid ${tierTheme.color}55`,
-              }}
-            >
-              {tierTheme.badge}
-            </span>
-
-            <span className="mini-tier-prob-chips">
-              {isEn
-                ? `AI Genre: ${detectedGenreStr} (${genreConf}%)`
-                : `AI 감지 장르: ${detectedGenreStr} (${genreConf}%)`}
-            </span>
+        <div className="verdict-header-row">
+          <div className="verdict-title-col">
+            <div className="verdict-title-inline">
+              <div className="verdict-headline" title={result.file_name}>
+                {result.file_name}
+              </div>
+              <span className="mini-tier-prob-chips">{detectedGenreStr}</span>
+            </div>
           </div>
 
-          <div className="verdict-headline" title={result.file_name}>
-            {result.file_name}
+          <div className="verdict-score-cluster" title={isEn ? 'Genre Hit Score' : '장르 내 히트 스코어'}>
+            <span className="verdict-score-eyebrow">HIT SCORE</span>
+            <div className="verdict-score-value-row">
+              <span className="verdict-score-num">{hitProbPercent}</span>
+              <span className="verdict-score-unit">{isEn ? '/100' : '점'}</span>
+            </div>
+            <span className="verdict-score-global">
+              {isEn ? `Global ${globalScorePercent}` : `글로벌 ${globalScorePercent}점`}
+            </span>
           </div>
-          <p className="verdict-desc">{tierTheme.comment}</p>
+        </div>
 
-          {(() => {
-            const leftScore = result.dual_scores?.engine_a_score ?? result.engine_a_score ?? result.dual_brain?.left_brain_ml?.score ?? hitProbPercent;
-            const rightScore = result.dual_scores?.engine_b_score ?? result.engine_b_score ?? result.dual_brain?.right_brain_dl?.score ?? 72;
-            const feat = result.extracted_features || {};
-            const studioMeter = result.studio_metering || feat.studio_metering || null;
-            const tempoVal = Math.round(feat.tempo ?? 120);
-            const grooveVal = Math.round((feat.danceability ?? 0.65) * 100);
-            const energyVal = Math.round((feat.energy ?? 0.65) * 100);
-            const loudVal = Number(feat.loudness ?? -8.5).toFixed(1);
-            const firstChorusSec = studioMeter?.structure_analysis?.first_chorus_sec;
-            const intLufs = studioMeter?.loudness_standard?.integrated_lufs;
-            const tpVal = studioMeter?.true_peak?.true_peak_dbtp;
+        {(() => {
+          const leftScore = result.dual_scores?.engine_a_score ?? result.engine_a_score ?? result.dual_brain?.left_brain_ml?.score ?? hitProbPercent;
+          const rightScore = result.dual_scores?.engine_b_score ?? result.engine_b_score ?? result.dual_brain?.right_brain_dl?.score ?? 72;
+          const feat = result.extracted_features || {};
+          const studioMeter = result.studio_metering || feat.studio_metering || null;
+          const tempoVal = Math.round(feat.tempo ?? 120);
+          const grooveVal = Math.round((feat.danceability ?? 0.65) * 100);
+          const energyVal = Math.round((feat.energy ?? 0.65) * 100);
+          const loudVal = Number(feat.loudness ?? -8.5).toFixed(1);
+          const firstChorusSec = studioMeter?.structure_analysis?.first_chorus_sec;
+          const intLufs = studioMeter?.loudness_standard?.integrated_lufs;
+          const tpVal = studioMeter?.true_peak?.true_peak_dbtp;
 
-            return (
-              <div className="dual-brain-breakdown-grid">
-                <div className="brain-score-card blue">
-                  <div className="brain-card-head">
-                    <span style={{ color: '#38bdf8', fontWeight: 800 }}>
-                      {isEn ? 'Composition & Structure (55%)' : '작곡·편곡 구조 (55%)'}
-                    </span>
-                    <strong style={{ color: '#fff', fontSize: '14px' }}>
-                      {isEn ? `${leftScore} pts` : `${leftScore}점`}
-                    </strong>
-                  </div>
-                  <div className="bar-track" style={{ height: '5px', marginBottom: '5px' }}>
-                    <div className="bar-fill" style={{ width: `${leftScore}%`, background: '#38bdf8' }} />
-                  </div>
-                  <div className="brain-card-sub">
-                    {firstChorusSec !== undefined && firstChorusSec !== null
-                      ? (isEn
-                          ? `${tempoVal} BPM · 1st Hook ${formatTime(Math.round(firstChorusSec))} · Groove ${grooveVal}%`
-                          : `${tempoVal} BPM · 첫 후렴 ${formatTime(Math.round(firstChorusSec))} · 그루브 ${grooveVal}%`)
-                      : (isEn
-                          ? `${tempoVal} BPM · Groove ${grooveVal}% · Global ${globalScorePercent}`
-                          : `${tempoVal} BPM · 그루브 ${grooveVal}% · 글로벌 ${globalScorePercent}점`)}
-                  </div>
+          return (
+            <div className="dual-brain-breakdown-grid">
+              <div className="brain-score-card blue">
+                <div className="brain-card-head">
+                  <span style={{ color: '#38bdf8', fontWeight: 800 }}>
+                    {isEn ? 'Composition (55%)' : '작곡·편곡 (55%)'}
+                  </span>
+                  <strong style={{ color: '#fff', fontSize: '13.5px' }}>
+                    {isEn ? `${leftScore} pts` : `${leftScore}점`}
+                  </strong>
                 </div>
-
-                <div className="brain-score-card purple">
-                  <div className="brain-card-head">
-                    <span style={{ color: '#c084fc', fontWeight: 800 }}>
-                      {isEn ? 'Mixing & Sound Quality (45%)' : '믹싱·사운드 완성도 (45%)'}
-                    </span>
-                    <strong style={{ color: '#fff', fontSize: '14px' }}>
-                      {isEn ? `${rightScore} pts` : `${rightScore}점`}
-                    </strong>
-                  </div>
-                  <div className="bar-track" style={{ height: '5px', marginBottom: '5px' }}>
-                    <div className="bar-fill" style={{ width: `${rightScore}%`, background: '#a855f7' }} />
-                  </div>
-                  <div className="brain-card-sub" style={{ color: '#d8b4fe' }}>
-                    {intLufs !== undefined && intLufs !== null && tpVal !== undefined && tpVal !== null
-                      ? `${Number(intLufs).toFixed(1)} LUFS · True Peak ${Number(tpVal) > 0 ? '+' : ''}${Number(tpVal).toFixed(1)} dBTP`
-                      : (isEn
-                          ? `Loudness ${loudVal}dB · Energy ${energyVal}%`
-                          : `음압 ${loudVal}dB · 트랙 에너지 ${energyVal}%`)}
-                  </div>
+                <div className="bar-track" style={{ height: '4px', marginBottom: '4px' }}>
+                  <div className="bar-fill" style={{ width: `${leftScore}%`, background: '#38bdf8' }} />
+                </div>
+                <div className="brain-card-sub">
+                  {firstChorusSec !== undefined && firstChorusSec !== null
+                    ? (isEn
+                        ? `${tempoVal} BPM · 1st Hook ${formatTime(Math.round(firstChorusSec))} · Groove ${grooveVal}%`
+                        : `${tempoVal} BPM · 첫 후렴 ${formatTime(Math.round(firstChorusSec))} · 그루브 ${grooveVal}%`)
+                    : (isEn
+                        ? `${tempoVal} BPM · Groove ${grooveVal}% · Global ${globalScorePercent}`
+                        : `${tempoVal} BPM · 그루브 ${grooveVal}% · 글로벌 ${globalScorePercent}점`)}
                 </div>
               </div>
-            );
-          })()}
-        </div>
 
-        {/* SVG 원형 게이지 */}
-        <div className="gauge-box">
-          <svg width="124" height="124" viewBox="0 0 160 160">
-            <circle cx="80" cy="80" r="64" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="12" />
-            <circle
-              cx="80"
-              cy="80"
-              r="64"
-              fill="none"
-              stroke="#1ed760"
-              strokeWidth="12"
-              strokeLinecap="round"
-              strokeDasharray={2 * Math.PI * 64}
-              strokeDashoffset={2 * Math.PI * 64 * (1 - hitProbPercent / 100)}
-              transform="rotate(-90 80 80)"
-              style={{ transition: 'stroke-dashoffset 0.8s ease-out' }}
-            />
-            <text x="80" y="75" textAnchor="middle" fill="#fff" fontSize="28" fontWeight="900">
-              {isEn ? hitProbPercent : `${hitProbPercent}점`}
-            </text>
-            <text x="80" y="97" textAnchor="middle" fill="#1ed760" fontSize="10.5" fontWeight="800">
-              GENRE HIT SCORE
-            </text>
-          </svg>
-          <div style={{ fontSize: '10.5px', color: '#a1a1aa', marginTop: '4px' }}>
-            {isEn ? 'Global Percentile:' : '글로벌 기준:'}{' '}
-            <strong style={{ color: '#fff' }}>
-              {isEn ? `${globalScorePercent} pts` : `${globalScorePercent}점`}
-            </strong>
-          </div>
-        </div>
+              <div className="brain-score-card purple">
+                <div className="brain-card-head">
+                  <span style={{ color: '#c084fc', fontWeight: 800 }}>
+                    {isEn ? 'Sound Quality (45%)' : '사운드 완성도 (45%)'}
+                  </span>
+                  <strong style={{ color: '#fff', fontSize: '13.5px' }}>
+                    {isEn ? `${rightScore} pts` : `${rightScore}점`}
+                  </strong>
+                </div>
+                <div className="bar-track" style={{ height: '4px', marginBottom: '4px' }}>
+                  <div className="bar-fill" style={{ width: `${rightScore}%`, background: '#a855f7' }} />
+                </div>
+                <div className="brain-card-sub" style={{ color: '#d8b4fe' }}>
+                  {intLufs !== undefined && intLufs !== null && tpVal !== undefined && tpVal !== null
+                    ? `${Number(intLufs).toFixed(1)} LUFS · True Peak ${Number(tpVal) > 0 ? '+' : ''}${Number(tpVal).toFixed(1)} dBTP`
+                    : (isEn
+                        ? `Loudness ${loudVal}dB · Energy ${energyVal}%`
+                        : `음압 ${loudVal}dB · 트랙 에너지 ${energyVal}%`)}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* 2. 스튜디오 파형 & 15초 바이럴 클립 & 4구간 타임라인 카드 */}
       {(audioUrl || result?.viral_hook || result?.timeline) && (
         <div className="waveform-player-card">
           {audioUrl ? (
-            <div style={{ marginBottom: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+            <div style={{ marginBottom: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
                 <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#1ed760' }}>STUDIO WAVEFORM PLAYER</span>
                 <span style={{ fontSize: '11.5px', color: '#a1a1aa' }}>{currentTime} / {duration}</span>
               </div>
               <div ref={waveformRef} className="waveform-container" />
-              <button type="button" className="analyze-btn" style={{ marginTop: '8px', marginBottom: 0, padding: '9px', fontSize: '12px' }} onClick={togglePlay}>
+              <button type="button" className="analyze-btn" style={{ marginTop: '6px', marginBottom: 0, padding: '7px 10px', fontSize: '12px' }} onClick={togglePlay}>
                 {isPlaying
                   ? (isEn ? '⏸ Pause' : '⏸ 일시정지 (Pause)')
                   : (isEn ? '▶ Play Waveform & Highlight' : '▶ 파형 재생 및 하이라이트 들어보기')}
@@ -2251,9 +2221,9 @@ export default function SingleAnalyzer({
             <div
               onClick={() => (audioUrl ? seekToSecond(result.viral_hook.start_sec) : (!isBuiltInSample && reattachFileInputRef.current?.click()))}
               style={{
-                padding: '10px 12px', borderRadius: '10px', marginBottom: '10px',
+                padding: '7px 11px', borderRadius: '10px', marginBottom: '8px',
                 background: 'rgba(139, 92, 246, 0.14)', border: '1px solid rgba(139, 92, 246, 0.4)',
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px',
                 cursor: audioUrl || !isBuiltInSample ? 'pointer' : 'default',
               }}
             >
@@ -2281,11 +2251,11 @@ export default function SingleAnalyzer({
                 </div>
               </div>
               {audioUrl ? (
-                <span style={{ fontSize: '11.5px', color: '#1ed760', fontWeight: 800 }}>
+                <span style={{ fontSize: '11.5px', color: '#1ed760', fontWeight: 800, whiteSpace: 'nowrap', flexShrink: 0 }}>
                   {isEn ? '▶ Jump' : '▶ 구간 점프'}
                 </span>
               ) : !isBuiltInSample ? (
-                <span style={{ fontSize: '11.5px', color: '#c4b5fd', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: '11.5px', color: '#c4b5fd', fontWeight: 800, whiteSpace: 'nowrap', flexShrink: 0 }}>
                   {isEn ? '📎 Link Audio' : '📎 원음 연결'}
                 </span>
               ) : null}
@@ -2294,7 +2264,7 @@ export default function SingleAnalyzer({
 
           {result?.timeline && (
             <div>
-              <div style={{ fontSize: '11.5px', color: '#a1a1aa', fontWeight: 700, marginBottom: '6px' }}>
+              <div style={{ fontSize: '11.5px', color: '#a1a1aa', fontWeight: 700, marginBottom: '4px' }}>
                 {audioUrl
                   ? (isEn
                       ? 'Full-Track 4-Section Energy Timeline · Click to Jump'
