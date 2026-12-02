@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { supabase } from '../supabaseClient';
 import { API_BASE_URL, GENRE_LIST, GENRE_LIST_EN, getKeyName } from './SingleAnalyzer';
 import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '../utils/predictCache';
 import ShellConfirmModal from './ShellConfirmModal';
@@ -260,8 +261,8 @@ const SAMPLE_ALBUM_TRACKS = [
 
 // 곡 하나에 대해 4가지 전략별 점수 및 세부 지표를 계산하는 함수
 function evaluateTrackForStrategies(track) {
-  const genreScore = Number(track.dual_scores?.genre_score ?? track.dual_brain?.final_hit_score ?? 70);
-  const globalScore = Number(track.dual_scores?.global_score ?? genreScore);
+  const genreScore = Number(track.dual_scores?.title_genre_score ?? track.dual_scores?.genre_score ?? track.dual_brain?.final_hit_score ?? 70);
+  const globalScore = Number(track.dual_scores?.title_global_score ?? track.dual_scores?.global_score ?? genreScore);
   const dlScore = Number(track.dual_brain?.right_brain_dl?.score ?? 72);
   const trendBonus = Number(track.dual_scores?.trend_bonus ?? 0);
   const viralScore = Number(track.viral_hook?.viral_score ?? 75);
@@ -598,6 +599,7 @@ export default function TitleSelector({
   user = null,
   shellTokens = 0,
   onConsumeShells,
+  onSyncShellTokens = null,
   onOpenAuth,
 }) {
   const isEn = lang === 'en';
@@ -711,6 +713,22 @@ export default function TitleSelector({
     const collected = [];
 
     try {
+      const { data: sessionData } = supabase ? await supabase.auth.getSession() : { data: null };
+      const accessToken = sessionData?.session?.access_token || '';
+      if (!accessToken) {
+        onOpenAuth?.();
+        throw new Error(isEn ? 'Session expired. Please sign in again.' : '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
+      }
+
+      const verifyRes = await fetch(`${API_BASE_URL}/api/verify-title-shells`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (verifyRes.status === 401 || verifyRes.status === 402) {
+        const vData = await verifyRes.json().catch(() => ({}));
+        throw new Error(vData?.detail || (isEn ? 'Shell verification failed.' : '조개 잔액 검증에 실패했습니다.'));
+      }
+
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
         setProgressIdx(i + 1);
@@ -739,9 +757,24 @@ export default function TitleSelector({
           throw new Error(data?.detail || `${f.name} analysis failed`);
         }
       }
-      const spent = await onConsumeShells?.(ALBUM_SHELL_COST);
-      if (spent === false) {
-        throw new Error(isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.');
+
+      const consumeRes = await fetch(`${API_BASE_URL}/api/consume-title-shells`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (consumeRes.ok) {
+        const cData = await consumeRes.json().catch(() => ({}));
+        if (cData.tokens_remaining !== undefined && cData.tokens_remaining !== null) {
+          onSyncShellTokens?.(cData.tokens_remaining);
+        }
+      } else if (consumeRes.status === 404) {
+        const spent = await onConsumeShells?.(ALBUM_SHELL_COST);
+        if (spent === false) {
+          throw new Error(isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.');
+        }
+      } else {
+        const cData = await consumeRes.json().catch(() => ({}));
+        throw new Error(cData?.detail || (isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.'));
       }
       setRawResults(collected);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -793,7 +826,9 @@ export default function TitleSelector({
     const currentLeader =
       rawResults.length > 0
         ? [...rawResults].sort(
-            (a, b) => (b.dual_scores?.genre_score ?? 0) - (a.dual_scores?.genre_score ?? 0)
+            (a, b) =>
+              (b.dual_scores?.title_genre_score ?? b.dual_scores?.genre_score ?? 0) -
+              (a.dual_scores?.title_genre_score ?? a.dual_scores?.genre_score ?? 0)
           )[0]
         : null;
 
@@ -896,7 +931,7 @@ export default function TitleSelector({
             >
               <strong>{isEn ? 'Current Front-Runner:' : '현재 잠정 1위 선두:'}</strong>{' '}
               <span style={{ color: '#1ed760', fontWeight: 800 }}>{currentLeader.file_name}</span>{' '}
-              ({currentLeader.dual_scores?.genre_score}{isEn ? ' pts' : '점'})
+              ({currentLeader.dual_scores?.title_genre_score ?? currentLeader.dual_scores?.genre_score}{isEn ? ' pts' : '점'})
             </div>
           )}
 
@@ -933,8 +968,8 @@ export default function TitleSelector({
                     </span>
                     <strong style={{ color: '#1ed760', flexShrink: 0 }}>
                       {isEn
-                        ? `Genre ${r.dual_scores?.genre_score} · Global ${r.dual_scores?.global_score}`
-                        : `장르 ${r.dual_scores?.genre_score}점 · 글로벌 ${r.dual_scores?.global_score}점`}
+                        ? `Genre ${r.dual_scores?.title_genre_score ?? r.dual_scores?.genre_score} · Global ${r.dual_scores?.title_global_score ?? r.dual_scores?.global_score}`
+                        : `장르 ${r.dual_scores?.title_genre_score ?? r.dual_scores?.genre_score}점 · 글로벌 ${r.dual_scores?.title_global_score ?? r.dual_scores?.global_score}점`}
                     </strong>
                   </div>
                 ))}
@@ -958,8 +993,8 @@ export default function TitleSelector({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
           <span className="lounge-step-tag" style={{ margin: 0 }}>
             {isEn
-              ? `A&R TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED`
-              : `A&R TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료`}
+              ? `A&R TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED (75:25 Commercial-First)`
+              : `A&R TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료 (75:25 상업성 우선)`}
           </span>
           <button
             type="button"

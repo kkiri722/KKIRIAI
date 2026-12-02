@@ -1,8 +1,13 @@
 import { useState, useRef, useEffect } from 'react';
-import WaveSurfer from 'wavesurfer.js';
-import QRCode from 'qrcode';
 import { supabase } from '../supabaseClient';
-import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '../utils/predictCache';
+import ShellConfirmModal from './ShellConfirmModal';
+import {
+  makePredictCacheKey,
+  getCachedPrediction,
+  setCachedPrediction,
+  rememberSessionAudioFile,
+  getSessionAudioFile,
+} from '../utils/predictCache';
 import {
   HISTORY_STORAGE_KEY,
   MAX_HISTORY_ITEMS,
@@ -14,11 +19,32 @@ import {
 import {
   localizeFeedbackItemEn,
   localizeVocalMatchEn,
-  localizeRefSpecsEn,
 } from '../utils/localizeCoachingEn';
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
+
+const COACH_DAW_OPTIONS = [
+  { id: 'universal', ko: '범용 DSP', en: 'Universal', hint: 'Parametric EQ / Compressor / Limiter' },
+  { id: 'logic', ko: 'Logic Pro', en: 'Logic Pro', hint: 'Channel EQ · Compressor · Adaptive Limiter' },
+  { id: 'ableton', ko: 'Ableton', en: 'Ableton', hint: 'EQ Eight · Glue Comp · Utility · Limiter' },
+  { id: 'fl', ko: 'FL Studio', en: 'FL Studio', hint: 'Parametric EQ 2 · Fruity Limiter · Maximus' },
+  { id: 'cubase', ko: 'Cubase', en: 'Cubase', hint: 'Frequency 2 · VintageComp · Maximizer' },
+  { id: 'free', ko: '무료 플러그인', en: 'Free Plugins', hint: 'TDR Nova · OTT · LoudMax · Supermassive' },
+];
+
+function resolveCoachDawKnob(rx, dawKey, isEn) {
+  const base = String(rx?.plugin_and_knob || '').trim();
+  if (!dawKey || dawKey === 'universal') return base;
+  const variant = rx?.daw_plugins?.[dawKey];
+  if (typeof variant === 'string' && variant.trim()) {
+    return variant.trim();
+  }
+  const opt = COACH_DAW_OPTIONS.find((o) => o.id === dawKey);
+  if (!opt) return base;
+  const label = isEn ? opt.en : opt.ko;
+  return `[${label} · ${opt.hint}] ${base}`;
+}
 
 export const GENRE_LIST = [
   { value: 'auto', label: '✨ AI 자동 장르 감지 (추천)' },
@@ -191,506 +217,46 @@ function AudioDNAProfileBars({ features, lang = 'ko' }) {
   );
 }
 
-const DAW_OPTIONS = [
-  { id: 'logic', label: 'Logic Pro' },
-  { id: 'cubase', label: 'Cubase' },
-  { id: 'ableton', label: 'Ableton' },
-  { id: 'fl', label: 'FL Studio' },
-  { id: 'free', label: '무료 플러그인' },
-];
-
-const DAW_OPTIONS_EN = [
-  { id: 'logic', label: 'Logic Pro' },
-  { id: 'cubase', label: 'Cubase' },
-  { id: 'ableton', label: 'Ableton' },
-  { id: 'fl', label: 'FL Studio' },
-  { id: 'free', label: 'Free Plugins' },
-];
-
-const DAW_PRESETS = {
-  logic: {
-    name: 'Logic Pro',
-    eq: 'Channel EQ (Linear Phase) — 32Hz HPF(24dB/oct), 220Hz -2.2dB (Q 1.8), 3.2kHz +1.8dB',
-    comp: 'Compressor (Studio VCA) — Ratio 3:1, Attack 12ms, Release 60ms, GR -2.5~-3.5dB',
-    limiter: 'Adaptive Limiter — True Peak -1.0dBTP, Out Ceiling -1.0dB, Lookahead 20ms',
-    space: 'ChromaVerb (Vocal Plate) — Decay 1.3s, Pre-delay 28ms, Wet 14%',
-  },
-  cubase: {
-    name: 'Cubase',
-    eq: 'Frequency 2 (Dynamic EQ) — 30Hz Cut, 180~260Hz Dynamic -2.5dB, 4kHz +1.5dB',
-    comp: 'Tube Compressor / VintageCompressor — Ratio 3.5:1, Attack 15ms, Auto Release',
-    limiter: 'Limiter / Maximizer — Modern Mode, Optimize +3~4dB, Output -1.0dBTP',
-    space: 'REVerence / RoomWorks SE — Mix 12~16%, Pre-delay 25ms, High Cut 6.5kHz',
-  },
-  ableton: {
-    name: 'Ableton Live',
-    eq: 'EQ Eight (M/S Mode) — Side 95Hz HPF, Mid 240Hz -2.0dB, Air 10kHz +1.5dB',
-    comp: 'Glue Compressor — Ratio 4:1, Attack 10ms, Release 0.1s(Auto), Soft Clip ON',
-    limiter: 'Limiter — Gain 부스트로 타겟 LUFS 확보, Ceiling -1.0dB, Lookahead 3ms',
-    space: 'Hybrid Reverb / Echo — Pre-delay 24ms, Decay 1.2s, Low Cut 300Hz',
-  },
-  fl: {
-    name: 'FL Studio',
-    eq: 'Fruity Parametric EQ 2 — 32Hz Steep 8 Cut, 210Hz -2.5dB, 3.5kHz +2.0dB',
-    comp: 'Maximus / Fruity Limiter — Comp Ratio 3.2:1, Attack 10ms, Release 75ms',
-    limiter: 'Maximus Master Band — Ceiling -1.0dB, Saturation 2~4%로 음압 보강',
-    space: 'Fruity Reeverb 2 — Low Cut 350Hz, High Cut 6kHz, Wet 15%, Decay 1.4s',
-  },
-  free: {
-    name: '무료 플러그인',
-    eq: 'TDR Nova (무료) — 32Hz HPF, 200Hz Dynamic Band -2.5dB, 3.5kHz +1.5dB',
-    comp: 'Klanghelm MJUC jr. / OTT (무료) — Depth 12~18%, GR -3dB 내외',
-    limiter: 'LoudMax (무료) — Threshold 하향으로 음압 확보, Output -1.0dB, ISP ON',
-    space: 'Valhalla Supermassive (무료) — Mix 10~14%, Delay 25ms, Feedback 20%',
-  },
-};
-
-const DAW_PRESETS_EN = {
-  logic: DAW_PRESETS.logic,
-  cubase: DAW_PRESETS.cubase,
-  ableton: {
-    name: 'Ableton Live',
-    eq: DAW_PRESETS.ableton.eq,
-    comp: DAW_PRESETS.ableton.comp,
-    limiter: 'Limiter — Push Gain to target LUFS, Ceiling -1.0dB, Lookahead 3ms',
-    space: DAW_PRESETS.ableton.space,
-  },
-  fl: {
-    name: 'FL Studio',
-    eq: DAW_PRESETS.fl.eq,
-    comp: DAW_PRESETS.fl.comp,
-    limiter: 'Maximus Master Band — Ceiling -1.0dB, 2~4% Saturation for punch',
-    space: DAW_PRESETS.fl.space,
-  },
-  free: {
-    name: 'Free Plugins',
-    eq: 'TDR Nova (Free) — 32Hz HPF, 200Hz Dynamic Band -2.5dB, 3.5kHz +1.5dB',
-    comp: 'Klanghelm MJUC jr. / OTT (Free) — Depth 12~18%, ~3dB GR',
-    limiter: 'LoudMax (Free) — Lower Threshold for commercial LUFS, Output -1.0dB, ISP ON',
-    space: 'Valhalla Supermassive (Free) — Mix 10~14%, Delay 25ms, Feedback 20%',
-  },
-};
-
-function buildKkiriCoachNode(nodeId, result, dawId, lang = 'ko') {
+function buildDoctorSummaryLines(result, lang = 'ko') {
   const isEn = lang === 'en';
-  const dawMap = isEn ? DAW_PRESETS_EN : DAW_PRESETS;
-  const daw = dawMap[dawId] || dawMap.logic;
-  const qa = result?.doctor_qa_context || {};
-  const feat = result?.extracted_features || {};
-  const sp = feat?.spectral_profile || {};
-  const ref = result?.similar_tracks?.[0];
-  const rawFeedbackList = Array.isArray(result?.feedback) ? result.feedback.slice(0, 3) : [];
-  const feedbackList = isEn
-    ? rawFeedbackList.map((item) => localizeFeedbackItemEn(item, result, dawId))
-    : rawFeedbackList;
-  const topFb = feedbackList[0];
-  const viral = result?.viral_hook;
-  const vocal = isEn ? localizeVocalMatchEn(result?.vocal_match, result) : result?.vocal_match;
+  const rawList = Array.isArray(result?.feedback) ? result.feedback : [];
+  const improvements = rawList.filter((item) => item && item.status !== 'good').slice(0, 3);
 
-  const finalScore = Number(
-    result?.dual_brain?.final_hit_score ?? result?.dual_scores?.genre_score ?? 0
-  ).toFixed(1);
-  const engineA = Number(
-    result?.engine_a_score ?? result?.dual_brain?.left_brain_ml?.score ?? 0
-  ).toFixed(1);
-  const engineB = Number(
-    result?.engine_b_score ?? result?.dual_brain?.right_brain_dl?.score ?? 0
-  ).toFixed(1);
-  const loudness = Number(feat?.loudness ?? -8.5).toFixed(1);
-  const tempo = Math.round(feat?.tempo ?? 120);
-  const groove = Math.round((feat?.danceability ?? 0.65) * 100);
-  const energy = Math.round((feat?.energy ?? 0.65) * 100);
-
-  const refTitle = ref ? `${ref.title} (${ref.artist})` : (isEn ? 'Top Chart Reference' : '차트 상위권 레퍼런스');
-  const refSpecs = isEn
-    ? localizeRefSpecsEn(ref)
-    : (ref?.ref_specs || '음압 -6.5dB · 그루브 74% 이상');
-  const viralLabel = viral?.label || (isEn ? '15s Highlight' : '하이라이트 15초');
-  const viralScore = viral?.viral_score ?? 80;
-
-  const subPct = Number(sp.sub_pct ?? 15).toFixed(1);
-  const lowMudPct = Number(sp.low_mud_pct ?? 20).toFixed(1);
-  const presPct = Number(sp.presence_pct ?? 26).toFixed(1);
-  const airPct = Number(sp.air_pct ?? 13).toFixed(1);
-
-  const urgentGain = topFb?.expected_gain || '+4.5%p';
-  const urgentTitle = topFb?.category || (isEn ? 'Loudness & 5-Band Balance Optimization' : '음압 & 5-Band 밸런스 최적화');
-  const urgentSummary = isEn
-    ? (topFb?.ar_summary || 'Clean up low-end mud and boost master loudness toward commercial chart targets.')
-    : (qa.urgent_summary || topFb?.ar_summary || topFb?.text || '상업 차트 기준선에 맞춰 저역 정리와 마스터 음압 보강이 필요합니다.');
-
-  const matchedDefects = Array.isArray(qa?.matched_defects) ? qa.matched_defects : [];
-
-  const getStatusMeta = (item) => {
+  return improvements.map((rawItem, idx) => {
+    const item = isEn ? localizeFeedbackItemEn(rawItem, result) : rawItem;
     const isCritical = item?.status === 'critical';
     const isWarning = item?.status === 'warning';
-    const isTip = item?.status === 'tip';
     return {
-      badgeCol: isCritical ? '#f87171' : isWarning ? '#fbbf24' : isTip ? '#38bdf8' : '#1ed760',
-      statusLabel: isEn
-        ? (isCritical ? 'CRITICAL' : isWarning ? 'FIX' : isTip ? 'TIP' : 'STRONG')
-        : (isCritical ? '긴급' : isWarning ? '보완' : isTip ? '팁' : '강점'),
-    };
-  };
-
-  const diagChoices = feedbackList.map((item, idx) => {
-    const meta = getStatusMeta(item);
-    return {
-      id: `feedback_${idx}`,
-      label: item.category || (isEn ? `Diagnostic ${idx + 1}` : `진단 ${idx + 1}`),
-      badge: meta.statusLabel,
-      badgeCol: meta.badgeCol,
-      gain: item.expected_gain || '+4.5%p',
+      id: item.module_id || `imp_${idx}`,
+      status: item.status || 'tip',
+      badgeCol: isCritical ? '#f87171' : isWarning ? '#fbbf24' : '#38bdf8',
+      badge: isEn
+        ? (isCritical ? 'CRITICAL' : isWarning ? 'FIX' : 'TIP')
+        : (isCritical ? '긴급' : isWarning ? '보완' : '제안'),
+      line: String(item.category || '').trim() || (isEn ? `Mix improvement #${idx + 1}` : `사운드 개선 포인트 ${idx + 1}`),
+      gain: item.expected_gain || '',
+      delta: item.delta_badge || '',
+      summary: item.ar_summary || item.text || '',
+      action: isEn
+        ? (item.steps?.[0] || item.daw_line || '')
+        : (item.pro_prescription?.step1 || ''),
     };
   });
+}
 
-  const extraChoices = isEn
-    ? [
-        { id: 'daw_preset', label: `→ ${daw.name} Full Mix & Master Chain` },
-        { id: 'ref_compare', label: `→ Compare vs. Closest Hit (${ref?.title || 'Chart Ref'})` },
-        { id: 'viral_hook', label: `→ Maximize 15s Viral Hook (${viralLabel})` },
-      ]
-    : [
-        { id: 'daw_preset', label: `→ ${daw.name} 전체 믹스·마스터 체인` },
-        { id: 'ref_compare', label: `→ 가장 근접한 히트곡(${ref?.title || '차트곡'})과 비교` },
-        { id: 'viral_hook', label: `→ 15초 숏폼(${viralLabel}) 임팩트 키우기` },
-      ];
-
-  const rootChoices = extraChoices;
-
-  if (String(nodeId).startsWith('feedback_')) {
-    const fbIdx = Number(String(nodeId).replace('feedback_', '')) || 0;
-    const item = feedbackList[fbIdx] || topFb;
-    if (item) {
-      const meta = getStatusMeta(item);
-      const matchedMod = matchedDefects.find((m) => m.module_id === item.module_id);
-      const dawSpecificLine = isEn ? item.daw_line : matchedMod?.daw_presets?.[dawId];
-      const prescriptionLines = isEn
-        ? (item.steps || []).map((v) => `• ${v}`)
-        : (item.pro_prescription ? Object.values(item.pro_prescription).map((v) => `• ${v}`) : []);
-      const points = [
-        ...(dawSpecificLine
-          ? [`• ${daw.name} ${isEn ? 'Prescription' : '맞춤 처방'}: ${dawSpecificLine}`]
-          : []),
-        ...prescriptionLines,
-      ];
-      const otherDiags = diagChoices
-        .filter((d) => d.id !== nodeId)
-        .map((d) => ({ id: d.id, label: `• [${d.badge}] ${d.label}` }));
-
-      return {
-        userQuestion: isEn
-          ? `[${meta.statusLabel}] ${item.category} — Give me ${daw.name} settings!`
-          : `[${meta.statusLabel}] ${item.category} — ${daw.name} 맞춤 코칭 알려줘!`,
-        heading: `[${meta.statusLabel}] ${item.category} (${item.expected_gain || '+4.5%p'})`,
-        summary:
-          item.ar_summary ||
-          item.text ||
-          (isEn
-            ? 'Custom diagnostic tailored to your track physical audio measurements.'
-            : '내 곡의 측정 스펙에 기반한 맞춤 진단 결과입니다.'),
-        points:
-          points.length > 0
-            ? points
-            : [`• ${daw.name} ${isEn ? 'Recommended EQ' : '추천 세팅'}: ${daw.eq}`],
-        choices: [
-          ...otherDiags,
-          {
-            id: 'daw_preset',
-            label: isEn ? `→ View Full ${daw.name} Chain` : `→ ${daw.name} 전체 체인 보기`,
-          },
-        ].slice(0, 3),
-      };
-    }
-  }
-
-  switch (nodeId) {
-    case 'mixing_urgent':
-      return isEn
-        ? {
-            userQuestion: 'What is the #1 priority loudness & balance fix right now?',
-            heading: `#1 Priority Fix: ${urgentTitle} (${urgentGain})`,
-            summary: urgentSummary,
-            points: [
-              `• Measured Specs: ${loudness} dBFS · ${tempo} BPM · Groove ${groove}% · Energy ${energy}%`,
-              `• Spectrum Check: Low-Mud (68~280Hz) ${lowMudPct}% / Presence (1.2~4.8kHz) ${presPct}%`,
-              `• ${daw.name} Move: ${daw.eq}`,
-            ],
-            choices: [
-              { id: 'eq_low', label: '→ Sub & Low-Mud Cleanup EQ' },
-              { id: 'eq_presence', label: '→ Vocal Presence Clarity Boost' },
-              { id: 'daw_preset', label: `→ Full ${daw.name} Chain Settings` },
-            ],
-          }
-        : {
-            userQuestion: '지금 가장 시급한 음압·밸런스 처방은 무엇인가요?',
-            heading: `1순위 처방: ${urgentTitle} (${urgentGain})`,
-            summary: urgentSummary,
-            points: [
-              `• 현재 측정 스펙: 평균 음압 ${loudness} dBFS · 템포 ${tempo} BPM · 그루브 ${groove}% · 에너지 ${energy}%`,
-              `• 주파수 핵심 체크: Low-Mud(68~280Hz) ${lowMudPct}% / Presence(1.2~4.8kHz) ${presPct}%`,
-              `• ${daw.name} 추천 조치: ${daw.eq}`,
-            ],
-            choices: [
-              { id: 'eq_low', label: '→ Sub · Low-Mud 저역대 컷 세팅' },
-              { id: 'eq_presence', label: '→ 보컬 · Presence 선명도 부스트' },
-              { id: 'daw_preset', label: `→ ${daw.name} 전체 체인 세팅 보기` },
-            ],
-          };
-
-    case 'daw_preset':
-      return isEn
-        ? {
-            userQuestion: `Give me plug-and-play plugin settings for ${daw.name}.`,
-            heading: `${daw.name} 48kHz Custom Mix & Master Chain`,
-            summary: `Tailored to your track's loudness (${loudness}dB) and energy (${energy}%) using ${daw.name} stock/accessible tools.`,
-            points: [
-              `1. EQ Cleanup: ${daw.eq}`,
-              `2. Compression: ${daw.comp}`,
-              `3. Limiter: ${daw.limiter}`,
-              `4. Ambience: ${daw.space}`,
-            ],
-            choices: [
-              { id: 'master_limiter', label: '→ Master Limiter / -1.0dBTP Headroom' },
-              { id: 'eq_low', label: '→ 200Hz Mud Removal EQ Curve' },
-              { id: 'ref_compare', label: '→ Compare Against Closest Chart Hit' },
-            ],
-          }
-        : {
-            userQuestion: `${daw.name}에서 바로 적용할 수 있는 플러그인·노브 세팅을 알려줘!`,
-            heading: `${daw.name} 48kHz 맞춤 믹스·마스터 체인`,
-            summary: `현재 곡의 음압(${loudness}dB)과 에너지(${energy}%)를 기준으로 ${daw.name} 기본/추천 플러그인 체인을 구성했습니다.`,
-            points: [
-              `1. EQ 정리: ${daw.eq}`,
-              `2. 컴프레서: ${daw.comp}`,
-              `3. 리미터: ${daw.limiter}`,
-              `4. 공간감: ${daw.space}`,
-            ],
-            choices: [
-              { id: 'master_limiter', label: '→ 마스터 리미터 / -1.0dBTP 세팅' },
-              { id: 'eq_low', label: '→ 200Hz 먹먹함 제거 EQ 수치' },
-              { id: 'ref_compare', label: '→ 가장 근접한 히트곡과 스펙 비교' },
-            ],
-          };
-
-    case 'ref_compare':
-      return isEn
-        ? {
-            userQuestion: `How does my track compare to closest hit (${refTitle})?`,
-            heading: `Closest Hit Benchmark · ${refTitle}`,
-            summary: `Your track (Score ${finalScore} · Songcraft ${engineA} / Mix ${engineB}) matches ${ref?.similarity ?? 82}% sonically with [${refTitle}].`,
-            points: [
-              `• Reference Target: ${refSpecs}`,
-              `• Your Measurements: ${tempo} BPM · ${loudness}dB · Energy ${energy}% · Groove ${groove}%`,
-              `• ${topFb?.delta_badge ? `Spec Delta: ${topFb.delta_badge}` : 'Matching chorus stereo width and master LUFS to the reference will boost chart competitiveness.'}`,
-            ],
-            choices: [
-              { id: 'mixing_urgent', label: '→ Quickest Way to Close Spec Gaps' },
-              { id: 'vocal_directing', label: '→ Recommended Vocal Tone & Directing' },
-              { id: 'viral_hook', label: '→ 15s Short-Form Viral Hook Strategy' },
-            ],
-          }
-        : {
-            userQuestion: `내 곡과 가장 근접한 히트곡(${refTitle})과의 차이점은?`,
-            heading: `가장 근접한 히트곡 비교 · ${refTitle}`,
-            summary: `여러분의 곡(종합 ${finalScore}점 · 곡 구조 ${engineA} / 사운드 ${engineB})과 유사도 ${ref?.similarity ?? 82}%로 가장 근접한 히트곡 [${refTitle}]의 경우를 비교했습니다.`,
-            points: [
-              `• 근접 히트곡 기준: ${refSpecs}`,
-              `• 내 곡 측정 스펙: ${tempo} BPM · 음압 ${loudness}dB · 에너지 ${energy}% · 그루브 ${groove}%`,
-              `• ${topFb?.delta_badge ? `스펙 차이: ${topFb.delta_badge}` : '음압과 코러스 구간 스테레오 폭을 근접 히트곡 수준으로 맞추면 차트인 포텐셜이 상승합니다.'}`,
-            ],
-            choices: [
-              { id: 'mixing_urgent', label: '→ 부족한 스펙 빠르게 메꾸는 법' },
-              { id: 'vocal_directing', label: '→ 어울리는 보컬 톤 & 디렉팅' },
-              { id: 'viral_hook', label: '→ 15초 바이럴 구간 공략법' },
-            ],
-          };
-
-    case 'viral_hook':
-      return isEn
-        ? {
-            userQuestion: `How do I maximize impact for the 15s viral hook (${viralLabel})?`,
-            heading: `15s Viral Hook (${viralLabel}) · ${viralScore}% Retention Plan`,
-            summary: `Short-form algorithms reward immediate impact in the first 1–2 seconds. Adding a half-beat drum mute right before ${viralLabel} noticeably lifts loop retention.`,
-            points: [
-              `• Pre-Hook Drop Tension: Insert a 1-beat drum cut or reverse swell right before the hook lands.`,
-              `• Stereo Width Contrast: Widen chorus synth doubles so the hook hits louder perceptually.`,
-              `• ${daw.name} Space Tip: ${daw.space}`,
-            ],
-            choices: [
-              { id: 'daw_preset', label: `→ Apply ${daw.name} FX Chain` },
-              { id: 'vocal_directing', label: '→ Vocal Doubling & Tone Shaping' },
-              { id: 'master_limiter', label: '→ Dial in Streaming & Shorts Loudness' },
-            ],
-          }
-        : {
-            userQuestion: `15초 숏폼/바이럴 훅(${viralLabel}) 임팩트를 어떻게 극대화할까요?`,
-            heading: `15초 바이럴 훅(${viralLabel}) · 타율 ${viralScore}% 극대화 전략`,
-            summary: `SNS 숏폼 알고리즘은 첫 1~2초의 음압 임팩트와 보컬 각인도가 핵심입니다. ${viralLabel} 진입 직전 0.5박자 브레이크를 주면 체류 시간이 크게 늘어납니다.`,
-            points: [
-              `• 진입부 대비: 훅 직전 1박자 드럼 뮤트 또는 리버스 심벌로 귀를 집중시키세요.`,
-              `• 스테레오 확장: 코러스 신스/더블링 트랙을 좌우로 넓혀 훅의 체감 음압을 키워주세요.`,
-              `• ${daw.name} 공간 팁: ${daw.space}`,
-            ],
-            choices: [
-              { id: 'daw_preset', label: `→ ${daw.name} 이펙팅 체인 적용하기` },
-              { id: 'vocal_directing', label: '→ 보컬 더블링 & 톤 메이킹' },
-              { id: 'master_limiter', label: '→ 숏폼 타겟 음압 맞추기' },
-            ],
-          };
-
-    case 'eq_low':
-      return isEn
-        ? {
-            userQuestion: 'How should I clean up Sub & Low-Mud buildup?',
-            heading: `Low-End Cleanup (Sub ${subPct}% · Low-Mud ${lowMudPct}%)`,
-            summary: `Cleaning sub-rumble and low-mid mud unlocks 1.5–2dB of extra master headroom without distortion.`,
-            points: [
-              `• Sub Roll-Off: Apply a 24dB/oct HPF around 30–32Hz on non-sub buses.`,
-              `• De-Mud Pocket: Attenuate 180–260Hz dynamically by -2 to -3dB to clear room for snare & vocals.`,
-              `• ${daw.name} Setting: ${daw.eq}`,
-            ],
-            choices: [
-              { id: 'eq_presence', label: '→ Boost Presence (1.2~4.8kHz) Clarity' },
-              { id: 'master_limiter', label: '→ Master Limiter Headroom Guide' },
-              { id: 'daw_preset', label: `→ Full ${daw.name} Chain` },
-            ],
-          }
-        : {
-            userQuestion: 'Sub와 Low-Mud 저역대 뭉침을 깔끔하게 정리하려면?',
-            heading: `저역대(Sub ${subPct}% · Low-Mud ${lowMudPct}%) 클린업 처방`,
-            summary: `저역이 정리되면 전체 음압을 1.5~2dB 더 키워도 찌그러지지 않는 단단한 헤드룸이 확보됩니다.`,
-            points: [
-              `• Sub 컷: 30~32Hz 이하 초저역은 24dB/oct 하이패스 필터로 제거하세요.`,
-              `• Mud 정리: 180~260Hz 대역을 다이나믹 EQ로 -2~-3dB 눌러 보컬/스네어 공간을 확보하세요.`,
-              `• ${daw.name} 세팅: ${daw.eq}`,
-            ],
-            choices: [
-              { id: 'eq_presence', label: '→ Presence(1.2~4.8kHz) 선명도 보강' },
-              { id: 'master_limiter', label: '→ 마스터 리미터 음압 확보법' },
-              { id: 'daw_preset', label: `→ ${daw.name} 전체 체인 보기` },
-            ],
-          };
-
-    case 'eq_presence':
-      return isEn
-        ? {
-            userQuestion: 'How do I bring out vocal and lead Presence clarity?',
-            heading: `Presence (${presPct}%) & Air (${airPct}%) Edge Boost`,
-            summary: `Chart releases preserve 2.5–4.5kHz midrange articulation and smooth 10kHz+ air so vocals cut cleanly on phone speakers.`,
-            points: [
-              `• Presence Pocket: Gentle wide-Q boost of +1.5 to +2.0dB around 3.2kHz.`,
-              `• Top-End Air: +1.2dB high shelf at 10–12kHz paired with a de-esser at 6–7kHz.`,
-              `• ${daw.name} Comp: ${daw.comp}`,
-            ],
-            choices: [
-              { id: 'vocal_directing', label: '→ Vocal Tone & Artist Reference' },
-              { id: 'master_limiter', label: '→ Final Master Loudness Setup' },
-              { id: 'ref_compare', label: '→ Re-check Closest Chart Hit' },
-            ],
-          }
-        : {
-            userQuestion: '보컬과 메인 악기의 Presence 선명도를 어떻게 살리나요?',
-            heading: `Presence(${presPct}%) & Air(${airPct}%) 엣지 부스팅`,
-            summary: `상업 차트 음원은 2.5~4.5kHz 존재감과 10kHz 이상 에어감이 살아있어 스마트폰 스피커에서도 보컬이 선명하게 뚫고 나옵니다.`,
-            points: [
-              `• Presence 부스트: 3.2kHz 부근을 넓은 Q값으로 +1.5~2.0dB 올려 보컬 어택을 살리세요.`,
-              `• Air 광택감: 10~12kHz 하이 쉘프를 +1.2dB 추가하되, 치찰음(6~7kHz)은 디에서로 제어하세요.`,
-              `• ${daw.name} 컴프: ${daw.comp}`,
-            ],
-            choices: [
-              { id: 'vocal_directing', label: '→ 추천 보컬 톤 & 레퍼런스 아티스트' },
-              { id: 'master_limiter', label: '→ 최종 마스터 음압 세팅' },
-              { id: 'ref_compare', label: '→ 근접 히트곡과 다시 비교' },
-            ],
-          };
-
-    case 'master_limiter':
-      return isEn
-        ? {
-            userQuestion: 'What are the streaming master limiter & -1.0dBTP settings?',
-            heading: 'Master Limiter & -1.0dBTP Streaming Compliance',
-            summary: `Your track currently measures ${loudness} dBFS. Aim to hit chart loudness cleanly while keeping transient punch intact.`,
-            points: [
-              `• True Peak Guard: Lock Out Ceiling at -1.0dBTP to prevent lossy codec clipping on Spotify/Apple Music.`,
-              `• Two-Stage Control: Shave 2dB peaks on a mix-bus compressor before the final limiter.`,
-              `• ${daw.name} Limiter: ${daw.limiter}`,
-            ],
-            choices: [
-              { id: 'eq_low', label: '→ Low-End Cleanup for Extra Headroom' },
-              { id: 'daw_preset', label: `→ View Full ${daw.name} Chain` },
-              { id: 'viral_hook', label: '→ 15s Viral Hook Strategy' },
-            ],
-          }
-        : {
-            userQuestion: '스트리밍 차트 기준 마스터 리미터 & LUFS 세팅은?',
-            heading: `마스터 리미터 & -1.0dBTP 스트리밍 방어 세팅`,
-            summary: `현재 곡 음압은 ${loudness} dBFS입니다. 과도한 리미팅으로 펀치감을 잃지 않으면서도 차트 평균 음압을 확보하는 것이 핵심입니다.`,
-            points: [
-              `• True Peak 방어: 출력 Ceiling을 반드시 -1.0dBTP로 고정해 MP3/AAC 변환 시 클리핑을 방지하세요.`,
-              `• 2단 리미팅: 컴프레서로 피크를 2dB만 다듬은 뒤 리미터를 걸면 훨씬 자연스럽게 커집니다.`,
-              `• ${daw.name} 리미터: ${daw.limiter}`,
-            ],
-            choices: [
-              { id: 'eq_low', label: '→ 헤드룸 늘리는 저역 컷 세팅' },
-              { id: 'daw_preset', label: `→ ${daw.name} 풀 체인 다시 보기` },
-              { id: 'viral_hook', label: '→ 15초 숏폼 임팩트 전략' },
-            ],
-          };
-
-    case 'vocal_directing':
-      return isEn
-        ? {
-            userQuestion: 'What vocal tone and directing style fits this production best?',
-            heading: `Vocal Directing · ${vocal?.tone || 'Modern Commercial Pop Vocal'}`,
-            summary: vocal?.reason || `Matched to your track's ${tempo} BPM pocket and ${energy}% energy curve for maximum listener hook.`,
-            points: [
-              `• Recommended Vocal Tone: ${vocal?.tone || 'Crisp attack with controlled airy breath'}`,
-              `• Reference Artists: ${vocal?.artists || ref?.artist || 'Current Billboard & Global Chart Leaders'}`,
-              `• ${daw.name} Ambience: ${daw.space}`,
-            ],
-            choices: [
-              { id: 'eq_presence', label: '→ Vocal Cut-Through EQ Curve' },
-              { id: 'viral_hook', label: `→ Chorus Layering for 15s Hook (${viralLabel})` },
-              { id: 'daw_preset', label: `→ Check ${daw.name} Full Chain` },
-            ],
-          }
-        : {
-            userQuestion: '이 트랙에 가장 잘 어울리는 보컬 톤과 디렉팅 포인트는?',
-            heading: `보컬 디렉팅 · ${vocal?.tone || '트렌디한 상업 팝 보컬 톤'}`,
-            summary: vocal?.reason || `현재 트랙의 템포(${tempo} BPM)와 에너지(${energy}%) 밸런스 위에서 리스너의 귀를 사로잡는 보컬 스타일을 매칭했습니다.`,
-            points: [
-              `• 추천 보컬 톤: ${vocal?.tone || '선명한 어택과 에어리한 호흡이 살아있는 톤'}`,
-              `• 레퍼런스 아티스트: ${vocal?.artists || ref?.artist || '최신 차트 상위권 보컬 스타일'}`,
-              `• ${daw.name} 공간감: ${daw.space}`,
-            ],
-            choices: [
-              { id: 'eq_presence', label: '→ 보컬 뚫고 나오게 하는 EQ 수치' },
-              { id: 'viral_hook', label: `→ 15초 훅(${viralLabel}) 코러스 레이어링` },
-              { id: 'daw_preset', label: `→ ${daw.name} 맞춤 체인 확인` },
-            ],
-          };
-
-    case 'root':
-    default:
-      return isEn
-        ? {
-            userQuestion: null,
-            heading: `KKIRI AI Producer Ready (${daw.name} Mode)`,
-            summary: `Scored ${finalScore} overall (Songcraft ${engineA} · Mix Quality ${engineB}). Pick a diagnostic pill below for custom ${daw.name} mix settings!`,
-            points: [],
-            diagChoices,
-            choices: rootChoices,
-          }
-        : {
-            userQuestion: null,
-            heading: `안녕하세요! KKIRI AI 프로듀서입니다 (${daw.name} 모드)`,
-            summary: `이 트랙은 종합 ${finalScore}점(작곡·편곡 구조 ${engineA}점 · 사운드 완성도 ${engineB}점)으로 분석되었습니다. 아래 강점·보완 포인트를 누르면 ${daw.name} 기준 실전 처방을 바로 알려드릴게요!`,
-            points: [],
-            diagChoices,
-            choices: rootChoices,
-          };
-  }
+function buildDoctorGoodSummary(result, lang = 'ko') {
+  const isEn = lang === 'en';
+  const rawList = Array.isArray(result?.feedback) ? result.feedback : [];
+  const rawGood = rawList.find((item) => item && item.status === 'good');
+  if (!rawGood) return null;
+  const item = isEn ? localizeFeedbackItemEn(rawGood, result) : rawGood;
+  return {
+    delta: item.delta_badge || '',
+    summary: item.ar_summary || item.text || '',
+    action: isEn
+      ? (item.steps?.[0] || item.daw_line || '')
+      : (item.pro_prescription?.step1 || ''),
+  };
 }
 
 export default function SingleAnalyzer({
@@ -700,7 +266,11 @@ export default function SingleAnalyzer({
   setFreeCredits,
   lang = 'ko',
   history: externalHistory = null,
+  shellTokens = 0,
+  onOpenAuth = null,
+  onSyncShellTokens = null,
   onSaveHistory = null,
+  onUpdateHistory = null,
   onOpenMyPageTracks = null,
   pendingTrackAction = null,
   onConsumePendingTrackAction = null,
@@ -745,26 +315,36 @@ export default function SingleAnalyzer({
   const [duration, setDuration] = useState('0:00');
   const [cardExporting, setCardExporting] = useState(false);
   const [showFooterEngSpec, setShowFooterEngSpec] = useState(false);
-  const [expandedFeedbackIdx, setExpandedFeedbackIdx] = useState(null);
-  const [selectedDaw, setSelectedDaw] = useState(() => {
-    try {
-      return localStorage.getItem('kkiri_selected_daw') || 'logic';
-    } catch {
-      return 'logic';
-    }
-  });
-  const [coachNodeId, setCoachNodeId] = useState('root');
-
-  const handleSelectDaw = (dawId) => {
-    setSelectedDaw(dawId);
-    try {
-      localStorage.setItem('kkiri_selected_daw', dawId);
-    } catch { /* ignore storage errors */ }
-  };
+  const [deepCoachLoading, setDeepCoachLoading] = useState(false);
+  const [deepCoachLoadStep, setDeepCoachLoadStep] = useState(0);
+  const [deepCoachError, setDeepCoachError] = useState('');
 
   useEffect(() => {
-    setCoachNodeId('root');
-    setExpandedFeedbackIdx(null);
+    if (!deepCoachLoading) return undefined;
+    const timer = setInterval(() => {
+      setDeepCoachLoadStep((prev) => (prev + 1) % 3);
+    }, 2600);
+    return () => clearInterval(timer);
+  }, [deepCoachLoading]);
+  const [deepCoachConfirmOpen, setDeepCoachConfirmOpen] = useState(false);
+  const [selectedCoachDaw, setSelectedCoachDaw] = useState(() => {
+    try {
+      return localStorage.getItem('kkiri_preferred_daw') || 'universal';
+    } catch {
+      return 'universal';
+    }
+  });
+  const handleSelectCoachDaw = (dawKey) => {
+    setSelectedCoachDaw(dawKey);
+    try {
+      localStorage.setItem('kkiri_preferred_daw', dawKey);
+    } catch { /* ignore */ }
+  };
+  const DEEP_COACH_SHELL_COST = 3;
+
+  useEffect(() => {
+    setDeepCoachError('');
+    setDeepCoachConfirmOpen(false);
   }, [result]);
 
   const [localHistory, setLocalHistory] = useState(() => {
@@ -778,9 +358,49 @@ export default function SingleAnalyzer({
   const history = Array.isArray(externalHistory) ? externalHistory : localHistory;
 
   const fileInputRef = useRef(null);
+  const reattachFileInputRef = useRef(null);
+  const reattachIntentRef = useRef('play_only');
+  const latestFileRef = useRef(null);
+  const reportTabsRef = useRef(null);
   const waveformRef = useRef(null);
   const wavesurferRef = useRef(null);
+  const activeAudioUrlRef = useRef(null);
   const pinnedCompareIdRef = useRef(pinnedCompareEntryId);
+
+  const replaceAudioUrl = (nextUrl) => {
+    const prevUrl = activeAudioUrlRef.current;
+    if (prevUrl && prevUrl !== nextUrl) {
+      try {
+        URL.revokeObjectURL(prevUrl);
+      } catch { /* ignore */ }
+    }
+    activeAudioUrlRef.current = nextUrl;
+    setAudioUrl(nextUrl);
+  };
+
+  const openSavedReportEntry = (entry) => {
+    if (!entry?.data) return;
+    setNonMusicNotice(null);
+    setIsPlaying(false);
+    setCurrentTime('0:00');
+    setDuration('0:00');
+    const restoredFile = getSessionAudioFile(entry.id, entry.data?.file_name);
+    if (restoredFile instanceof File) {
+      latestFileRef.current = restoredFile;
+      setFile(restoredFile);
+      replaceAudioUrl(URL.createObjectURL(restoredFile));
+    } else {
+      latestFileRef.current = null;
+      setFile(null);
+      replaceAudioUrl(null);
+    }
+    setResult(entry.data);
+    setCurrentEntryId(entry.id);
+    setCompareTargetId('auto');
+    setReportTab('doctor');
+    setViewStep('result');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   useEffect(() => {
     pinnedCompareIdRef.current = pinnedCompareEntryId;
@@ -799,18 +419,7 @@ export default function SingleAnalyzer({
     if (!pendingTrackAction) return;
     const { type, entry } = pendingTrackAction;
     if (type === 'open_report' && entry?.data) {
-      setNonMusicNotice(null);
-      setIsPlaying(false);
-      setCurrentTime('0:00');
-      setDuration('0:00');
-      setAudioUrl(null);
-      setFile(null);
-      setResult(entry.data);
-      setCurrentEntryId(entry.id);
-      setCompareTargetId('auto');
-      setReportTab('doctor');
-      setViewStep('result');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      openSavedReportEntry(entry);
     } else if (type === 'pin_compare' && entry?.data) {
       setNonMusicNotice(null);
       setIsPlaying(false);
@@ -819,6 +428,7 @@ export default function SingleAnalyzer({
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
     if (onConsumePendingTrackAction) onConsumePendingTrackAction();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingTrackAction, onConsumePendingTrackAction, setViewStep]);
 
   const formatTime = (seconds) => {
@@ -830,37 +440,54 @@ export default function SingleAnalyzer({
 
   useEffect(() => {
     if (!audioUrl || !waveformRef.current) return;
+    let cancelled = false;
+    let wsInstance = null;
 
     if (wavesurferRef.current) {
       wavesurferRef.current.destroy();
+      wavesurferRef.current = null;
     }
 
-    const ws = WaveSurfer.create({
-      container: waveformRef.current,
-      waveColor: '#3f3f46',
-      progressColor: '#1ed760',
-      cursorColor: '#ffffff',
-      barWidth: 3,
-      barGap: 2,
-      barRadius: 3,
-      height: 52,
-      normalize: true,
+    import('wavesurfer.js').then(({ default: WaveSurfer }) => {
+      if (cancelled || !waveformRef.current) return;
+      const ws = WaveSurfer.create({
+        container: waveformRef.current,
+        waveColor: '#3f3f46',
+        progressColor: '#1ed760',
+        cursorColor: '#ffffff',
+        barWidth: 3,
+        barGap: 2,
+        barRadius: 3,
+        height: 52,
+        normalize: true,
+      });
+
+      ws.load(audioUrl);
+
+      ws.on('ready', () => {
+        if (cancelled) return;
+        setCurrentTime('0:00');
+        setDuration(formatTime(ws.getDuration()));
+        setNonMusicNotice(null);
+        setIsPlaying(false);
+      });
+      ws.on('audioprocess', () => !cancelled && setCurrentTime(formatTime(ws.getCurrentTime())));
+      ws.on('seeking', () => !cancelled && setCurrentTime(formatTime(ws.getCurrentTime())));
+      ws.on('finish', () => !cancelled && setIsPlaying(false));
+
+      wsInstance = ws;
+      wavesurferRef.current = ws;
     });
 
-    ws.load(audioUrl);
-
-    ws.on('ready', () => {
-      setCurrentTime('0:00');
-      setDuration(formatTime(ws.getDuration()));
-      setNonMusicNotice(null);
-      setIsPlaying(false);
-    });
-    ws.on('audioprocess', () => setCurrentTime(formatTime(ws.getCurrentTime())));
-    ws.on('seeking', () => setCurrentTime(formatTime(ws.getCurrentTime())));
-    ws.on('finish', () => setIsPlaying(false));
-
-    wavesurferRef.current = ws;
-    return () => ws.destroy();
+    return () => {
+      cancelled = true;
+      if (wsInstance) {
+        wsInstance.destroy();
+      }
+      if (wavesurferRef.current === wsInstance) {
+        wavesurferRef.current = null;
+      }
+    };
   }, [audioUrl, viewStep]);
 
   const togglePlay = () => {
@@ -893,9 +520,53 @@ export default function SingleAnalyzer({
       return;
     }
     setNonMusicNotice(null);
+    latestFileRef.current = selectedFile;
     setFile(selectedFile);
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-    setAudioUrl(URL.createObjectURL(selectedFile));
+    rememberSessionAudioFile(null, selectedFile.name, selectedFile);
+    replaceAudioUrl(URL.createObjectURL(selectedFile));
+  };
+
+  const handleReattachAudioFile = (e) => {
+    const selectedFile = e.target.files?.[0];
+    const intent = reattachIntentRef.current;
+    reattachIntentRef.current = 'play_only';
+    if (reattachFileInputRef.current) reattachFileInputRef.current.value = '';
+    if (!selectedFile) return;
+    if (selectedFile.size > 25 * 1024 * 1024) {
+      alert(
+        isEn
+          ? '⚠️ File size exceeds 25MB. Please convert to MP3 or compress below 25MB before uploading.'
+          : '⚠️ 파일 용량이 25MB를 초과합니다. 원활한 처리를 위해 25MB 이하 파일로 연결해 주세요.'
+      );
+      return;
+    }
+    const targetName = result?.file_name;
+    if (targetName && selectedFile.name !== targetName) {
+      const ok = window.confirm(
+        isEn
+          ? `The selected file (${selectedFile.name}) has a different filename from this report (${targetName}). Link it anyway?`
+          : `선택한 파일(${selectedFile.name})이 현재 리포트 곡명(${targetName})과 다릅니다. 그래도 연결할까요?`
+      );
+      if (!ok) return;
+    }
+    setDeepCoachError('');
+    setIsPlaying(false);
+    latestFileRef.current = selectedFile;
+    setFile(selectedFile);
+    rememberSessionAudioFile(currentEntryId, targetName || selectedFile.name, selectedFile);
+    replaceAudioUrl(URL.createObjectURL(selectedFile));
+
+    if (intent === 'deep_coach') {
+      if (Number(shellTokens) < DEEP_COACH_SHELL_COST) {
+        setDeepCoachError(
+          isEn
+            ? `Not enough Shells (Current: 🐚 ${shellTokens}, Required: 🐚 ${DEEP_COACH_SHELL_COST}).`
+            : `보유 조개가 부족합니다. (현재 🐚 ${shellTokens}개 / 필요 🐚 ${DEEP_COACH_SHELL_COST}개)`
+        );
+        return;
+      }
+      setDeepCoachConfirmOpen(true);
+    }
   };
 
   // 로그인 유저의 클라우드 분석 기록(analysis_history) 동기화 (상위 App 미연동 단독 사용 폴백용)
@@ -962,6 +633,147 @@ export default function SingleAnalyzer({
     return newEntry.id;
   };
 
+  const localUpdateHistory = (entryId, nextData) => {
+    if (!nextData) return;
+    let changed = false;
+    const updated = localHistory.map((item, idx) => {
+      const matched =
+        (entryId !== null && entryId !== undefined && String(item.id) === String(entryId)) ||
+        ((entryId === null || entryId === undefined) && idx === 0 && item.data?.file_name === nextData.file_name);
+      if (matched) {
+        changed = true;
+        return { ...item, data: nextData };
+      }
+      return item;
+    });
+    if (!changed) return;
+    setLocalHistory(updated);
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
+      localStorage.setItem('anr_last_active_result', JSON.stringify(nextData));
+    } catch { /* ignore */ }
+  };
+
+  const handleRequestDeepCoach = () => {
+    setDeepCoachError('');
+    if (!user) {
+      if (onOpenAuth) onOpenAuth();
+      else {
+        setDeepCoachError(
+          isEn
+            ? 'Please sign in first to unlock Deep Coach (3 Shells).'
+            : '정밀 청음 Deep Coach(🐚 3개)를 이용하려면 먼저 로그인해 주세요.'
+        );
+      }
+      return;
+    }
+    const activeAudioFile = (file instanceof File ? file : latestFileRef.current);
+    if (!(activeAudioFile instanceof File)) {
+      if (isBuiltInSample) {
+        setViewStep('input');
+        return;
+      }
+      reattachIntentRef.current = 'deep_coach';
+      reattachFileInputRef.current?.click();
+      return;
+    }
+    if (Number(shellTokens) < DEEP_COACH_SHELL_COST) {
+      setDeepCoachError(
+        isEn
+          ? `Not enough Shells (Current: 🐚 ${shellTokens}, Required: 🐚 ${DEEP_COACH_SHELL_COST}).`
+          : `보유 조개가 부족합니다. (현재 🐚 ${shellTokens}개 / 필요 🐚 ${DEEP_COACH_SHELL_COST}개)`
+      );
+      return;
+    }
+    setDeepCoachConfirmOpen(true);
+  };
+
+  const executeDeepCoach = async () => {
+    setDeepCoachConfirmOpen(false);
+    const activeAudioFile = (file instanceof File ? file : latestFileRef.current);
+    if (!(activeAudioFile instanceof File)) return;
+    setDeepCoachLoadStep(0);
+    setDeepCoachLoading(true);
+    setDeepCoachError('');
+    try {
+      let accessToken = '';
+      if (supabase) {
+        const { data: sData } = await supabase.auth.getSession();
+        accessToken = sData?.session?.access_token || '';
+      }
+      if (!accessToken) {
+        if (onOpenAuth) onOpenAuth();
+        setDeepCoachError(
+          isEn ? 'Session expired. Please sign in again.' : '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.'
+        );
+        return;
+      }
+
+      const activeMeter = result?.studio_metering || result?.extracted_features?.studio_metering || {};
+      const formData = new FormData();
+      formData.append('file', activeAudioFile);
+      formData.append('daw_id', 'universal');
+      formData.append('lang', lang);
+      formData.append('detected_genre', String(result?.detected_genre || result?.genre || 'auto'));
+      formData.append('bpm', String(result?.extracted_features?.tempo ?? ''));
+      formData.append('key_name', String(result?.extracted_features?.key_name ?? ''));
+      if (result?.highlight_offset !== undefined && result?.highlight_offset !== null) {
+        formData.append('highlight_offset', String(result.highlight_offset));
+      }
+      formData.append('studio_metering_json', JSON.stringify(activeMeter));
+      formData.append('spectral_profile_json', JSON.stringify(result?.extracted_features?.spectral_profile || {}));
+      formData.append('is_instrumental', result?.is_instrumental ? 'true' : 'false');
+
+      const res = await fetch(`${API_BASE_URL}/api/deep-coach`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: formData,
+      });
+
+      const respData = await res.json().catch(() => ({}));
+      if (!res.ok || respData?.status !== 'success' || !respData?.deep_coach) {
+        setDeepCoachError(
+          respData?.detail ||
+          respData?.message ||
+          (isEn
+            ? `Deep Coach error (HTTP ${res.status}). No Shells were deducted.`
+            : `정밀 청음 코칭 오류 (HTTP ${res.status}). 조개는 차감되지 않았습니다.`)
+        );
+        return;
+      }
+
+      if (onSyncShellTokens && respData.tokens_remaining !== undefined && respData.tokens_remaining !== null) {
+        onSyncShellTokens(respData.tokens_remaining);
+      }
+
+      const nextResult = {
+        ...result,
+        deep_coach: respData.deep_coach,
+        deep_coach_by_lang: {
+          ...(result?.deep_coach_by_lang || {}),
+          [lang]: respData.deep_coach,
+        },
+      };
+      setResult(nextResult);
+      if (onUpdateHistory) onUpdateHistory(currentEntryId, nextResult);
+      else localUpdateHistory(currentEntryId, nextResult);
+
+      try {
+        setCachedPrediction(makePredictCacheKey(file, genre, explicit), nextResult);
+      } catch { /* ignore */ }
+    } catch {
+      setDeepCoachError(
+        isEn
+          ? 'Network error while connecting to Deep Coach. No Shells were deducted.'
+          : '정밀 청음 서버 연결 중 오류가 발생했습니다. 조개는 차감되지 않았습니다.'
+      );
+    } finally {
+      setDeepCoachLoading(false);
+    }
+  };
+
   const clearHistory = () => {
     setLocalHistory([]);
     localStorage.removeItem(HISTORY_STORAGE_KEY);
@@ -991,6 +803,9 @@ export default function SingleAnalyzer({
         setReportTab('doctor');
         const savedId = onSaveHistory ? onSaveHistory(data) : localSaveToHistory(data);
         setCurrentEntryId(savedId);
+        if (file instanceof File) {
+          rememberSessionAudioFile(savedId, data.file_name || file.name, file);
+        }
         const pinnedId = pinnedCompareIdRef.current;
         if (pinnedId && String(pinnedId) !== String(savedId)) {
           setCompareTargetId(pinnedId);
@@ -1090,7 +905,7 @@ export default function SingleAnalyzer({
   const handleSampleLoad = (type) => {
     const isKpop = type === 'kpop';
     setFile({ name: isKpop ? 'K-Pop_MegaHit_Sample.wav' : 'Indie_Demo_Needs_Mixing.wav' });
-    setAudioUrl(null);
+    replaceAudioUrl(null);
 
     const sampleData = isKpop
       ? {
@@ -1101,13 +916,13 @@ export default function SingleAnalyzer({
           genre_confidence: 94,
           prediction_tier: 2,
           prediction_label: '🔥 차트인 유력 · 상위권 포텐셜',
-          dual_scores: { genre_score: 91.6, global_score: 88.4, trend_bonus: 3.2, chart_updated_at: '최신 차트' },
+          dual_scores: { genre_score: 91.6, global_score: 88.4, trend_bonus: 1.1, chart_updated_at: '최신 차트' },
           dual_brain: {
             final_hit_score: 91.6,
-            left_brain_ml: { score: 92.5, global_score: 89.0, weight: '80%' },
+            left_brain_ml: { score: 92.5, global_score: 89.0, weight: '55%' },
             right_brain_dl: {
               score: 88.0,
-              weight: '20%',
+              weight: '45%',
               comment: '보컬 선명도와 사운드 텍스처가 최신 글로벌 상업 차트 기준에 부합합니다.',
             },
           },
@@ -1115,6 +930,13 @@ export default function SingleAnalyzer({
             tempo: 128, key: 1, mode: 0, loudness: -5.4,
             danceability: 0.85, energy: 0.90, valence: 0.78,
             acousticness: 0.06, liveness: 0.14, speechiness: 0.09, duration_ms: 195000,
+          },
+          studio_metering: {
+            loudness_standard: { integrated_lufs: -6.8, short_term_max_lufs: -5.2, lra_lu: 3.8, streaming_delta_db: -7.2 },
+            true_peak: { sample_peak_dbfs: -0.9, true_peak_dbtp: -0.75, headroom_db: 0.75, clipping_status: 'LOUD_MASTER_BORDERLINE' },
+            stereo_phase: { is_mono_source: false, phase_correlation: 0.824, min_phase_corr_1s: 0.64, low_120hz_phase_corr: 0.96, low_120hz_side_pct: 2.4, mono_status: 'CLEAN_STEREO_IMAGE' },
+            mix_separation_proxy: { center_vocal_focus_db: 5.8, vocal_to_mud_db: 0.9, perc_to_harm_db: -4.2, transient_punch_db: 12.1, vocal_pocket_status: 'FORWARD_CLEAR_POCKET' },
+            structure_analysis: { duration_sec: 195.0, intro_end_sec: 15.0, first_chorus_sec: 45.0, outro_start_sec: 145.0, chorus_vs_verse_db: 2.4, hook_timing_status: 'STANDARD_BUILDUP', sections: [] },
           },
           timeline: [
             { name: 'Intro', time_label: '0:00~0:15', start_sec: 0, energy: 50 },
@@ -1157,13 +979,13 @@ export default function SingleAnalyzer({
           genre_confidence: 87,
           prediction_tier: 0,
           prediction_label: '🛠️ 사운드 보강 권장 · 원석 단계',
-          dual_scores: { genre_score: 42.5, global_score: 36.8, trend_bonus: -2.0, chart_updated_at: '최신 차트' },
+          dual_scores: { genre_score: 42.5, global_score: 36.8, trend_bonus: -1.9, chart_updated_at: '최신 차트' },
           dual_brain: {
             final_hit_score: 42.5,
-            left_brain_ml: { score: 41.0, global_score: 35.0, weight: '80%' },
+            left_brain_ml: { score: 41.0, global_score: 35.0, weight: '55%' },
             right_brain_dl: {
               score: 48.5,
-              weight: '20%',
+              weight: '45%',
               comment: '데모 수준의 믹싱 질감이 감지됩니다. 보컬 톤 정리 및 마스터링 보강이 필요합니다.',
             },
           },
@@ -1171,6 +993,13 @@ export default function SingleAnalyzer({
             tempo: 95, key: 4, mode: 1, loudness: -12.4,
             danceability: 0.45, energy: 0.38, valence: 0.35,
             acousticness: 0.72, liveness: 0.15, speechiness: 0.06, duration_ms: 210000,
+          },
+          studio_metering: {
+            loudness_standard: { integrated_lufs: -14.2, short_term_max_lufs: -11.4, lra_lu: 7.9, streaming_delta_db: 0.2 },
+            true_peak: { sample_peak_dbfs: -1.8, true_peak_dbtp: -1.5, headroom_db: 1.5, clipping_status: 'OPTIMAL_STREAMING_CEILING' },
+            stereo_phase: { is_mono_source: false, phase_correlation: 0.78, min_phase_corr_1s: 0.52, low_120hz_phase_corr: 0.91, low_120hz_side_pct: 5.1, mono_status: 'CLEAN_STEREO_IMAGE' },
+            mix_separation_proxy: { center_vocal_focus_db: 6.4, vocal_to_mud_db: -6.9, perc_to_harm_db: -7.8, transient_punch_db: 13.2, vocal_pocket_status: 'LOW_MID_MUD_MASKING' },
+            structure_analysis: { duration_sec: 210.0, intro_end_sec: 20.0, first_chorus_sec: 50.0, outro_start_sec: 158.0, chorus_vs_verse_db: 0.9, hook_timing_status: 'STANDARD_BUILDUP', sections: [] },
           },
           timeline: [
             { name: 'Intro', time_label: '0:00~0:20', start_sec: 0, energy: 30 },
@@ -1341,7 +1170,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#a1a1aa';
       ctx.font = `700 17px ${FONT}`;
       ctx.fillText(
-        isEn ? 'Genre Hit Score (80% ML + 20% DL)' : '장르 내 히트 스코어 (좌뇌 80% + 우뇌 20%)',
+        isEn ? 'Genre Hit Score (55% Eng A + 45% Eng B)' : '장르 내 히트 스코어 (작곡 55% + 사운드 45%)',
         80,
         274
       );
@@ -1434,57 +1263,75 @@ export default function SingleAnalyzer({
         : `🎤 추천 보컬: ${localizedVocal?.tone || '트렌디 팝 보컬'} (${localizedVocal?.artists || ''})`;
       ctx.fillText(vocLine.slice(0, 62), 78, 612);
 
-      // 7. AI Sound Doctor 핵심 진단 정리 박스
+      // 7. AI Sound Doctor 핵심 개선 요약 박스
       roundRect(56, 654, W - 112, 472, 18, 'rgba(255, 255, 255, 0.03)', 'rgba(255, 255, 255, 0.10)');
       ctx.fillStyle = '#1ed760';
       ctx.font = `900 18px ${FONT}`;
       ctx.fillText(
-        isEn ? 'AI SOUND DOCTOR · DIAGNOSTICS & DAW PRESCRIPTIONS' : '🛠️ AI SOUND DOCTOR · 핵심 진단 및 DAW 처방 요약',
+        isEn ? 'AI SOUND DOCTOR · KEY IMPROVEMENT SUMMARY' : '🛠️ AI SOUND DOCTOR · 핵심 개선 포인트 요약',
         78,
         688
       );
 
-      const feedbacks = (result.feedback || []).slice(0, 3);
-      let fy = 710;
-      feedbacks.forEach((rawFb, idx) => {
-        const fb = isEn ? localizeFeedbackItemEn(rawFb, result, selectedDaw) : rawFb;
-        const isWarn = fb.status === 'warning' || fb.status === 'critical';
-        const accent = fb.status === 'critical' ? '#f87171' : isWarn ? '#fbbf24' : '#1ed760';
-        roundRect(76, fy, W - 152, 128, 12, 'rgba(0, 0, 0, 0.38)', `${accent}55`);
-        ctx.fillStyle = accent;
-        ctx.font = `800 16px ${FONT}`;
-        const cat = String(fb.category || '').slice(0, 48);
-        ctx.fillText(`${idx + 1}. ${cat}`, 94, fy + 28);
-
+      const doctorImps = buildDoctorSummaryLines(result, lang);
+      if (doctorImps.length === 0) {
+        roundRect(76, 720, W - 152, 92, 12, 'rgba(30, 215, 96, 0.08)', 'rgba(30, 215, 96, 0.35)');
         ctx.fillStyle = '#1ed760';
-        ctx.font = `800 14px ${FONT}`;
-        ctx.textAlign = 'right';
-        ctx.fillText(`${fb.expected_gain || '+4.5%p'}`, W - 94, fy + 28);
-        ctx.textAlign = 'left';
+        ctx.font = `800 17px ${FONT}`;
+        ctx.fillText(
+          isEn
+            ? '✅ No urgent sonic bottlenecks detected — release-ready balance.'
+            : '✅ 뚜렷한 음향 결함이 감지되지 않았습니다 (상업 발매 가능 밸런스)',
+          98,
+          773
+        );
+      } else {
+        let fy = 716;
+        doctorImps.forEach((imp, idx) => {
+          roundRect(76, fy, W - 152, 86, 12, 'rgba(0, 0, 0, 0.38)', `${imp.badgeCol}55`);
+          ctx.fillStyle = imp.badgeCol;
+          ctx.font = `800 15px ${FONT}`;
+          ctx.fillText(`[${imp.badge}] ${idx + 1}. ${imp.line.slice(0, 44)}`, 94, fy + 34);
 
-        ctx.fillStyle = '#e4e4e7';
-        ctx.font = `600 15px ${FONT}`;
-        const summary = fb.ar_summary || fb.text || '';
-        const nextY = wrapText(summary, 94, fy + 56, W - 188, 21, 2);
+          if (imp.gain) {
+            ctx.fillStyle = '#1ed760';
+            ctx.font = `800 14px ${FONT}`;
+            ctx.textAlign = 'right';
+            ctx.fillText(imp.gain, W - 94, fy + 34);
+            ctx.textAlign = 'left';
+          }
 
-        const dawTip = isEn
-          ? (fb.daw_line || fb.steps?.[0] || '')
-          : (fb.pro_prescription ? Object.values(fb.pro_prescription)[0] : '');
-        if (dawTip) {
-          ctx.fillStyle = '#94a3b8';
-          ctx.font = `600 13.5px ${FONT}`;
-          ctx.fillText(
-            `${isEn ? 'DAW Fix:' : '🔧 DAW 처방:'} ${String(dawTip).slice(0, 62)}`,
-            94,
-            Math.min(fy + 114, nextY + 6)
-          );
-        }
-        fy += 138;
-      });
+          if (imp.delta) {
+            ctx.fillStyle = '#a1a1aa';
+            ctx.font = `600 13.5px ${FONT}`;
+            ctx.fillText(String(imp.delta).slice(0, 62), 94, fy + 64);
+          }
+          fy += 98;
+        });
+      }
+
+      const activeCoachEntry = result?.deep_coach_by_lang?.[lang] || result?.deep_coach;
+      const activeCoachHeadline = activeCoachEntry?.coaching?.headline || '';
+      const activeCoachDawTag =
+        activeCoachEntry?.daw_id && activeCoachEntry.daw_id !== 'universal'
+          ? ` (${String(activeCoachEntry.daw_id).toUpperCase()})`
+          : '';
+      ctx.fillStyle = activeCoachHeadline ? '#c4b5fd' : '#94a3b8';
+      ctx.font = `700 14px ${FONT}`;
+      ctx.fillText(
+        activeCoachHeadline
+          ? `🎧 Deep Coach${activeCoachDawTag}: ${String(activeCoachHeadline).slice(0, 58)}`
+          : (isEn
+              ? '🎧 Timestamps & precision mix/master fixes available via KKIRI Deep Coach'
+              : '🎧 초 단위 직접 청음 & 정밀 믹싱·마스터링 처방은 KKIRI Deep Coach에서 확인하세요'),
+        78,
+        1096
+      );
 
       // 8. 하단 QR 코드 배너 (앱 미설치자 즉시 접속)
       roundRect(56, 1144, W - 112, 152, 18, 'rgba(30, 215, 96, 0.08)', 'rgba(30, 215, 96, 0.35)', 1.5);
       const qrCanvas = document.createElement('canvas');
+      const { default: QRCode } = await import('qrcode');
       await QRCode.toCanvas(qrCanvas, 'https://kkiri-ai.netlify.app', {
         width: 120,
         margin: 1,
@@ -1582,7 +1429,26 @@ export default function SingleAnalyzer({
   const currentBench = activeSpecs[genre] || activeSpecs['auto'];
   const activeSteps = isEn ? STEPPER_STEPS_EN : STEPPER_STEPS;
   const activeGenres = isEn ? GENRE_LIST_EN : GENRE_LIST;
-  const activeDawOptions = isEn ? DAW_OPTIONS_EN : DAW_OPTIONS;
+  const doctorImprovements = result ? buildDoctorSummaryLines(result, lang) : [];
+  const doctorGoodSummary = result ? buildDoctorGoodSummary(result, lang) : null;
+  const activeDeepCoach = result?.deep_coach_by_lang?.[lang] || result?.deep_coach || null;
+  const coaching = activeDeepCoach?.coaching || null;
+  const deepCoachTagLabels = {
+    KILLING_PART: isEn ? 'KILLING PART' : '킬링 파트',
+    MIX_BOTTLENECK: isEn ? 'MIX BOTTLENECK' : '믹싱 병목',
+    ARRANGEMENT_TIP: isEn ? 'ARRANGEMENT TIP' : '편곡 팁',
+  };
+  const triggerReattachAudio = () => {
+    reattachIntentRef.current = 'play_only';
+    reattachFileInputRef.current?.click();
+  };
+  const openDoctorFromDna = () => {
+    setReportTab('doctor');
+    reportTabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const isBuiltInSample =
+    result?.file_name === 'K-Pop_MegaHit_Sample.wav' ||
+    result?.file_name === 'Indie_Demo_Needs_Mixing.wav';
 
   // =====================================================================
   // [로딩 화면] 4단계 라이브 파이프라인 스테퍼
@@ -1935,14 +1801,7 @@ export default function SingleAnalyzer({
                     <div
                       key={item.id}
                       className="recent-track-row"
-                      onClick={() => {
-                        setResult(item.data);
-                        setCurrentEntryId(item.id);
-                        setCompareTargetId('auto');
-                        setReportTab('doctor');
-                        setViewStep('result');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
+                      onClick={() => openSavedReportEntry(item)}
                     >
                       <div style={{ minWidth: 0 }}>
                         <div
@@ -2003,6 +1862,13 @@ export default function SingleAnalyzer({
   // =====================================================================
   return (
     <div className="app-stage-container result-dashboard">
+      <input
+        ref={reattachFileInputRef}
+        type="file"
+        accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac"
+        style={{ display: 'none' }}
+        onChange={handleReattachAudioFile}
+      />
       {/* ① 결과 카드 상단 1줄 요약 배지 */}
       <div className="verified-summary-banner">
         <span style={{ color: '#1ed760', marginRight: '4px' }}>●</span>{' '}
@@ -2239,17 +2105,21 @@ export default function SingleAnalyzer({
             const leftScore = result.dual_scores?.engine_a_score ?? result.engine_a_score ?? result.dual_brain?.left_brain_ml?.score ?? hitProbPercent;
             const rightScore = result.dual_scores?.engine_b_score ?? result.engine_b_score ?? result.dual_brain?.right_brain_dl?.score ?? 72;
             const feat = result.extracted_features || {};
+            const studioMeter = result.studio_metering || feat.studio_metering || null;
             const tempoVal = Math.round(feat.tempo ?? 120);
             const grooveVal = Math.round((feat.danceability ?? 0.65) * 100);
             const energyVal = Math.round((feat.energy ?? 0.65) * 100);
             const loudVal = Number(feat.loudness ?? -8.5).toFixed(1);
+            const firstChorusSec = studioMeter?.structure_analysis?.first_chorus_sec;
+            const intLufs = studioMeter?.loudness_standard?.integrated_lufs;
+            const tpVal = studioMeter?.true_peak?.true_peak_dbtp;
 
             return (
               <div className="dual-brain-breakdown-grid">
                 <div className="brain-score-card blue">
                   <div className="brain-card-head">
                     <span style={{ color: '#38bdf8', fontWeight: 800 }}>
-                      {isEn ? 'Composition & Structure' : '작곡·편곡 구조'}
+                      {isEn ? 'Composition & Structure (55%)' : '작곡·편곡 구조 (55%)'}
                     </span>
                     <strong style={{ color: '#fff', fontSize: '14px' }}>
                       {isEn ? `${leftScore} pts` : `${leftScore}점`}
@@ -2259,16 +2129,20 @@ export default function SingleAnalyzer({
                     <div className="bar-fill" style={{ width: `${leftScore}%`, background: '#38bdf8' }} />
                   </div>
                   <div className="brain-card-sub">
-                    {isEn
-                      ? `${tempoVal} BPM · Groove ${grooveVal}% · Global ${globalScorePercent}`
-                      : `${tempoVal} BPM · 그루브 ${grooveVal}% · 글로벌 ${globalScorePercent}점`}
+                    {firstChorusSec !== undefined && firstChorusSec !== null
+                      ? (isEn
+                          ? `${tempoVal} BPM · 1st Hook ${formatTime(Math.round(firstChorusSec))} · Groove ${grooveVal}%`
+                          : `${tempoVal} BPM · 첫 후렴 ${formatTime(Math.round(firstChorusSec))} · 그루브 ${grooveVal}%`)
+                      : (isEn
+                          ? `${tempoVal} BPM · Groove ${grooveVal}% · Global ${globalScorePercent}`
+                          : `${tempoVal} BPM · 그루브 ${grooveVal}% · 글로벌 ${globalScorePercent}점`)}
                   </div>
                 </div>
 
                 <div className="brain-score-card purple">
                   <div className="brain-card-head">
                     <span style={{ color: '#c084fc', fontWeight: 800 }}>
-                      {isEn ? 'Mixing & Sound Quality' : '믹싱·사운드 완성도'}
+                      {isEn ? 'Mixing & Sound Quality (45%)' : '믹싱·사운드 완성도 (45%)'}
                     </span>
                     <strong style={{ color: '#fff', fontSize: '14px' }}>
                       {isEn ? `${rightScore} pts` : `${rightScore}점`}
@@ -2278,9 +2152,11 @@ export default function SingleAnalyzer({
                     <div className="bar-fill" style={{ width: `${rightScore}%`, background: '#a855f7' }} />
                   </div>
                   <div className="brain-card-sub" style={{ color: '#d8b4fe' }}>
-                    {isEn
-                      ? `Loudness ${loudVal}dB · Energy ${energyVal}%`
-                      : `음압 ${loudVal}dB · 트랙 에너지 ${energyVal}%`}
+                    {intLufs !== undefined && intLufs !== null && tpVal !== undefined && tpVal !== null
+                      ? `${Number(intLufs).toFixed(1)} LUFS · True Peak ${Number(tpVal) > 0 ? '+' : ''}${Number(tpVal).toFixed(1)} dBTP`
+                      : (isEn
+                          ? `Loudness ${loudVal}dB · Energy ${energyVal}%`
+                          : `음압 ${loudVal}dB · 트랙 에너지 ${energyVal}%`)}
                   </div>
                 </div>
               </div>
@@ -2324,7 +2200,7 @@ export default function SingleAnalyzer({
       {/* 2. 스튜디오 파형 & 15초 바이럴 클립 & 4구간 타임라인 카드 */}
       {(audioUrl || result?.viral_hook || result?.timeline) && (
         <div className="waveform-player-card">
-          {audioUrl && (
+          {audioUrl ? (
             <div style={{ marginBottom: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                 <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#1ed760' }}>STUDIO WAVEFORM PLAYER</span>
@@ -2337,22 +2213,66 @@ export default function SingleAnalyzer({
                   : (isEn ? '▶ Play Waveform & Highlight' : '▶ 파형 재생 및 하이라이트 들어보기')}
               </button>
             </div>
+          ) : (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '10px',
+                flexWrap: 'wrap',
+                padding: '9px 12px',
+                marginBottom: '10px',
+                borderRadius: '10px',
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid rgba(255, 255, 255, 0.09)',
+              }}
+            >
+              <span style={{ fontSize: '11.5px', color: '#a1a1aa', lineHeight: 1.4 }}>
+                {isBuiltInSample
+                  ? (isEn
+                      ? 'Built-in sample preview (upload your own track for live waveform playback).'
+                      : '체험용 샘플 데이터입니다 (내 음원을 업로드하면 파형·구간 재생이 활성화됩니다).')
+                  : (isEn
+                      ? 'Saved report — link the original audio file to restore waveform & instant jump.'
+                      : '저장된 분석 기록입니다. 원음 파일을 연결하면 파형 및 구간 점프 재생이 바로 켜집니다.')}
+              </span>
+              <button
+                type="button"
+                className="change-file-btn"
+                style={{ whiteSpace: 'nowrap' }}
+                onClick={() => (isBuiltInSample ? setViewStep('input') : reattachFileInputRef.current?.click())}
+              >
+                {isBuiltInSample
+                  ? (isEn ? 'Upload My Track' : '내 음원 업로드')
+                  : (isEn ? '📎 Link Audio to Play' : '📎 원음 연결 · 바로 재생')}
+              </button>
+            </div>
           )}
 
           {result?.viral_hook && (
             <div
-              onClick={() => audioUrl && seekToSecond(result.viral_hook.start_sec)}
+              onClick={() => (audioUrl ? seekToSecond(result.viral_hook.start_sec) : (!isBuiltInSample && reattachFileInputRef.current?.click()))}
               style={{
                 padding: '10px 12px', borderRadius: '10px', marginBottom: '10px',
                 background: 'rgba(139, 92, 246, 0.14)', border: '1px solid rgba(139, 92, 246, 0.4)',
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: audioUrl ? 'pointer' : 'default'
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                cursor: audioUrl || !isBuiltInSample ? 'pointer' : 'default',
               }}
             >
               <div>
                 <div style={{ fontSize: '11px', color: '#c4b5fd', fontWeight: 800 }}>
-                  {isEn
-                    ? 'AI 15s Viral Hook (Reels · TikTok · Shorts) · Click to Jump'
-                    : 'AI 추천 15초 숏폼(릴스·틱톡·쇼츠) 킬링파트 · 클릭 시 즉시 재생'}
+                  {audioUrl
+                    ? (isEn
+                        ? 'AI 15s Viral Hook (Reels · TikTok · Shorts) · Click to Jump'
+                        : 'AI 추천 15초 숏폼(릴스·틱톡·쇼츠) 킬링파트 · 클릭 시 즉시 재생')
+                    : isBuiltInSample
+                      ? (isEn
+                          ? 'AI 15s Viral Hook (Reels · TikTok · Shorts)'
+                          : 'AI 추천 15초 숏폼(릴스·틱톡·쇼츠) 킬링파트')
+                      : (isEn
+                          ? 'AI 15s Viral Hook (Reels · TikTok · Shorts) · Link audio to play'
+                          : 'AI 추천 15초 숏폼(릴스·틱톡·쇼츠) 킬링파트 · 원음 연결 시 즉시 재생')}
                 </div>
                 <div style={{ fontSize: '13.5px', color: '#fff', fontWeight: 800, marginTop: '2px' }}>
                   {result.viral_hook.label}{' '}
@@ -2363,20 +2283,28 @@ export default function SingleAnalyzer({
                   )}
                 </div>
               </div>
-              {audioUrl && (
+              {audioUrl ? (
                 <span style={{ fontSize: '11.5px', color: '#1ed760', fontWeight: 800 }}>
                   {isEn ? '▶ Jump' : '▶ 구간 점프'}
                 </span>
-              )}
+              ) : !isBuiltInSample ? (
+                <span style={{ fontSize: '11.5px', color: '#c4b5fd', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                  {isEn ? '📎 Link Audio' : '📎 원음 연결'}
+                </span>
+              ) : null}
             </div>
           )}
 
           {result?.timeline && (
             <div>
               <div style={{ fontSize: '11.5px', color: '#a1a1aa', fontWeight: 700, marginBottom: '6px' }}>
-                {isEn
-                  ? 'Full-Track 4-Section Energy Timeline · Click to Jump'
-                  : '전곡 4구간 에너지 빌드업 타임라인 · 클릭 시 즉시 재생'}
+                {audioUrl
+                  ? (isEn
+                      ? 'Full-Track 4-Section Energy Timeline · Click to Jump'
+                      : '전곡 4구간 에너지 빌드업 타임라인 · 클릭 시 즉시 재생')
+                  : (isEn
+                      ? 'Full-Track 4-Section Energy Timeline'
+                      : '전곡 4구간 에너지 빌드업 타임라인')}
               </div>
               <div className="timeline-4col-grid">
                 {result.timeline.map((sec, idx) => (
@@ -2408,277 +2336,552 @@ export default function SingleAnalyzer({
         </div>
       )}
 
-      {/* 3. 결과 화면 3단 탭 스위처 */}
-      <div className="report-3tab-bar">
+      {/* 3. 결과 화면 2단 탭 스위처 (기본: AI 사운드 닥터 / 상세: 오디오 DNA) */}
+      <div ref={reportTabsRef} className="report-2tab-bar">
         <button
           type="button"
           className={`report-tab-btn ${reportTab === 'doctor' ? 'active' : ''}`}
           onClick={() => setReportTab('doctor')}
         >
-          {isEn
-            ? `AI Sound Doctor (${result.feedback?.length || 0})`
-            : `AI 사운드 닥터 (${result.feedback?.length || 0})`}
-        </button>
-        <button
-          type="button"
-          className={`report-tab-btn ${reportTab === 'reference' ? 'active' : ''}`}
-          onClick={() => setReportTab('reference')}
-        >
-          {isEn
-            ? `Reference & Vocal (${result.similar_tracks?.length || 0})`
-            : `레퍼런스 & 보컬 (${result.similar_tracks?.length || 0})`}
+          {doctorImprovements.length > 0
+            ? (isEn
+                ? `🩺 AI Sound Doctor (${doctorImprovements.length})`
+                : `🩺 AI 사운드 닥터 (${doctorImprovements.length})`)
+            : (isEn ? '🩺 AI Sound Doctor' : '🩺 AI 사운드 닥터')}
         </button>
         <button
           type="button"
           className={`report-tab-btn ${reportTab === 'dna' ? 'active' : ''}`}
           onClick={() => setReportTab('dna')}
         >
-          {isEn ? 'Audio DNA & Specs' : '오디오 DNA & 6대 스펙'}
+          {isEn ? '📊 Audio DNA' : '📊 오디오 DNA'}
         </button>
       </div>
 
-      {/* 탭 1: AI 사운드 닥터 (KKIRI AI PRODUCER 원클릭 통합 코칭 룸) */}
+      {/* 탭 1 (기본): KKIRI AI 사운드 닥터(상세 진단 + 1차 처방) → Deep Coach(초 단위 + DAW 풀 처방전) */}
       {reportTab === 'doctor' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {(() => {
-            const coachNode = buildKkiriCoachNode(coachNodeId, result, selectedDaw, lang);
-            return (
-              <div className="kkiri-coach-room">
-                <div className="kkiri-coach-header">
-                  <div className="kkiri-coach-identity">
-                    <div className="kkiri-holo-avatar">
-                      <img src="/icon-192.png" alt="KKIRI AI Producer" />
-                      <span className="kkiri-live-dot" />
-                    </div>
-                    <div>
-                      <div className="kkiri-coach-title">
-                        {isEn ? 'KKIRI AI PRODUCER COACHING' : 'KKIRI AI PRODUCER 맞춤 코칭'}
-                      </div>
-                      <div className="kkiri-coach-sub">
-                        {isEn
-                          ? 'Select any diagnostic item or topic for tailored specs & DAW mix chain coaching.'
-                          : '진단 항목이나 궁금한 주제를 누르면 내 곡 스펙과 DAW 맞춤 세팅으로 바로 코칭해 드립니다!'}
-                      </div>
-                    </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className="doctor-lite-card">
+              <div className="doctor-lite-header">
+                <div className="doctor-lite-identity">
+                  <div className="kkiri-holo-avatar">
+                    <img src="/icon-192.png" alt="KKIRI" />
+                    <span className="kkiri-live-dot" />
                   </div>
-
-                  <div className="kkiri-daw-chips">
-                    {activeDawOptions.map((daw) => (
-                      <button
-                        key={daw.id}
-                        type="button"
-                        className={`kkiri-daw-chip ${selectedDaw === daw.id ? 'active' : ''}`}
-                        onClick={() => handleSelectDaw(daw.id)}
-                      >
-                        {daw.label}
-                      </button>
-                    ))}
+                  <div className="doctor-lite-title-wrap">
+                    {result?.is_instrumental && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span
+                          className="doctor-free-pill"
+                          style={{
+                            color: '#c4b5fd',
+                            background: 'rgba(139, 92, 246, 0.16)',
+                            border: '1px solid rgba(139, 92, 246, 0.4)',
+                          }}
+                        >
+                          {isEn ? 'INSTRUMENTAL · NO VOCALS' : '인스트루멘탈 감지'}
+                        </span>
+                      </div>
+                    )}
+                    <h4 className="doctor-lite-title">
+                      {isEn ? 'KKIRI AI Sound Doctor - Key Improvements' : 'KKIRI AI 사운드 닥터 - 핵심 개선 포인트'}
+                    </h4>
                   </div>
                 </div>
+                <span className="doctor-lite-count">
+                  {doctorImprovements.length > 0
+                    ? (isEn ? `${doctorImprovements.length} fixes` : `${doctorImprovements.length}건 개선 필요`)
+                    : (isEn ? 'Release Ready' : '밸런스 양호')}
+                </span>
+              </div>
 
-                <div key={`${coachNodeId}-${selectedDaw}`} className="kkiri-coach-stage">
-                  {coachNode.userQuestion && (
-                    <div className="kkiri-user-q-row">
-                      <div className="kkiri-user-q-pill">Q. {coachNode.userQuestion}</div>
-                    </div>
-                  )}
-
-                  <div className="kkiri-bubble-row">
-                    <div className="kkiri-holo-avatar sm">
-                      <img src="/icon-192.png" alt="KKIRI" />
-                      <span className="kkiri-live-dot" />
-                    </div>
-                    <div className="kkiri-bubble">
-                      <div className="kkiri-bubble-heading">{coachNode.heading}</div>
-                      <div>{coachNode.summary}</div>
-                      {coachNode.points?.length > 0 && (
-                        <div className="kkiri-bubble-points">
-                          {coachNode.points.map((pt, pIdx) => (
-                            <div key={pIdx}>{pt}</div>
-                          ))}
+              {doctorImprovements.length > 0 ? (
+                <div className="doctor-1line-list">
+                  {doctorImprovements.map((item) => (
+                    <div key={item.id} className="doctor-detail-card">
+                      <div className="doctor-detail-head">
+                        <div className="doctor-summary-left">
+                          <span
+                            className="doctor-status-badge"
+                            style={{
+                              color: item.badgeCol,
+                              background: `${item.badgeCol}18`,
+                              border: `1px solid ${item.badgeCol}44`,
+                            }}
+                          >
+                            {item.badge}
+                          </span>
+                          <span className="doctor-summary-title">{item.line}</span>
+                        </div>
+                        {item.gain && (
+                          <span className="doctor-gain-pill">{item.gain}</span>
+                        )}
+                      </div>
+                      {item.delta && (
+                        <div className="doctor-detail-meta">
+                          {isEn ? `Measured: ${item.delta}` : `실측 근거 · ${item.delta}`}
+                        </div>
+                      )}
+                      {item.summary && (
+                        <div className="doctor-detail-summary">{item.summary}</div>
+                      )}
+                      {item.action && (
+                        <div className="doctor-detail-action">
+                          <strong>{isEn ? 'Quick Fix: ' : '1차 처방: '}</strong>
+                          <span>{item.action}</span>
                         </div>
                       )}
                     </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="doctor-detail-card ok">
+                  <div className="doctor-detail-head">
+                    <div className="doctor-summary-left">
+                      <span
+                        className="doctor-status-badge"
+                        style={{
+                          color: '#1ed760',
+                          background: 'rgba(30, 215, 96, 0.14)',
+                          border: '1px solid rgba(30, 215, 96, 0.4)',
+                        }}
+                      >
+                        OK
+                      </span>
+                      <span className="doctor-summary-title">
+                        {result?.is_instrumental
+                          ? (isEn
+                              ? 'Instrumental (no vocals detected) — backing mix balance and topline headroom look clean.'
+                              : '보컬 미검출(인스트루멘탈) — 반주 밸런스와 탑라인 포켓 여유도가 양호합니다.')
+                          : (isEn
+                              ? 'No urgent sonic defects detected — commercially balanced master.'
+                              : '뚜렷한 음향 결함 없이 상업 발매 가능한 밸런스를 갖췄습니다.')}
+                      </span>
+                    </div>
                   </div>
-
-                  {/* 루트 화면: 내 곡 핵심 진단(강점·팁·보완) 원클릭 버튼 */}
-                  {coachNodeId === 'root' && coachNode.diagChoices?.length > 0 && (
-                    <div className="kkiri-choices-wrap">
-                      <div className="kkiri-choices-label">
-                        {isEn
-                          ? '• Key Track Diagnostics (Tap for DAW Prescription)'
-                          : '• 내 곡 핵심 진단 (클릭 시 DAW 맞춤 코칭)'}
-                      </div>
-                      <div className="doctor-summary-list">
-                        {coachNode.diagChoices.map((diag) => (
-                          <button
-                            key={diag.id}
-                            type="button"
-                            className="kkiri-diag-pill"
-                            onClick={() => setCoachNodeId(diag.id)}
-                          >
-                            <div className="doctor-summary-left">
-                              <span
-                                className="doctor-status-badge"
-                                style={{
-                                  color: diag.badgeCol,
-                                  background: `${diag.badgeCol}18`,
-                                  border: `1px solid ${diag.badgeCol}44`,
-                                }}
-                              >
-                                {diag.badge}
-                              </span>
-                              <span className="doctor-summary-title">{diag.label}</span>
-                            </div>
-                            <div className="doctor-summary-right">
-                              <span className="doctor-gain-pill">{diag.gain}</span>
-                              <span style={{ fontSize: '11px', color: '#a78bfa', fontWeight: 800 }}>
-                                {isEn ? 'Coach →' : '코칭 →'}
-                              </span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
+                  {doctorGoodSummary?.delta && (
+                    <div className="doctor-detail-meta">
+                      {isEn ? `Measured: ${doctorGoodSummary.delta}` : `실측 근거 · ${doctorGoodSummary.delta}`}
                     </div>
                   )}
-
-                  <div className="kkiri-choices-wrap">
-                    <div className="kkiri-choices-label">
-                      {coachNodeId === 'root'
-                        ? (isEn ? '• Deep-Dive Studio Coaching' : '• 추가 심화 코칭')
-                        : (isEn ? '→ Follow-Up Topics' : '→ 이어서 물어보기')}
+                  {doctorGoodSummary?.summary && (
+                    <div className="doctor-detail-summary">{doctorGoodSummary.summary}</div>
+                  )}
+                  {doctorGoodSummary?.action && (
+                    <div className="doctor-detail-action">
+                      <strong>{isEn ? 'Pro Polish: ' : '마무리 팁: '}</strong>
+                      <span>{doctorGoodSummary.action}</span>
                     </div>
-                    <div className="kkiri-choices-grid">
-                      {coachNode.choices.map((ch) => (
-                        <button
-                          key={ch.id}
-                          type="button"
-                          className="kkiri-choice-btn"
-                          onClick={() => setCoachNodeId(ch.id)}
-                        >
-                          {ch.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {coachNodeId !== 'root' && (
-                    <button
-                      type="button"
-                      className="kkiri-reset-btn"
-                      onClick={() => setCoachNodeId('root')}
-                    >
-                      {isEn ? '← Back to All Diagnostics' : '← 전체 진단 목록으로'}
-                    </button>
                   )}
                 </div>
+              )}
+            </div>
+
+            {/* STEP 2. Deep Coach (🐚 3개 · 초 단위 구간 핀셋 + DAW 풀 처방전) */}
+            <div className="deep-coach-wrap">
+              {!coaching ? (
+                <div className="deep-coach-promo-card">
+                  <div className="deep-coach-promo-head">
+                    <div>
+                      <span className="deep-coach-badge">
+                        {isEn ? 'DEEP COACH · PRO PRESCRIPTIONS' : 'DEEP COACH · PRO 처방전'}
+                      </span>
+                      <h4 className="deep-coach-promo-title">
+                        {isEn
+                          ? 'Beyond the Summary: Timestamped Mix & DAW Knob Prescriptions'
+                          : '요약을 넘어, DAW에 바로 쓰는 초 단위 실전 믹싱 처방'}
+                      </h4>
+                      <p className="deep-coach-promo-desc">
+                        {result?.is_instrumental
+                          ? (isEn
+                              ? 'Builds on the diagnosis above with exact 0:00 problem timestamps, lead & vocal-pocket audit, and ready-to-dial EQ/Comp/Limiter values.'
+                              : '위 핵심 진단을 바탕으로 문제가 되는 초(0:00) 단위 구간 노트, 리드·보컬 포켓 여유도 진단, EQ·컴프·리미터 실제 노브 수치까지 한 번에 뽑아줍니다.')
+                          : (isEn
+                              ? 'Builds on the diagnosis above with exact 0:00 problem timestamps, vocal/arrangement/hook audit, and ready-to-dial EQ/Comp/Limiter values.'
+                              : '위 핵심 진단을 바탕으로 문제가 되는 초(0:00) 단위 구간 노트, 보컬·편곡·훅 3축 정밀 진단, EQ·컴프·리미터 실제 노브 수치까지 한 번에 뽑아줍니다.')}
+                      </p>
+                    </div>
+                  </div>
+
+                  {deepCoachError && (
+                    <div className="deep-coach-error-box">{deepCoachError}</div>
+                  )}
+
+                  {isBuiltInSample ? (
+                    <button
+                      type="button"
+                      className="deep-coach-cta-btn"
+                      onClick={() => setViewStep('input')}
+                    >
+                      {isEn
+                        ? '🎛️ Upload My Track for Full Prescriptions'
+                        : '🎛️ 내 음원 올리고 정밀 처방 열기'}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className={`deep-coach-cta-btn${deepCoachLoading ? ' is-loading' : ''}`}
+                        onClick={handleRequestDeepCoach}
+                        disabled={deepCoachLoading}
+                      >
+                        {deepCoachLoading ? (
+                          (() => {
+                            const loadingSteps = isEn
+                              ? [
+                                  result?.is_instrumental
+                                    ? '🎧 Auditing highlight mix balance in detail...'
+                                    : '🎧 Auditing vocal & mix balance in detail...',
+                                  '⏱️ Pinpointing exact 0:00 problem timestamps...',
+                                  '🎛️ Calculating DAW EQ, Comp & Limiter settings...',
+                                ]
+                              : [
+                                  result?.is_instrumental
+                                    ? '🎧 하이라이트 사운드 밸런스 정밀 청음 중...'
+                                    : '🎧 하이라이트 보컬 · 반주 밸런스 정밀 청음 중...',
+                                  '⏱️ 귀에 걸리는 초 단위 타임코드 짚어내는 중...',
+                                  '🎛️ DAW별 EQ · 컴프 · 리미터 노브값 계산 중...',
+                                ];
+                            return (
+                              <>
+                                <span className="deep-coach-live-spinner" aria-hidden="true" />
+                                <span>{loadingSteps[deepCoachLoadStep % loadingSteps.length]}</span>
+                                <span className="deep-coach-step-dots" aria-hidden="true">
+                                  {loadingSteps.map((_, idx) => (
+                                    <span
+                                      key={idx}
+                                      className={`deep-coach-step-dot${idx === deepCoachLoadStep ? ' active' : ''}`}
+                                    />
+                                  ))}
+                                </span>
+                              </>
+                            );
+                          })()
+                        ) : !user ? (
+                          isEn
+                            ? '🎛️ Sign In & Unlock Free with 🐚 3'
+                            : '🎛️ 로그인하고 무료 🐚 3개로 정밀 처방 열기'
+                        ) : isEn ? (
+                          `🎛️ Unlock Timestamp & DAW Prescriptions (🐚 ${DEEP_COACH_SHELL_COST})`
+                        ) : (
+                          `🎛️ 초 단위 · DAW 정밀 처방 열기 (🐚 ${DEEP_COACH_SHELL_COST}개)`
+                        )}
+                      </button>
+                      {!(file instanceof File) && user && (
+                        <div className="deep-coach-relink-hint">
+                          {isEn
+                            ? 'Saved report — clicking above lets you select your audio file and start immediately.'
+                            : '저장된 기록입니다. 클릭 후 원음 파일(.mp3/.wav)을 선택하면 즉시 청음 진단이 시작됩니다.'}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                  <div className="deep-coach-report-card">
+                    <div className="deep-coach-report-top">
+                      <span className="deep-coach-badge verified">
+                        {isEn
+                          ? 'DEEP COACH · EAR AUDITION VERIFIED'
+                          : 'DEEP COACH · 실전 청음 완료'}
+                      </span>
+                      <span className="deep-coach-meta-pill">
+                        {activeDeepCoach?.daw_id && activeDeepCoach.daw_id !== 'universal'
+                          ? `${activeDeepCoach.daw_id.toUpperCase()} · `
+                          : 'STUDIO DSP · '}
+                        {Math.round((activeDeepCoach?.latency_ms || 8000) / 100) / 10}s
+                      </span>
+                    </div>
+
+                    <div className="deep-coach-headline">{coaching.headline}</div>
+
+                    {coaching.ear_audit && (
+                      <div className="deep-coach-audit-grid">
+                        <div className="deep-coach-audit-item">
+                          <div className="deep-coach-audit-label">
+                            {result?.is_instrumental
+                              ? (isEn ? 'Lead Sound & Vocal Pocket' : '리드 사운드 · 보컬 포켓 여유도')
+                              : (isEn ? 'Vocal Tone & Diction' : '보컬 톤 · 가사 전달력')}
+                          </div>
+                          <div className="deep-coach-audit-text">{coaching.ear_audit.vocal_tone_and_diction}</div>
+                        </div>
+                        <div className="deep-coach-audit-item">
+                          <div className="deep-coach-audit-label">
+                            {isEn ? 'Arrangement & Groove' : '편곡 · 리듬 그루브'}
+                          </div>
+                          <div className="deep-coach-audit-text">{coaching.ear_audit.arrangement_and_groove}</div>
+                        </div>
+                        <div className="deep-coach-audit-item">
+                          <div className="deep-coach-audit-label">
+                            {isEn ? 'Hook Memorability' : '후렴 각인력 · 훅'}
+                          </div>
+                          <div className="deep-coach-audit-text">{coaching.ear_audit.hook_memorability}</div>
+                        </div>
+                      </div>
+                    )}
+
+                    {Array.isArray(coaching.timecode_notes) && coaching.timecode_notes.length > 0 && (
+                      <div className="deep-coach-section">
+                        <div className="deep-coach-sec-title">
+                          {isEn ? 'Timecode Ear Notes (Tap to Jump)' : '초 단위 청음 구간 노트 (터치 시 파형 이동)'}
+                        </div>
+                        <div className="deep-coach-timecode-list">
+                          {coaching.timecode_notes.map((note, nIdx) => (
+                            <div key={nIdx} className="deep-coach-timecode-row">
+                              <button
+                                type="button"
+                                className="deep-coach-jump-btn"
+                                onClick={() => audioUrl && seekToSecond(note.song_sec)}
+                                disabled={!audioUrl}
+                                title={audioUrl ? (isEn ? 'Jump to timestamp' : '해당 구간으로 이동') : ''}
+                              >
+                                ▶ {note.time_label}
+                              </button>
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <span className={`deep-coach-tag ${String(note.tag || '').toLowerCase()}`}>
+                                  {deepCoachTagLabels[note.tag] || note.tag}
+                                </span>
+                                <div className="deep-coach-note-text">{note.comment}</div>
+                                {note.action_fix && (
+                                  <div className="deep-coach-note-fix">
+                                    <strong>{isEn ? 'Prescription: ' : '즉시 처방: '}</strong>
+                                    <span>{note.action_fix}</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {Array.isArray(coaching.daw_prescriptions) && coaching.daw_prescriptions.length > 0 && (
+                      <div className="deep-coach-section">
+                        <div className="deep-coach-sec-title">
+                          {isEn ? 'Priority Mix & Master Prescriptions (Switch DAW Free)' : '우선순위별 실전 DAW 처방전 (DAW 즉시 전환)'}
+                        </div>
+                        <div className="deep-coach-daw-bar" role="tablist" aria-label="DAW Selector">
+                          {COACH_DAW_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`deep-coach-daw-pill ${selectedCoachDaw === opt.id ? 'active' : ''}`}
+                              onClick={() => handleSelectCoachDaw(opt.id)}
+                            >
+                              {isEn ? opt.en : opt.ko}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="deep-coach-rx-list">
+                          {coaching.daw_prescriptions.map((rx, rIdx) => (
+                            <div key={rIdx} className="deep-coach-rx-card">
+                              <div className="deep-coach-rx-head">
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span className="deep-coach-rx-prio">
+                                    {isEn ? `STEP ${rIdx + 1}` : `${rIdx + 1}순위`}
+                                  </span>
+                                  <span className="deep-coach-rx-target">{rx.target_element}</span>
+                                </div>
+                                <span className="deep-coach-rx-fact">{rx.measured_fact}</span>
+                              </div>
+                              {rx.why_and_effect && (
+                                <div className="deep-coach-rx-why">{rx.why_and_effect}</div>
+                              )}
+                              <div className="deep-coach-rx-knob">
+                                {resolveCoachDawKnob(rx, selectedCoachDaw, isEn)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {coaching.release_action && (
+                      <div className="deep-coach-release-box">
+                        <div>
+                          <strong style={{ color: '#1ed760' }}>
+                            {isEn ? 'Mastering Target:' : '마스터링 타겟:'}{' '}
+                          </strong>
+                          <span>{coaching.release_action.mastering_target}</span>
+                        </div>
+                        <div>
+                          <strong style={{ color: '#38bdf8' }}>
+                            {isEn ? '15s Short-Form Cut:' : '15초 숏폼 공략:'}{' '}
+                          </strong>
+                          <span>{coaching.release_action.shortform_cut_strategy}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <ShellConfirmModal
+                  isOpen={deepCoachConfirmOpen}
+                  onClose={() => setDeepCoachConfirmOpen(false)}
+                  onConfirm={executeDeepCoach}
+                  cost={DEEP_COACH_SHELL_COST}
+                  currentBalance={shellTokens}
+                  lang={lang}
+                  title={isEn ? 'Unlock Deep Coach DAW Prescriptions?' : 'Deep Coach 초 단위 · DAW 정밀 처방을 열까요?'}
+                  message={
+                    isEn
+                      ? 'Combines studio LUFS/Phase measurements with 36s highlight analysis to generate exact timestamped mix notes and DAW knob settings.\n(Shells are deducted only after the report succeeds.)'
+                      : '실측 스튜디오 수치와 하이라이트 36초 구간 분석을 결합해 초 단위 타임코드 노트와 DAW 실전 노브 세팅표를 생성합니다.\n(리포트 생성이 정상 완료된 후에만 조개 3개가 차감됩니다.)'
+                  }
+                  confirmLabel={isEn ? `Unlock Prescriptions (🐚 ${DEEP_COACH_SHELL_COST})` : `정밀 처방 열기 (🐚 ${DEEP_COACH_SHELL_COST}개)`}
+                />
               </div>
-            );
-          })()}
-        </div>
+            </div>
       )}
 
-      {/* 탭 2: 레퍼런스 TOP 5 & 보컬 매칭 */}
-      {reportTab === 'reference' && (() => {
-        const dispVocal = isEn ? localizeVocalMatchEn(result.vocal_match, result) : result.vocal_match;
+      {/* 탭 1 (메인): 오디오 DNA 6축 바 & 스튜디오 마스터링 미터 + 사운드 진단 유도 CTA */}
+      {reportTab === 'dna' && (() => {
+        const meter = result?.studio_metering || result?.extracted_features?.studio_metering || null;
+        const ls = meter?.loudness_standard;
+        const tp = meter?.true_peak;
+        const sp = meter?.stereo_phase;
+        const mx = meter?.mix_separation_proxy;
+
+        const tpStatusText = {
+          ISP_CLIPPING_RISK: isEn ? 'ISP Clipping Risk' : '클리핑 위험 (ISP 초과)',
+          LOUD_MASTER_BORDERLINE: isEn ? 'Loud Master Ceiling' : '고음압 마스터 경계',
+          OPTIMAL_STREAMING_CEILING: isEn ? 'Optimal Ceiling' : '스트리밍 적정 헤드룸',
+          EXCESS_HEADROOM: isEn ? 'Extra Headroom' : '음압 보강 여력 있음',
+        };
+        const monoStatusText = {
+          CRITICAL_PHASE_CANCEL: isEn ? 'Phase Cancel Risk' : '위상 역전 주의',
+          LOW_END_SIDE_LEAK: isEn ? 'Low-End Side Leak' : '저역 사이드 누수',
+          NARROW_CENTER_HEAVY: isEn ? 'Center-Focused' : '모노 중심 이미지',
+          CLEAN_STEREO_IMAGE: isEn ? 'Clean Mono Compat' : '모노 호환 양호',
+          MONO_SOURCE: isEn ? 'Mono Source' : '모노 음원',
+        };
+        const pocketStatusText = {
+          VOCAL_MASKED_BY_SIDES: isEn ? 'Masked by Sides' : '사이드 반주에 묻힘',
+          LOW_MID_MUD_MASKING: isEn ? 'Low-Mid Mud Masking' : '중저역 마스킹 주의',
+          FORWARD_CLEAR_POCKET: isEn ? 'Clear Vocal Pocket' : '보컬 포켓 선명',
+        };
+
+        const tpColor = tp?.clipping_status === 'ISP_CLIPPING_RISK' ? '#fb7185' : tp?.clipping_status === 'LOUD_MASTER_BORDERLINE' ? '#fbbf24' : '#1ed760';
+        const monoColor = sp?.mono_status === 'CRITICAL_PHASE_CANCEL' ? '#fb7185' : sp?.mono_status === 'LOW_END_SIDE_LEAK' ? '#fbbf24' : '#1ed760';
+        const pocketColor = mx?.vocal_pocket_status === 'FORWARD_CLEAR_POCKET' ? '#1ed760' : '#fbbf24';
+        const lufsColor = (ls?.integrated_lufs ?? -14) > -8.0 ? '#fbbf24' : '#1ed760';
+
         return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {dispVocal && (
-            <div className="vocal-match-card">
-              <div style={{ fontSize: '12px', color: '#c4b5fd', fontWeight: 800, marginBottom: '6px' }}>
-                {isEn ? 'AI VOCAL DIRECTING & ARTIST MATCH' : '🎤 AI 추천 보컬 디렉팅 & 아티스트 스타일 매칭'}
+          {meter && ls && tp && sp && mx && (
+            <div className="studio-meter-board">
+              <div className="studio-meter-board-title">
+                {isEn ? 'STUDIO MASTERING METER (ITU-R BS.1770 / 4× TRUE PEAK)' : 'STUDIO MASTERING METER · 스튜디오 표준 계측'}
               </div>
-              <div style={{ fontSize: '14px', color: '#fff', fontWeight: 800, marginBottom: '4px' }}>
-                • {isEn ? 'Recommended Vocal Tone:' : '최적 보컬 톤:'}{' '}
-                <span style={{ color: '#1ed760' }}>{dispVocal.tone}</span>
+              <div className="studio-meter-grid">
+                <div className="studio-meter-card">
+                  <div className="studio-meter-label">
+                    <span className="studio-meter-dot" style={{ background: lufsColor }} />
+                    {isEn ? 'INTEGRATED LUFS' : '통합 음압 (LUFS)'}
+                  </div>
+                  <div className="studio-meter-val" style={{ color: lufsColor }}>
+                    {ls.integrated_lufs} LUFS
+                  </div>
+                  <div className="studio-meter-sub">
+                    LRA {ls.lra_lu} LU · {isEn ? 'Stream' : '스트리밍'} {ls.streaming_delta_db > 0 ? `+${ls.streaming_delta_db}` : ls.streaming_delta_db} dB
+                  </div>
+                </div>
+
+                <div className="studio-meter-card">
+                  <div className="studio-meter-label">
+                    <span className="studio-meter-dot" style={{ background: tpColor }} />
+                    {isEn ? 'TRUE PEAK (4× ISP)' : '트루 피크 (4× ISP)'}
+                  </div>
+                  <div className="studio-meter-val" style={{ color: tpColor }}>
+                    {tp.true_peak_dbtp > 0 ? `+${tp.true_peak_dbtp}` : tp.true_peak_dbtp} dBTP
+                  </div>
+                  <div className="studio-meter-sub">
+                    {tpStatusText[tp.clipping_status] || tp.clipping_status}
+                  </div>
+                </div>
+
+                <div className="studio-meter-card">
+                  <div className="studio-meter-label">
+                    <span className="studio-meter-dot" style={{ background: monoColor }} />
+                    {isEn ? 'STEREO PHASE & SUB' : '스테레오 위상 & 저역'}
+                  </div>
+                  <div className="studio-meter-val" style={{ color: monoColor }}>
+                    {sp.phase_correlation >= 0 ? `+${sp.phase_correlation}` : sp.phase_correlation}
+                  </div>
+                  <div className="studio-meter-sub">
+                    120Hz Side {sp.low_120hz_side_pct}% · {monoStatusText[sp.mono_status] || sp.mono_status}
+                  </div>
+                </div>
+
+                <div className="studio-meter-card">
+                  <div className="studio-meter-label">
+                    <span className="studio-meter-dot" style={{ background: pocketColor }} />
+                    {result?.is_instrumental
+                      ? (isEn ? 'CENTER POCKET FOCUS' : '센터 멜로디 포켓')
+                      : (isEn ? 'VOCAL POCKET FOCUS' : '보컬 포켓 선명도')}
+                  </div>
+                  <div className="studio-meter-val" style={{ color: pocketColor }}>
+                    {mx.center_vocal_focus_db !== null && mx.center_vocal_focus_db !== undefined
+                      ? `${mx.center_vocal_focus_db >= 0 ? '+' : ''}${mx.center_vocal_focus_db} dB`
+                      : (isEn ? 'Mono' : '모노 음원')}
+                  </div>
+                  <div className="studio-meter-sub">
+                    vs Mud {mx.vocal_to_mud_db >= 0 ? `+${mx.vocal_to_mud_db}` : mx.vocal_to_mud_db} dB · {pocketStatusText[mx.vocal_pocket_status] || mx.vocal_pocket_status}
+                  </div>
+                </div>
               </div>
-              <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700, marginBottom: '6px' }}>
-                • {isEn ? 'Reference Artists:' : '레퍼런스 아티스트:'} {dispVocal.artists}
-              </div>
-              <p style={{ fontSize: '12px', color: '#d4d4d8', lineHeight: 1.5, margin: 0 }}>
-                {dispVocal.reason}
-              </p>
             </div>
           )}
 
-          <div className="ref-disclaimer-box">
-            <div style={{ fontSize: '12px', color: '#1ed760', fontWeight: 800, marginBottom: '2px' }}>
-              {isEn
-                ? "* Sonic Texture & Physical Spec Matching — Not a Melody Plagiarism Check."
-                : "※ 멜로디 표절 검사가 아닌 '사운드 질감 & 물리적 스펙' 매칭입니다."}
-            </div>
-            <div style={{ fontSize: '11.5px', color: '#a1a1aa' }}>
-              {isEn
-                ? 'Commercial chart hits matched by Tempo (BPM), Mastering Loudness, Energy, and Groove.'
-                : '템포(BPM), 마스터링 음압, 에너지, 리듬 바운스가 유사한 실제 차트 레퍼런스 히트곡입니다.'}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {result.similar_tracks?.map((track, idx) => (
-              <div key={idx} className="ref-track-card">
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 800, fontSize: '13.5px', color: '#fff' }}>
-                    {idx + 1}. {track.title}{' '}
-                    <span style={{ color: '#a1a1aa', fontWeight: 400 }}>- {track.artist}</span>
-                  </div>
-                  <div style={{ fontSize: '11.5px', color: '#a1a1aa', marginTop: '3px' }}>
-                    <span style={{ color: '#1ed760', fontWeight: 700 }}>[{track.genre}]</span>{' '}
-                    {isEn ? localizeRefSpecsEn(track) : track.ref_specs}
-                  </div>
-                </div>
-                <div className="ref-sim-pill">
-                  {isEn ? `${track.similarity || track.match_rate}% Match` : `스펙 부합 ${track.similarity || track.match_rate}%`}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-        );
-      })()}
-
-      {/* 탭 3: 오디오 DNA 6축 바 & 6대 스펙 */}
-      {reportTab === 'dna' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div className="dna-profile-box">
-            <div style={{ fontSize: '13px', fontWeight: 850, color: '#fff', marginBottom: '8px' }}>
-              {isEn ? 'AUDIO DNA 6-AXIS PROFILE' : '🧬 AUDIO DNA 6대 핵심 프로필 (유저 가이드 포함)'}
+            <div className="dna-profile-header">
+              <div style={{ fontSize: '13px', fontWeight: 850, color: '#fff' }}>
+                {isEn ? '🧬 AUDIO DNA 6-AXIS PROFILE' : '🧬 AUDIO DNA 6대 핵심 프로필'}
+              </div>
+              <div className="dna-meta-chips">
+                <span className="dna-meta-chip">{result.extracted_features.tempo} BPM</span>
+                <span className="dna-meta-chip">
+                  {result.extracted_features.key_name || getKeyName(result.extracted_features.key, result.extracted_features.mode)}
+                </span>
+              </div>
             </div>
             <AudioDNAProfileBars features={result.extracted_features} lang={lang} />
           </div>
 
-          <div className="spec-cards-grid">
-            <div className="spec-mini-card">
-              <div className="spec-label">{isEn ? 'TEMPO (BPM)' : 'TEMPO (템포)'}</div>
-              <div className="spec-value">{result.extracted_features.tempo} BPM</div>
-            </div>
-            <div className="spec-mini-card">
-              <div className="spec-label">{isEn ? 'KEY & MODE' : 'KEY & MODE (조성)'}</div>
-              <div className="spec-value">
-                {result.extracted_features.key_name || getKeyName(result.extracted_features.key, result.extracted_features.mode)}
+          <div className="dna-doctor-invite-card">
+            <div className="dna-doctor-invite-left">
+              <div className="kkiri-holo-avatar">
+                <img src="/icon-192.png" alt="KKIRI" />
+                <span className="kkiri-live-dot" />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div className="dna-doctor-invite-title">
+                  {doctorImprovements.length > 0
+                    ? (isEn
+                        ? `${doctorImprovements.length} Mix Improvements Found in Sound Doctor`
+                        : `개선 포인트 ${doctorImprovements.length}건 · 사운드 닥터에서 처방 확인`)
+                    : (isEn
+                        ? 'Core Balance Solid — View Full Doctor Notes'
+                        : '기초 밸런스 양호 · 사운드 닥터 리포트 확인')}
+                </div>
+                <div className="dna-doctor-invite-sub">
+                  {isEn
+                    ? 'Switch back to AI Sound Doctor for measured causes, quick fixes, and Deep Coach DAW settings.'
+                    : 'AI 사운드 닥터 탭에서 실측 근거, 1차 처방 및 Deep Coach DAW 세팅값을 확인하세요.'}
+                </div>
               </div>
             </div>
-            <div className="spec-mini-card">
-              <div className="spec-label">{isEn ? 'LOUDNESS (LUFS)' : 'LOUDNESS (평균 음압)'}</div>
-              <div className="spec-value" style={{ color: '#1ed760' }}>
-                {result.extracted_features.loudness} dB
-              </div>
-            </div>
-            <div className="spec-mini-card">
-              <div className="spec-label">{isEn ? 'DANCEABILITY' : 'DANCEABILITY (그루브)'}</div>
-              <div className="spec-value">{Math.round(result.extracted_features.danceability * 100)}%</div>
-            </div>
-            <div className="spec-mini-card">
-              <div className="spec-label">{isEn ? 'ENERGY' : 'ENERGY (트랙 에너지)'}</div>
-              <div className="spec-value">{Math.round(result.extracted_features.energy * 100)}%</div>
-            </div>
-            <div className="spec-mini-card">
-              <div className="spec-label">{isEn ? 'VALENCE (MOOD)' : 'VALENCE (밝기·무드)'}</div>
-              <div className="spec-value">{Math.round(result.extracted_features.valence * 100)}%</div>
-            </div>
+            <button
+              type="button"
+              className="dna-doctor-invite-btn"
+              onClick={openDoctorFromDna}
+            >
+              {isEn ? 'Open Sound Doctor →' : '🩺 사운드 닥터 보기 →'}
+            </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ⑤ 하단 기술적 신뢰 장치: 엔지니어링 상세 스펙 접이식 토글 */}
       <div style={{ marginTop: '4px' }}>
@@ -2696,21 +2899,21 @@ export default function SingleAnalyzer({
             {isEn ? (
               <>
                 <p>• <strong>Training Dataset:</strong> Trained on <strong>73,975 curated commercial chart tracks</strong> (filtered for non-music & duplicates)</p>
-                <p>• <strong>Left Brain (ML Engine):</strong> CatBoostRegressor dual-percentile · <strong>71.3% Hit Precision</strong> · <strong>78.0% Top-15% Genre Accuracy</strong></p>
-                <p>• <strong>Right Brain (Deep Learning Audio):</strong> Pre-trained <strong>LAION-CLAP DL 48kHz</strong> neural waveform audition & 6-band mix defect scan</p>
-                <p>• <strong>Dynamic AI Sound Doctor:</strong> <strong>1:1 Delta Comparison</strong> against your closest chart hit reference & <strong>Top 3 Critical Mix Prescriptions</strong></p>
-                <p>• <strong>Live Chart Calibration:</strong> Benchmarked against Korean & Global chart standards (LUFS · BPM · Groove deltas) via YouTube Music trends</p>
-                <p>• <strong>Signal Processing Pipeline:</strong> Extracts <strong>18 physical DSP specs</strong> via Librosa Chroma, HPSS & PLP</p>
-                <p>• <strong>Evaluation Scope:</strong> Pure sonic & mastering market-fit independent of artist fame, marketing spend, or fandom bias</p>
+                <p>• <strong>Dual-Brain Scoring Split:</strong> Single Track Analysis uses <strong>55 : 45</strong> (Composition 55% + Studio Sound Engine B v2 45%), while Multi-Track Title Picker uses <strong>75 : 25</strong> (Commercial-First), with Rough Diamond protection (Composition &ge; 75 &amp; Sound &lt; 70)</p>
+                <p>• <strong>Left Brain (ML Engine A · 55%):</strong> CatBoostRegressor dual-percentile · <strong>71.3% Hit Precision</strong> · <strong>78.0% Top-15% Genre Accuracy</strong></p>
+                <p>• <strong>Right Brain (Studio Engine B v2 · 45%):</strong> <strong>ITU-R BS.1770 Integrated LUFS · LRA · 4x Oversampling True Peak (dBTP) · M/S Stereo Phase &amp; Sub-120Hz Mono Compatibility · Center-Vocal Pocket &amp; Air Band physics (78%)</strong> + <strong>LAION-CLAP 48kHz neural audition (22%)</strong>, with Pro Studio Acoustic Ballad &amp; Streaming-Normalized Master protection</p>
+                <p>• <strong>AI Sound Doctor (Free) &amp; Deep Coach (3 🐚):</strong> Free Doctor gives a concise <strong>1-line summary of your top mix improvements</strong> (21-module scan); optional Deep Coach audits the 36s highlight via Zero-Retention audio audition with <strong>precision studio mix/mastering parameter prescriptions</strong> &amp; timestamps</p>
+                <p>• <strong>Live Chart Calibration &amp; 48kHz DSP Pipeline:</strong> Benchmarked against Korean &amp; Global YouTube Music chart standards, plus full-track dynamic structure, 1st chorus arrival, and 15s viral hook tracking</p>
+                <p>• <strong>Evaluation Scope:</strong> Pure sonic &amp; mastering market-fit independent of artist fame, marketing spend, or fandom bias</p>
               </>
             ) : (
               <>
                 <p>• <strong>학습 데이터셋:</strong> 글로벌 상업 음원 <strong>73,975곡 차트 학습</strong> (중복·비음악 노이즈 제거 정예 DB)</p>
-                <p>• <strong>좌뇌(ML) 검증 지표:</strong> CatBoostRegressor 듀얼 백분위 · <strong>히트곡 정밀도 71.3%</strong> · <strong>장르별 상위 15% 정확도 78.0%</strong></p>
-                <p>• <strong>우뇌(DL) 청각 엔진:</strong> 사전학습 오디오 딥러닝 <strong>LAION-CLAP DL 48kHz</strong> 하이라이트 파형 직접 청음 및 6대 믹싱 결함 진단</p>
-                <p>• <strong>동적 AI Sound Doctor:</strong> 여러분의 곡과 가장 근접한 히트곡(similar_tracks[0])과 <strong>1:1 델타 비교</strong> 및 <strong>15종 음향 결함 모듈 중 심각도 TOP 3 동적 선별</strong></p>
-                <p>• <strong>최신 차트 트렌드 보정:</strong> <strong>YouTube Music API</strong> 기반 한국·글로벌 인기 차트 레퍼런스 연동 및 장르별 마스터링 기준점(LUFS·BPM·그루브 델타) 보정</p>
-                <p>• <strong>신호 처리 파이프라인:</strong> Librosa 크로마·HPSS·PLP 기반 <strong>18개 물리 스펙 보존</strong> (13개 기본 음향 피처 + 5대 파생 변수)</p>
+                <p>• <strong>듀얼 브레인 점수 비율 분리:</strong> 단일곡 정밀 분석은 <strong>55 : 45</strong>(작곡·편곡 55% + 스튜디오 사운드 Engine B v2 45%), 타이틀곡 선정은 <strong>75 : 25</strong>(상업성 우선)로 산출하며 <strong>다이아몬드 원석 보호 게이트</strong>(작곡 75점↑ &amp; 사운드 70점↓)가 적용됩니다</p>
+                <p>• <strong>좌뇌(ML Engine A · 55%):</strong> CatBoostRegressor 듀얼 백분위 · <strong>히트곡 정밀도 71.3%</strong> · <strong>장르별 상위 15% 정확도 78.0%</strong></p>
+                <p>• <strong>우뇌(Studio Engine B v2 · 45%):</strong> <strong>ITU-R BS.1770 통합 음압(LUFS) · LRA · 4x 오버샘플링 True Peak(dBTP) · M/S 위상 및 120Hz 이하 모노 호환성 · 보컬 포켓/에어 대역 물리 분석(78%)</strong> + <strong>LAION-CLAP 48kHz 딥러닝 청음(22%)</strong> 결합 (프로 어쿠스틱 발라드·스트리밍 노멀라이즈 마스터 보호 로직 탑재)</p>
+                <p>• <strong>AI 사운드 닥터(무료) &amp; Deep Coach(🐚 3개):</strong> 무료 사운드 닥터는 21종 음향 결함 모듈 기반 <strong>핵심 개선 포인트를 1줄씩 간결하게 요약</strong>하며, 선택형 Deep Coach는 Zero-Retention 36초 직접 청음으로 <strong>스튜디오 정밀 믹싱·마스터링 파라미터</strong>와 초 단위 구간 코멘트를 처방합니다</p>
+                <p>• <strong>최신 차트 보정 &amp; 48kHz 신호 처리 파이프라인:</strong> <strong>YouTube Music</strong> 한국·글로벌 차트 기준점 연동 및 전곡 다이내믹 구조·첫 후렴 진입·15초 숏폼 킬링파트 자동 추적</p>
                 <p>• <strong>평가 기준 정의:</strong> 아티스트 인지도·마케팅 자본 등 외부 요인을 제외한 순수 오디오 파형·마스터링 스펙 기반의 상업적 시장 부합도 산출</p>
               </>
             )}

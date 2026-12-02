@@ -1490,36 +1490,6 @@ body {
   font-weight: 600;
 }
 
-.kkiri-daw-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.kkiri-daw-chip {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #d4d4d8;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 5px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: all 0.16s ease;
-}
-
-.kkiri-daw-chip:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
-}
-
-.kkiri-daw-chip.active {
-  background: rgba(30, 215, 96, 0.16);
-  border-color: rgba(30, 215, 96, 0.6);
-  color: #1ed760;
-  box-shadow: 0 0 12px rgba(30, 215, 96, 0.18);
-}
-
 .kkiri-coach-stage {
   padding: 14px;
   display: flex;
@@ -2728,4 +2698,781 @@ body {
   font-size: 11.5px;
   font-weight: 900;
   flex-shrink: 0;
+}
+
+
+/* =====================================================================
+   v5.0 Studio Mastering Meter & Deep Coach Audio Audition Styles
+   ===================================================================== */
+.studio-meter-board {
+  padding: 14px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(16, 20, 28, 0.92) 0%, rgba(11, 13, 19, 0.95) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.studio-meter-board-title {
+  font-size: 11.5px;
+  font-weight: 850;
+  letter-spacing: 0.4px;
+  color: #7dd3fc;
+}
+
+.studio-meter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .studio-meter-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.studio-meter-card {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.studio-meter-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #a1a1aa;
+}
+
+.studio-meter-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.studio-meter-val {
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.studio-meter-sub {
+  font-size: 11px;
+  color: #d4d4d8;
+  line-height: 1.35;
+}
+
+.deep-coach-wrap {
+  margin-top: 2px;
+}
+
+.deep-coach-promo-card,
+.deep-coach-report-card {
+  padding: 16px;
+  border-radius: 16px;
+  background: linear-gradient(155deg, rgba(24, 20, 40, 0.92) 0%, rgba(13, 15, 22, 0.96) 100%);
+  border: 1px solid rgba(168, 85, 247, 0.38);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.deep-coach-badge {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(168, 85, 247, 0.18);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  color: #e9d5ff;
+  margin-bottom: 6px;
+}
+
+.deep-coach-badge.verified {
+  background: rgba(30, 215, 96, 0.16);
+  border-color: rgba(30, 215, 96, 0.5);
+  color: #1ed760;
+  margin-bottom: 0;
+}
+
+.deep-coach-promo-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.35;
+}
+
+.deep-coach-promo-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: #d4d4d8;
+  line-height: 1.55;
+}
+
+.deep-coach-error-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(251, 113, 133, 0.14);
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  color: #fecdd3;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.deep-coach-cta-btn {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(30, 215, 96, 0.55);
+  background: linear-gradient(135deg, rgba(30, 215, 96, 0.22) 0%, rgba(139, 92, 246, 0.26) 100%);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.deep-coach-cta-btn:hover:not(:disabled) {
+  border-color: #1ed760;
+  transform: translateY(-1px);
+}
+
+.deep-coach-cta-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.deep-coach-cta-btn.is-loading {
+  opacity: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border-color: rgba(30, 215, 96, 0.72);
+  animation: deepCoachPulse 2.2s ease-in-out infinite;
+}
+
+@keyframes deepCoachPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(30, 215, 96, 0.14);
+  }
+  50% {
+    box-shadow: 0 0 18px 2px rgba(30, 215, 96, 0.24);
+  }
+}
+
+.deep-coach-live-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #1ed760;
+  flex-shrink: 0;
+  animation: deepCoachSpin 0.8s linear infinite;
+}
+
+@keyframes deepCoachSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.deep-coach-step-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.deep-coach-step-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  transition: background 0.25s ease, transform 0.25s ease;
+}
+
+.deep-coach-step-dot.active {
+  background: #1ed760;
+  transform: scale(1.25);
+}
+
+.deep-coach-report-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.deep-coach-meta-pill {
+  font-size: 11px;
+  font-weight: 800;
+  color: #a1a1aa;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.deep-coach-headline {
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.45;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  border-left: 3px solid #1ed760;
+}
+
+.deep-coach-audit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 680px) {
+  .deep-coach-audit-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.deep-coach-audit-item {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.deep-coach-audit-label {
+  font-size: 11px;
+  font-weight: 850;
+  color: #7dd3fc;
+  margin-bottom: 4px;
+}
+
+.deep-coach-audit-text {
+  font-size: 12px;
+  color: #e4e4e7;
+  line-height: 1.5;
+}
+
+.deep-coach-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deep-coach-sec-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: #c4b5fd;
+}
+
+.deep-coach-timecode-list,
+.deep-coach-rx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deep-coach-timecode-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.deep-coach-jump-btn {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(30, 215, 96, 0.45);
+  background: rgba(30, 215, 96, 0.14);
+  color: #1ed760;
+  font-size: 11.5px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.deep-coach-jump-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.deep-coach-tag {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 6px;
+  margin-bottom: 4px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+
+.deep-coach-tag.killing_part {
+  background: rgba(30, 215, 96, 0.16);
+  color: #1ed760;
+}
+
+.deep-coach-tag.mix_bottleneck {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}
+
+.deep-coach-note-text {
+  font-size: 12.5px;
+  color: #e4e4e7;
+  line-height: 1.48;
+}
+
+.deep-coach-note-fix {
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #e4e4e7;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: rgba(30, 215, 96, 0.08);
+  border-left: 2.5px solid #1ed760;
+}
+
+.deep-coach-note-fix strong {
+  color: #1ed760;
+  font-weight: 850;
+}
+
+.deep-coach-daw-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.deep-coach-daw-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #a1a1aa;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.deep-coach-daw-pill:hover {
+  border-color: rgba(168, 85, 247, 0.5);
+  color: #e4e4e7;
+}
+
+.deep-coach-daw-pill.active {
+  border-color: rgba(30, 215, 96, 0.65);
+  background: rgba(30, 215, 96, 0.16);
+  color: #1ed760;
+}
+
+.deep-coach-rx-card {
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deep-coach-rx-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.deep-coach-rx-prio {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  color: #e9d5ff;
+  white-space: nowrap;
+}
+
+.deep-coach-rx-target {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.deep-coach-rx-fact {
+  font-size: 11px;
+  font-weight: 850;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+}
+
+.deep-coach-rx-why {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #cbd5e1;
+}
+
+.deep-coach-rx-knob {
+  font-size: 12px;
+  color: #f4f4f5;
+  line-height: 1.5;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.deep-coach-release-box {
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: rgba(30, 215, 96, 0.07);
+  border: 1px solid rgba(30, 215, 96, 0.25);
+  font-size: 12px;
+  color: #e4e4e7;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* =====================================================================
+   AI 사운드 닥터 1줄 요약 카드 & Deep Coach 자연 연결 브릿지
+   ===================================================================== */
+.doctor-lite-card {
+  padding: 14px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.doctor-lite-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.doctor-lite-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.doctor-free-pill {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(30, 215, 96, 0.14);
+  border: 1px solid rgba(30, 215, 96, 0.4);
+  color: #1ed760;
+  white-space: nowrap;
+}
+
+.doctor-lite-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.doctor-lite-count {
+  font-size: 11px;
+  font-weight: 800;
+  color: #a1a1aa;
+}
+
+.doctor-1line-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.doctor-1line-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.doctor-1line-row.ok {
+  background: rgba(30, 215, 96, 0.07);
+  border-color: rgba(30, 215, 96, 0.25);
+}
+
+.doctor-detail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.doctor-detail-card.ok {
+  background: rgba(30, 215, 96, 0.07);
+  border-color: rgba(30, 215, 96, 0.26);
+}
+
+.doctor-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.doctor-detail-meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  align-self: flex-start;
+}
+
+.doctor-detail-summary {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #d4d4d8;
+}
+
+.doctor-detail-action {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #e4e4e7;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(30, 215, 96, 0.07);
+  border-left: 2.5px solid #1ed760;
+}
+
+.doctor-detail-action strong {
+  color: #1ed760;
+  font-weight: 850;
+}
+
+.dna-profile-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.dna-meta-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dna-meta-chip {
+  font-size: 11px;
+  font-weight: 800;
+  color: #d4d4d8;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.doctor-bridge-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(139, 92, 246, 0.10);
+  border: 1px dashed rgba(168, 85, 247, 0.4);
+}
+
+.doctor-bridge-text {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e9d5ff;
+  line-height: 1.45;
+  flex: 1;
+  min-width: 180px;
+}
+
+.doctor-bridge-btn {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(168, 85, 247, 0.55);
+  background: rgba(139, 92, 246, 0.22);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 850;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.doctor-bridge-btn:hover {
+  border-color: #c084fc;
+  background: rgba(139, 92, 246, 0.36);
+}
+
+.doctor-flow-connector {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: -2px 0;
+}
+
+.doctor-flow-connector span {
+  font-size: 10.5px;
+  font-weight: 850;
+  color: #c4b5fd;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(139, 92, 246, 0.16);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+}
+
+/* 2단 탭 + 빛나는 사운드 진단 탭 + KKIRI 유도 배너 */
+.report-2tab-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  background: rgba(18, 18, 24, 0.95);
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--border-glass);
+}
+
+@keyframes kkiriDoctorGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(30, 215, 96, 0.35), 0 0 12px rgba(139, 92, 246, 0.22);
+    border-color: rgba(30, 215, 96, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(30, 215, 96, 0.72), 0 0 20px rgba(30, 215, 96, 0.35);
+    border-color: rgba(30, 215, 96, 0.85);
+  }
+}
+
+.report-tab-btn-glow {
+  color: #e9d5ff !important;
+  background: linear-gradient(135deg, rgba(30, 215, 96, 0.10) 0%, rgba(139, 92, 246, 0.18) 100%);
+  border: 1px solid rgba(30, 215, 96, 0.45);
+  animation: kkiriDoctorGlow 2.4s ease-in-out infinite;
+}
+
+.doctor-lite-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.doctor-lite-identity .doctor-lite-title-wrap {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.dna-doctor-invite-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 15px;
+  border-radius: 15px;
+  background: linear-gradient(135deg, rgba(20, 26, 32, 0.95) 0%, rgba(30, 20, 48, 0.94) 100%);
+  border: 1px solid rgba(30, 215, 96, 0.42);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32), 0 0 18px rgba(30, 215, 96, 0.12);
+}
+
+.dna-doctor-invite-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.dna-doctor-invite-title {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1.35;
+}
+
+.dna-doctor-invite-sub {
+  font-size: 11.5px;
+  color: #d4d4d8;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.dna-doctor-invite-btn {
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(30, 215, 96, 0.7);
+  background: linear-gradient(135deg, #1ed760 0%, #10b981 100%);
+  color: #09090b;
+  font-size: 12.5px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(30, 215, 96, 0.28);
+  transition: transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.dna-doctor-invite-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(30, 215, 96, 0.42);
+}
+
+.deep-coach-relink-hint {
+  text-align: center;
+  font-size: 11px;
+  color: #a1a1aa;
+  margin-top: -4px;
 }

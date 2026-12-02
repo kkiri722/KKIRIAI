@@ -41,6 +41,21 @@ function extractMetrics(result) {
   const refGroove = Math.round(Number(topRef?.raw_danceability ?? 72));
   const loudVsRef = Number((loudness - refLoud).toFixed(1));
 
+  const sm = result?.studio_metering || feat?.studio_metering || {};
+  const ls = sm?.loudness_standard || {};
+  const tpInfo = sm?.true_peak || {};
+  const spPhase = sm?.stereo_phase || {};
+  const mx = sm?.mix_separation_proxy || {};
+  const lufsVal = Number(Number(ls.integrated_lufs ?? loudness).toFixed(1));
+  const tpDb = Number(Number(tpInfo.true_peak_dbtp ?? -1.0).toFixed(2));
+  const phaseCorr = Number(Number(spPhase.phase_correlation ?? 0.75).toFixed(2));
+  const low120Side = Number(Number(spPhase.low_120hz_side_pct ?? 10.0).toFixed(1));
+  const low120Corr = Number(Number(spPhase.low_120hz_phase_corr ?? 0.85).toFixed(2));
+  const vMudDb = Number(Number(mx.vocal_to_mud_db ?? 0.0).toFixed(1));
+  const cFocDb = mx.center_vocal_focus_db;
+  const punchDb = Number(Number(mx.transient_punch_db ?? 12.0).toFixed(1));
+  const isInst = Boolean(result?.is_instrumental);
+
   return {
     tempo: Math.round(tempo),
     loudness: Number(loudness.toFixed(1)),
@@ -82,17 +97,33 @@ function extractMetrics(result) {
     mobilePresHz: Math.max(1800, harshHz - 500),
     narrowTargetW: Math.max(18, stereoW - 12),
     silenceMs: scReleaseMs * 2,
+    lufsVal,
+    tpDb,
+    tpDbStr: `${tpDb >= 0 ? '+' : ''}${tpDb.toFixed(2)}dBTP`,
+    tpShortStr: `${tpDb >= 0 ? '+' : ''}${tpDb.toFixed(1)}dBTP`,
+    phaseCorr,
+    low120Side,
+    low120Corr,
+    vMudDb,
+    vMudStr: `${vMudDb >= 0 ? '+' : ''}${vMudDb.toFixed(1)}dB`,
+    cFocDb,
+    punchDb,
+    isInst,
+    pocketOpen: cFocDb == null || Number(cFocDb) <= 8.5,
   };
 }
 
 function inferModuleId(item) {
   if (item?.module_id) return item.module_id;
   const hay = `${item?.category || ''} ${item?.ar_summary || ''} ${item?.text || ''}`.toLowerCase();
+  if (hay.includes('true peak') || hay.includes('클리핑')) return 'M16_TRUE_PEAK_CLIP';
+  if (hay.includes('120hz') || hay.includes('모노 호환') || hay.includes('위상')) return 'M17_LOW_MONO_PHASE';
+  if (hay.includes('인스트루멘탈') && hay.includes('포켓')) return 'M18_INSTRUMENTAL_POCKET';
   if (hay.includes('스테레오') || hay.includes('stereo')) return 'M05_NARROW_STEREO';
   if (hay.includes('음압') && (hay.includes('표준') || hay.includes('미달') || hay.includes('loud'))) return 'M08_UNDER_LOUDNESS';
   if (hay.includes('ceiling') || hay.includes('출력')) return 'M09_GAIN_CEILING';
   if (hay.includes('부밍') || hay.includes('저역') || hay.includes('mud')) return 'M01_MUD_LOW';
-  if (hay.includes('보컬') && (hay.includes('매몰') || hay.includes('전면') || hay.includes('presence'))) return 'M02_VOCAL_BURIED';
+  if ((hay.includes('보컬') || hay.includes('리드')) && (hay.includes('매몰') || hay.includes('전면') || hay.includes('presence'))) return 'M02_VOCAL_BURIED';
   if (hay.includes('치찰') || hay.includes('sibil')) return 'M04_SIBILANCE';
   if (hay.includes('피로') || hay.includes('하쉬') || hay.includes('harsh')) return 'M03_HARSH_HIGH';
   if (hay.includes('트랜지언트') || hay.includes('드럼 어택') || hay.includes('킥')) return 'M06_WEAK_TRANSIENT';
@@ -361,10 +392,16 @@ function buildModuleMap(m) {
       ],
     },
     M15_CHART_READY_STRENGTH: {
-      category: `✅ Commercial Chart Spectrum & ${m.keyName} Master Readiness Solid`,
+      category: m.isInst
+        ? `✅ Instrumental Master Spectrum & ${m.keyName} Balance Solid`
+        : `✅ Commercial Chart Spectrum & ${m.keyName} Master Readiness Solid`,
       expected_gain: 'Peak Ready (+2.0%p polish)',
-      delta_badge: `Low ${m.lowSum}% · Vocal Presence ${m.presPct}% · Crest ${m.crestDb}dB`,
-      ar_summary: `Sonic density, frequency balance, and your ${m.tempo} BPM groove sit solidly inside commercial chart targets. Release-ready tier—focus promo on the 15s short-form hook.`,
+      delta_badge: m.isInst
+        ? `Low ${m.lowSum}% · Lead Presence ${m.presPct}% · Crest ${m.crestDb}dB`
+        : `Low ${m.lowSum}% · Vocal Presence ${m.presPct}% · Crest ${m.crestDb}dB`,
+      ar_summary: m.isInst
+        ? `On an instrumental basis, your arrangement density, frequency balance, and ${m.tempo} BPM groove sit solidly inside commercial targets.`
+        : `Sonic density, frequency balance, and your ${m.tempo} BPM groove sit solidly inside commercial chart targets. Release-ready tier—focus promo on the 15s short-form hook.`,
       daw_presets: {
         logic: `Final Master Check: Direction Mixer 95Hz Bass Mono + Adaptive Limiter -1.0dBTP + Chorus Side +1.0dB`,
         cubase: `Final Master Check: Frequency 2 M/S (95Hz Mono) + Maximizer -1.0dBTP + Chorus +1.0dB width`,
@@ -376,6 +413,66 @@ function buildModuleMap(m) {
         `Chorus Space Polish: Automate ${m.predelayMs}ms pre-delay reverb and +1.0dB Side lift as the killing hook drops.`,
         `Sub-Phase Final Check: Confirm mono compatibility below ${m.kickHz}Hz and keep True Peak safely at -1.0dBTP.`,
         `Mobile Translation: Preserve ${m.mobilePresHz}Hz harmonics so your ${m.groovePct}% groove cuts cleanly on phone speakers.`,
+      ],
+    },
+    M16_TRUE_PEAK_CLIP: {
+      category: `⚡ Prevent True Peak (${m.tpShortStr}) Inter-Sample Clipping`,
+      expected_gain: '+3.7%p',
+      delta_badge: `True Peak ${m.tpDbStr} (Target <= -1.0dBTP) · ${m.lufsVal} LUFS`,
+      ar_summary: `Your peak reaches ${m.tpDbStr} above 0dBTP, risking harsh high-frequency distortion and AI/limiter grit after Spotify/YouTube AAC & Opus transcoding.`,
+      daw_presets: {
+        logic: `Adaptive Limiter: Set Out Ceiling to -1.0dBTP with True Peak Detection ON`,
+        cubase: `Maximizer: Set Output -1.0dBTP + Soft Clip 1.2dB before final limiter`,
+        ableton: `Limiter: Ceiling -1.0dBTP + Glue Compressor Soft Clip pre-stage`,
+        fl: `Fruity Limiter: Ceiling -1.0dB + Maximus True Peak safety trim`,
+        free: `LoudMax: Output -1.0dBTP with Inter-Sample Peak (ISP) enabled`,
+      },
+      steps: [
+        `Set Limiter Ceiling: Lock Master Limiter Output Ceiling to -1.0dBTP with 4x oversampling.`,
+        `Shave Transient Spikes: Use a soft clipper (-1.2dB) on snare/hi-hat peaks without losing ${m.lufsVal} LUFS loudness.`,
+        `Codec Check: Audition AAC/MP3 bounce after lowering ceiling to verify clean top-end.`,
+      ],
+    },
+    M17_LOW_MONO_PHASE: {
+      category: `🧭 Tighten Sub-120Hz Mono Phase Compatibility (Side ${m.low120Side}%)`,
+      expected_gain: '+4.2%p',
+      delta_badge: `Sub-120Hz Side ${m.low120Side}% · Low Phase Corr ${m.low120Corr} (Target >=0.75)`,
+      ar_summary: `Stereo energy below 120Hz is spreading wide, which can thin out your kick and bass or cause phase cancellation on mono phone and club speakers.`,
+      daw_presets: {
+        logic: `Direction Mixer: Split crossover 115Hz, Bass Spread 0% (Mono)`,
+        cubase: `Frequency 2 (M/S Mode): Side band 120Hz HPF 24dB/oct`,
+        ableton: `Utility: Enable Bass Mono at 120Hz`,
+        fl: `Maximus: Low band (<120Hz) Stereo Separation 100% Merged`,
+        free: `TDR Nova (M/S): High-pass Side channel at 120Hz 24dB/oct`,
+      },
+      steps: [
+        `Lock Bass Mono: High-pass the Side channel below 110~120Hz on your master M/S EQ or imager.`,
+        `Clean Low Reverb/Chorus: High-pass stereo FX returns at 150Hz on bass and kick (${m.kickHz}Hz).`,
+        `Stabilize Correlation: Keep full-band M/S correlation (${m.phaseCorr}) comfortably between 0.45 and 0.85.`,
+      ],
+    },
+    M18_INSTRUMENTAL_POCKET: {
+      category: `🎹 Instrumental (No Vocals) · ${m.pocketOpen ? 'Open Vocal Pocket Ready' : 'Clear 1.2-4.2kHz Pocket Recommended'} (${m.lufsVal} LUFS)`,
+      expected_gain: 'Instrumental Audit',
+      delta_badge: `Pocket/Mud ${m.vMudStr} · True Peak ${m.tpShortStr} · ${m.lufsVal} LUFS`,
+      ar_summary: m.isInst
+        ? (m.pocketOpen
+            ? `No lead vocals detected. Your center 1.2-4.2kHz pocket has clean breathing room for adding a vocal topline or releasing as a standalone beat.`
+            : `No lead vocals detected, and lead synths/guitars occupy the center 1.2-4.2kHz pocket heavily—carve 2-3dB if you plan to record vocals on top.`)
+        : `Instrumental pocket and master headroom audit (${m.lufsVal} LUFS, True Peak ${m.tpDbStr}).`,
+      daw_presets: {
+        logic: `Channel EQ: Dynamic pocket dip (-2.0dB @ 1.5~3.5kHz if adding vocals) + Limiter -1.0dBTP`,
+        cubase: `Frequency 2: Carve center 1.5~3.5kHz (-2.0dB) for topline + Maximizer -1.0dBTP`,
+        ableton: `EQ Eight: Gentle center pocket dip + Limiter -1.0dBTP + Bass Mono 120Hz`,
+        fl: `Parametric EQ 2: Mid-band pocket space + Maximus -1.0dBTP`,
+        free: `TDR Nova: Dynamic center dip 1.5~3.5kHz + LoudMax -1.0dBTP`,
+      },
+      steps: [
+        m.pocketOpen
+          ? `Adding Vocals: Your center vocal pocket is already open—keep ${m.boxyHz}Hz clean so vocals sit forward effortlessly.`
+          : `Adding Vocals: Dynamically dip center synths/guitars by -1.8 to -2.5dB across 1.2-4.2kHz to make room for a topline.`,
+        `Standalone Release: Align loudness (${m.lufsVal} LUFS) toward ${m.refLoud}dB reference and cap True Peak (${m.tpDbStr}) at -1.0dBTP.`,
+        `Low-End & Hook Check: Keep sub-120Hz mono (${m.low120Side}% side) and emphasize the 15s highlight transition.`,
       ],
     },
   };

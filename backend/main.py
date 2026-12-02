@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 import tempfile
 import threading
@@ -10,7 +11,7 @@ import librosa
 import numpy as np
 import pandas as pd
 import torch
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
+from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from catboost import CatBoostRegressor
@@ -39,6 +40,8 @@ ALLOWED_ORIGINS = [
     "https://kkiri-ai.netlify.app",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
 ]
 
 app.add_middleware(
@@ -91,6 +94,21 @@ def _check_predict_quota(ip: str):
 # 1. 좌뇌(CatBoostRegressor v1.0 검증 모델) + 듀얼 스코어 벤치마크 로드
 # =====================================================================
 _HERE_DIR = os.path.dirname(os.path.abspath(__file__))
+if _HERE_DIR not in sys.path:
+    sys.path.insert(0, _HERE_DIR)
+
+from pro_dsp import extract_studio_pro_metering
+from deep_coach import (
+    SupabaseShellGuard,
+    generate_deep_audio_coaching,
+    slice_highlight_mp3_bytes,
+)
+
+_DEEP_COACH_GUARD = SupabaseShellGuard()
+_DEEP_COACH_SHELL_COST = 3
+_COVER_SHELL_COST = 10
+_TITLE_SHELL_COST = 3
+
 print("🧠 [좌뇌] CatBoostRegressor(73,975곡 정예 모델) & 듀얼 벤치마크 로딩 중...")
 MODEL = CatBoostRegressor()
 MODEL.load_model(os.path.join(_HERE_DIR, "best_catboost_regressor.cbm"))
@@ -111,8 +129,11 @@ DEFAULT_CHART_DNA = {
     "jazz": {"bpm": 105.0, "loudness": -13.0, "energy": 0.40, "danceability": 0.56, "valence": 0.55},
 }
 
-if os.path.exists("monthly_chart_benchmark.json"):
-    with open("monthly_chart_benchmark.json", "r", encoding="utf-8") as f:
+_MONTHLY_CHART_PATH = os.path.join(_HERE_DIR, "monthly_chart_benchmark.json")
+_MUSICDATA_CSV_PATH = os.path.join(_HERE_DIR, "musicdata.csv")
+
+if os.path.exists(_MONTHLY_CHART_PATH):
+    with open(_MONTHLY_CHART_PATH, "r", encoding="utf-8") as f:
         MONTHLY_CHART_DB = json.load(f)
     print("✅ 월간 인기 차트 캐시(monthly_chart_benchmark.json) 로드 완료!")
 else:
@@ -135,9 +156,9 @@ def _background_chart_refresh_worker(target_ym: str):
     global MONTHLY_CHART_DB
     try:
         from update_monthly_chart_db import build_monthly_chart_benchmark
-        build_monthly_chart_benchmark("monthly_chart_benchmark.json")
-        if os.path.exists("monthly_chart_benchmark.json"):
-            with open("monthly_chart_benchmark.json", "r", encoding="utf-8") as f:
+        build_monthly_chart_benchmark(_MONTHLY_CHART_PATH)
+        if os.path.exists(_MONTHLY_CHART_PATH):
+            with open(_MONTHLY_CHART_PATH, "r", encoding="utf-8") as f:
                 MONTHLY_CHART_DB = json.load(f)
             print(f"✅ [{target_ym}] 월간 인기 차트 DB 백그라운드 자동 갱신 완료!")
     except Exception as e:
@@ -172,9 +193,9 @@ ensure_monthly_chart_fresh()
 
 # musicdata.csv 로드 (레퍼런스 히트곡 TOP 5 매칭용)
 HIT_SONGS_DF = None
-if os.path.exists("musicdata.csv"):
+if os.path.exists(_MUSICDATA_CSV_PATH):
     try:
-        raw_df = pd.read_csv("musicdata.csv")
+        raw_df = pd.read_csv(_MUSICDATA_CSV_PATH)
         clean_df = raw_df.dropna(subset=["track_name", "artists"]).drop_duplicates(subset=["track_id"])
         clean_df = clean_df[
             (clean_df["popularity"] >= 65)
@@ -321,6 +342,43 @@ def extract_full_audio_features(file_path: str):
     energy = float(np.clip((mean_rms * 5.2 * 0.6) + (norm_centroid * 0.4), 0.10, 0.98))
 
     y_harm, y_perc = librosa.effects.hpss(y)
+    studio_metering = extract_studio_pro_metering(
+        y_full,
+        highlight_offset=highlight_offset,
+        y_scan_11k=y_scan,
+        y_harm_22k=y_harm,
+        y_perc_22k=y_perc,
+        sr_full=48000,
+    )
+
+    # 동적 구조 분석 결과가 있으면 전곡 4구간 타임라인 경계를 실제 Intro/Verse/Chorus/Outro로 업그레이드
+    dyn_sections = (studio_metering.get("structure_analysis") or {}).get("sections") or []
+    if total_duration >= 25.0 and len(dyn_sections) == 4:
+        display_names = [
+            "Intro (도입부)",
+            "Verse (전개부)",
+            "Chorus (메인 드롭)",
+            "Outro (마무리)",
+        ]
+        upgraded_timeline = []
+        for idx_s, sec_info in enumerate(dyn_sections):
+            s_sec = round(float(sec_info.get("start_sec", 0.0)), 1)
+            e_sec = round(float(sec_info.get("end_sec", total_duration)), 1)
+            f_s = max(0, min(total_frames - 1, int(round((s_sec / max(total_duration, 1e-6)) * total_frames))))
+            f_e = max(f_s + 1, min(total_frames, int(round((e_sec / max(total_duration, 1e-6)) * total_frames))))
+            sec_rms = float(np.mean(frame_rms[f_s:f_e]))
+            sec_db = round(float(np.clip(20 * np.log10(sec_rms + 1e-6) + 4.5, -30.0, -1.0)), 1)
+            sec_energy = int(np.clip(sec_rms * 5.5 * 100, 18, 98))
+            upgraded_timeline.append({
+                "name": display_names[idx_s],
+                "start_sec": s_sec,
+                "end_sec": e_sec,
+                "time_label": f"{fmt_sec(s_sec)} ~ {fmt_sec(e_sec)}",
+                "energy": sec_energy,
+                "loudness": sec_db,
+            })
+        timeline_sections = upgraded_timeline
+
     onset_env = librosa.onset.onset_strength(y=y_perc, sr=sr)
     pulse = librosa.beat.plp(onset_envelope=onset_env, sr=sr)
     beat_clarity = float(np.mean(pulse))
@@ -481,6 +539,7 @@ def extract_full_audio_features(file_path: str):
         "valence": round(valence, 3),
         "tempo": round(tempo, 1),
         "spectral_profile": spectral_profile,
+        "studio_metering": studio_metering,
         "section_dynamics": {
             "drop_jump_db": drop_jump_db,
             "verse_energy": timeline_sections[1]["energy"] if len(timeline_sections) >= 3 else 60,
@@ -515,11 +574,13 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
     n_genre = len(GENRE_CANDIDATES)
     n_diag = len(MIX_DIAG_PROMPTS)
     non_music_prompt = "human phone call conversation, spoken voice memo or everyday talking without musical instruments"
+    inst_prompt = "purely instrumental music track with no singing and no human voice"
+    vocal_prompt = "human singing voice, vocal melody, or rap lyrics over music"
     all_texts = (
         list(HIT_PROMPTS)
         + [desc for _, desc in GENRE_CANDIDATES]
         + [desc for _, desc in MIX_DIAG_PROMPTS]
-        + [non_music_prompt]
+        + [non_music_prompt, inst_prompt, vocal_prompt]
     )
     inputs = CLAP_PROCESSOR(
         text=all_texts,
@@ -545,7 +606,11 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
         inst_val = float(audio_feats.get("instrumentalness", 0.0))
         acoust_val = float(audio_feats.get("acousticness", 0.0))
 
-        non_music_logit = float(raw_logits[-1])
+        extra_idx = n_hit + n_genre + n_diag
+        non_music_logit = float(raw_logits[extra_idx])
+        inst_logit = float(raw_logits[extra_idx + 1])
+        vocal_logit = float(raw_logits[extra_idx + 2])
+        inst_margin = inst_logit - vocal_logit
         max_music_logit = float(torch.max(raw_logits[:n_hit + n_genre]))
         clap_non_music_wins = (non_music_logit - max_music_logit) >= 0.5
 
@@ -562,6 +627,10 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
             and dance_val < 0.45
         )
         is_non_music = (not is_protected_music) and (cond_clap or cond_phys)
+        is_instrumental = bool(
+            (not is_non_music)
+            and ((inst_margin >= -0.55 and speech_val < 0.18) or inst_margin >= 0.35)
+        )
 
         # 48kHz 믹싱 결함 진단 로짓 + 5-Band 물리 스펙트럼 하이브리드 결합 (단일 문구 쏠림 방지)
         diag_logits = (raw_logits[n_hit + n_genre : n_hit + n_genre + n_diag] / 6.0).cpu().numpy()
@@ -617,8 +686,8 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
                     bonus += 0.45
                 elif g_key == "acoustic" and (audio_feats["acousticness"] >= 0.42 or (low_sum_phys < 22.0 and audio_feats["danceability"] < 0.62)):
                     bonus += 0.60
-                elif g_key == "edm" and audio_feats["energy"] >= 0.82 and audio_feats["tempo"] >= 124:
-                    bonus += 0.45
+                elif g_key == "edm" and audio_feats["energy"] >= 0.80 and audio_feats["tempo"] >= 118:
+                    bonus += 0.75 if (is_instrumental and audio_feats["acousticness"] < 0.38) else 0.45
                 scores.append(float(genre_logits[idx]) + bonus)
 
             exp_s = np.exp(np.array(scores) - np.max(scores))
@@ -632,7 +701,11 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
 
     defect_kr_labels = {
         "mud_low": f"중저역({audio_feats['spectral_profile']['mud_peak_hz']}Hz 부근) 부밍/뭉침 경향",
-        "vocal_buried": "반주 악기 대비 메인 보컬의 전면 존재감 약화",
+        "vocal_buried": (
+            "중고역(1.2~4.2kHz) 리드 멜로디 존재감 및 탑라인 포켓 여유도 약화"
+            if is_instrumental
+            else "반주 악기 대비 메인 보컬의 전면 존재감 약화"
+        ),
         "harsh_high": f"중고역({audio_feats['spectral_profile']['harsh_peak_hz']}Hz 대역) 피크성 쏘는 질감",
         "narrow_dry": "스테레오 공간감 및 잔향(Ambience) 깊이감 부족",
         "weak_transient": f"드럼 킥({audio_feats['spectral_profile']['kick_fund_hz']}Hz) 및 퍼커션 어택 타격감 약화",
@@ -654,6 +727,8 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
         "genre_confidence": genre_confidence,
         "is_auto_detected": is_auto,
         "is_non_music": bool(is_non_music),
+        "is_instrumental": bool(is_instrumental),
+        "inst_vocal_margin": round(inst_margin, 2),
         "clap_diag": {
             "top_defect": top_defect_key,
             "top_defect_pct": top_defect_pct,
@@ -739,34 +814,35 @@ def find_similar_tracks(features: dict, genre: str):
     return scored[:5]
 
 
-def recommend_vocal_match(features: dict, genre: str):
+def recommend_vocal_match(features: dict, genre: str, is_instrumental: bool = False):
     energy = features["energy"]
     valence = features["valence"]
     dance = features["danceability"]
+    inst_prefix = "[보컬 미검출 · 인스트루멘탈] 추후 보컬/피처링을 얹는다면 " if is_instrumental else ""
 
     if genre in ["hip-hop", "r-n-b"] or features["speechiness"] >= 0.12 or (energy >= 0.60 and valence < 0.50):
         return {
             "tone": "그루비한 싱잉랩(Singing-Rap) & 로우·미드 펀치 보컬",
             "artists": "Lil Wayne, Drake, 박재범(Jay Park), DEAN, The Weeknd 스타일",
-            "reason": "중저음역대 비트 밀도와 리듬 어택이 뚜렷해, 박자를 뒤로 밀어 타는(Lay-back) 랩/보컬이나 오토튠 싱잉랩 피처링이 가장 잘 어울립니다."
+            "reason": f"{inst_prefix}중저음역대 비트 밀도와 리듬 어택이 뚜렷해, 박자를 뒤로 밀어 타는(Lay-back) 랩/보컬이나 오토튠 싱잉랩 피처링이 가장 잘 어울립니다."
         }
     elif genre in ["k-pop", "pop", "dance"] and dance >= 0.65:
         return {
             "tone": "트렌디한 에어리(Airy) 팔세토 & 리드미컬 팝 보컬",
             "artists": "NewJeans(하니), 정국(Jung Kook), Sabrina Carpenter 스타일",
-            "reason": f"높은 그루브({int(dance*100)}%)와 밝은 배음 구조를 살려줄 가볍고 엣지있는 보컬 톤이 숏폼 챌린지 타율을 극대화합니다."
+            "reason": f"{inst_prefix}높은 그루브({int(dance*100)}%)와 밝은 배음 구조를 살려줄 가볍고 엣지있는 보컬 톤이 숏폼 챌린지 타율을 극대화합니다."
         }
     elif features["acousticness"] >= 0.45 or energy < 0.55:
         return {
             "tone": "담백한 중저음 브레스(Breath) & 감성 인디 보컬",
             "artists": "아이유(IU), 백예린, 10CM, Bruno Major 스타일",
-            "reason": "악기 편성이 미니멀하여 보컬의 숨소리와 공간감(Reverb)이 곡의 몰입도를 주도하는 트랙입니다."
+            "reason": f"{inst_prefix}악기 편성이 미니멀하여 보컬의 숨소리와 공간감(Reverb)이 곡의 몰입도를 주도하는 트랙입니다."
         }
     else:
         return {
             "tone": "파워풀한 하이노트 & 청량한 록/팝 보컬",
             "artists": "DAY6(원필/성진), 태연(TAEYEON), Dua Lipa 스타일",
-            "reason": f"후렴구 에너지({int(energy*100)}%)의 폭발력을 뚫고 나올 수 있는 단단한 진성(Belting) 보컬이 타이틀곡 경쟁력을 높여줍니다."
+            "reason": f"{inst_prefix}후렴구 에너지({int(energy*100)}%)의 폭발력을 뚫고 나올 수 있는 단단한 진성(Belting) 보컬이 타이틀곡 경쟁력을 높여줍니다."
         }
 
 
@@ -778,10 +854,13 @@ def generate_sound_doctor(
     clap_diag: dict | None = None,
     top_ref: dict | None = None,
     final_score: float = 65.0,
+    studio_metering: dict | None = None,
+    is_instrumental: bool = False,
 ):
     """동적 AI Sound Doctor:
     - 1위 유사 히트곡(similar_tracks[0])과 1:1 델타 비교
-    - 15종 음향·구조 결함 모듈 중 심각도(Severity) 상위 3개 동적 선별
+    - 18종 음향·구조·스튜디오(pro_dsp) 결함 모듈 중 심각도(Severity) 상위 3개 동적 선별
+    - 보컬 트랙 vs 인스트루멘탈(보컬 미검출) 자동 분기
     - 이원화 출력: 상단(ar_summary / text: A&R 대중성·멜로디 각인·숏폼 바이럴·차트인 포텐셜) + 하단(pro_prescription: 프로듀서 DAW 실전 수치)
     """
     dance = float(features["danceability"])
@@ -793,6 +872,21 @@ def generate_sound_doctor(
     valence = float(features.get("valence", 0.5))
     key_name = features.get("key_name", "C Major")
     spec = features.get("spectral_profile", {})
+    sm = studio_metering or features.get("studio_metering") or {}
+    ls = sm.get("loudness_standard") or {}
+    tp_info = sm.get("true_peak") or {}
+    sp_info = sm.get("stereo_phase") or {}
+    mx_info = sm.get("mix_separation_proxy") or {}
+
+    lufs_val = round(float(ls.get("integrated_lufs", loudness)), 1)
+    lra_lu = round(float(ls.get("lra_lu", 5.5)), 1)
+    tp_db = round(float(tp_info.get("true_peak_dbtp", -1.0)), 2)
+    phase_corr = round(float(sp_info.get("phase_correlation", 0.75)), 3)
+    low_120_side = round(float(sp_info.get("low_120hz_side_pct", 10.0)), 1)
+    low_120_corr = round(float(sp_info.get("low_120hz_phase_corr", 0.85)), 3)
+    v_mud_db = round(float(mx_info.get("vocal_to_mud_db", 0.0)), 2)
+    c_foc_db = mx_info.get("center_vocal_focus_db")
+    punch_db = round(float(mx_info.get("transient_punch_db", 12.0)), 1)
 
     sub_pct = float(spec.get("sub_pct", 18.0))
     low_mud_pct = float(spec.get("low_mud_pct", 32.0))
@@ -844,16 +938,26 @@ def generate_sound_doctor(
     # 15종 음향·구조 진단 모듈 (severity 점수가 높은 TOP 3를 동적 선별)
     modules = []
 
-    # [M01] 중저역 부밍/마스킹 (mud_low) - 실제 저역이 42%를 넘을 때만 발동
-    sev_mud = (low_sum - 42.5) * 2.2 + (8.0 if top_defect == "mud_low" else 0.0) if low_sum > 42.0 else -10.0
+    # [M01] 중저역 부밍/마스킹 (mud_low) - 5-Band 저역 42% 초과 또는 pro_dsp vocal_to_mud_db < -2.2dB
+    sev_mud_band = (low_sum - 42.5) * 2.2 + (8.0 if top_defect == "mud_low" else 0.0) if low_sum > 42.0 else -10.0
+    sev_mud_dsp = (-2.2 - v_mud_db) * 2.4 + (3.0 if top_defect == "mud_low" else 0.0) if v_mud_db < -2.2 else -10.0
+    sev_mud = max(sev_mud_band, sev_mud_dsp)
     modules.append((sev_mud, {
         "module_id": "M01_MUD_LOW",
         "category": f"🎛️ 중저역 부밍 해소 & 멜로디 각인력 강화 ({mud_hz}Hz · 저역 {low_sum}%)",
         "status": "warning",
-        "delta_badge": f"저역 점유율 {low_sum}% (권장 16~42%) · 공명 {mud_hz}Hz",
+        "delta_badge": f"저역 점유율 {low_sum}% · 포켓 대 저역비 {v_mud_db:+.1f}dB · 공명 {mud_hz}Hz",
         "expected_gain": "+5.8%p",
-        "ar_summary": f"초반 15초 숏폼 구간에서 {mud_hz}Hz 먹먹함이 보컬 멜로디의 첫인상을 가리고 있습니다. 중저역 안개를 걷어내면 후렴구 대중성과 귀에 꽂히는 멜로디 각인력이 즉시 살아납니다.",
-        "text": f"중저역({mud_hz}Hz) 에너지가 과밀집(전체 {low_sum}%)되어 보컬 전달력과 스네어 어택을 마스킹하고 있습니다.",
+        "ar_summary": (
+            f"초반 15초 숏폼 구간에서 {mud_hz}Hz 중저역 먹먹함이 리드 멜로디의 선명도를 가리고 있습니다. 중저역 안개를 걷어내면 탑라인/비트 각인력이 즉시 살아납니다."
+            if is_instrumental
+            else f"초반 15초 숏폼 구간에서 {mud_hz}Hz 먹먹함이 보컬 멜로디의 첫인상을 가리고 있습니다. 중저역 안개를 걷어내면 후렴구 대중성과 귀에 꽂히는 멜로디 각인력이 즉시 살아납니다."
+        ),
+        "text": (
+            f"중저역({mud_hz}Hz) 에너지가 과밀집(저역 {low_sum}%, 포켓비 {v_mud_db:+.1f}dB)되어 리드 멜로디와 스네어 어택을 마스킹하고 있습니다."
+            if is_instrumental
+            else f"중저역({mud_hz}Hz) 에너지가 과밀집(전체 {low_sum}%)되어 보컬 전달력과 스네어 어택을 마스킹하고 있습니다."
+        ),
         "pro_prescription": {
             "step1": f"다이나믹 EQ 컷: 베이스·신스 버스 {mud_hz}Hz(Q=2.8) 대역을 -2.8dB ~ -3.5dB 다이나믹 감쇄",
             "step2": f"킥·베이스 분리: 킥 기본주파수({kick_hz}Hz) 기준 사이드체인 릴리즈를 {sc_release_ms}ms({int(tempo)}BPM 1/16음표)로 설정",
@@ -861,20 +965,54 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M02] 보컬 매몰 / 존재감 부족 (vocal_buried) - 실제 존재감 대역이 18% 미만일 때만 발동
-    sev_voc = (18.5 - presence_pct) * 2.5 + (8.0 if top_defect == "vocal_buried" else 0.0) if presence_pct < 18.0 else -10.0
+    # [M02] 보컬/리드 매몰 / 존재감 부족 (vocal_buried) - 인스트루멘탈은 16% 미만일 때만 리드 멜로디 부족으로 발동
+    m02_thresh = 16.0 if is_instrumental else 18.0
+    sev_voc = (
+        (m02_thresh + 0.5 - presence_pct) * (1.8 if is_instrumental else 2.5)
+        + (4.0 if (is_instrumental and top_defect == "vocal_buried") else (8.0 if top_defect == "vocal_buried" else 0.0))
+        if presence_pct < m02_thresh
+        else -10.0
+    )
     modules.append((sev_voc, {
         "module_id": "M02_VOCAL_BURIED",
-        "category": f"🎤 메인 보컬 전면 배치 & 가사 전달력 강화 (Presence {presence_pct}%)",
+        "category": (
+            f"🎹 리드 악기 존재감 & 센터 멜로디 포켓 보강 (Presence {presence_pct}%)"
+            if is_instrumental
+            else f"🎤 메인 보컬 전면 배치 & 가사 전달력 강화 (Presence {presence_pct}%)"
+        ),
         "status": "warning",
-        "delta_badge": f"보컬 존재감 대역 {presence_pct}% (권장 18~40%)",
+        "delta_badge": (
+            f"리드 Presence 대역 {presence_pct}% (권장 16~40%)"
+            if is_instrumental
+            else f"보컬 존재감 대역 {presence_pct}% (권장 18~40%)"
+        ),
         "expected_gain": "+5.5%p",
-        "ar_summary": f"대중이 노래를 기억하는 핵심은 보컬 탑라인입니다. 현재 반주 악기({boxy_hz}Hz)에 보컬이 반 발짝 뒤로 밀려 있어, 보컬을 전면으로 끌어당기면 차트인 포텐셜이 크게 상승합니다.",
-        "text": f"반주 트랙의 {boxy_hz}Hz 중역대({mid_body_pct}%) 밀도가 높아 보컬 핵심 전달 대역(1.2~4.8kHz, 현재 {presence_pct}%)이 마스킹되고 있습니다.",
+        "ar_summary": (
+            f"보컬이 없는 인스트루멘탈 트랙 기준, 반주 중역대({boxy_hz}Hz)가 두터워 리드 악기 멜로디가 한 발짝 뒤로 물러나 있습니다. 핵심 멜로디 대역을 열어주면 비트 완성도가 올라갑니다."
+            if is_instrumental
+            else f"대중이 노래를 기억하는 핵심은 보컬 탑라인입니다. 현재 반주 악기({boxy_hz}Hz)에 보컬이 반 발짝 뒤로 밀려 있어, 보컬을 전면으로 끌어당기면 차트인 포텐셜이 크게 상승합니다."
+        ),
+        "text": (
+            f"반주의 {boxy_hz}Hz 중역대({mid_body_pct}%) 밀도가 높아 리드 멜로디 핵심 대역(1.2~4.8kHz, 현재 {presence_pct}%)이 묻히고 있습니다."
+            if is_instrumental
+            else f"반주 트랙의 {boxy_hz}Hz 중역대({mid_body_pct}%) 밀도가 높아 보컬 핵심 전달 대역(1.2~4.8kHz, 현재 {presence_pct}%)이 마스킹되고 있습니다."
+        ),
         "pro_prescription": {
-            "step1": f"반주 포켓 덕킹: 악기 버스 {boxy_hz}Hz(Q=1.8, -2.2dB) 및 {harsh_hz}Hz(Q=2.2, -1.8dB)를 보컬 사이드체인으로 덕킹",
-            "step2": f"보컬 에어 부스트: 리드 보컬 {harsh_hz}Hz(+1.5dB, Q=1.2) 및 11kHz 하이쉘프(+1.8dB)로 전면 존재감 확보",
-            "step3": f"자음 분리: 보컬 리버브 Pre-delay를 {predelay_ms}ms로 설정해 가사 첫 자음이 묻히지 않게 분리"
+            "step1": (
+                f"센터 포켓 정리: 패드·코드 버스 {boxy_hz}Hz(Q=1.8, -2.0dB)를 리드 악기 또는 추후 보컬 탑라인용으로 비워두기"
+                if is_instrumental
+                else f"반주 포켓 덕킹: 악기 버스 {boxy_hz}Hz(Q=1.8, -2.2dB) 및 {harsh_hz}Hz(Q=2.2, -1.8dB)를 보컬 사이드체인으로 덕킹"
+            ),
+            "step2": (
+                f"리드 선명도 보강: 메인 신스/기타 {harsh_hz}Hz(+1.5dB, Q=1.2) 및 11kHz 하이쉘프(+1.5dB)로 윤곽 확보"
+                if is_instrumental
+                else f"보컬 에어 부스트: 리드 보컬 {harsh_hz}Hz(+1.5dB, Q=1.2) 및 11kHz 하이쉘프(+1.8dB)로 전면 존재감 확보"
+            ),
+            "step3": (
+                f"공간감 분리: 리드 악기 리버브 Pre-delay를 {predelay_ms}ms로 설정해 어택이 번지지 않게 분리"
+                if is_instrumental
+                else f"자음 분리: 보컬 리버브 Pre-delay를 {predelay_ms}ms로 설정해 가사 첫 자음이 묻히지 않게 분리"
+            ),
         }
     }))
 
@@ -895,20 +1033,32 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M04] 치찰음 과다 (sibilance_peak) - Air 대역이 23%를 초과할 때만 발동
+    # [M04] 치찰음/고역 피크 과다 (sibilance_peak) - Air 대역이 23%를 초과할 때만 발동
     sev_sib = (air_pct - 22.5) * 2.0 + (5.0 if sib_hz >= 6500 else 0.0) if air_pct > 23.0 else -10.0
     modules.append((sev_sib, {
         "module_id": "M04_SIBILANCE",
-        "category": f"🐍 보컬·심벌 치찰음({sib_hz}Hz) 정밀 디에싱",
+        "category": (
+            f"🐍 심벌·신스 고역 스파이크({sib_hz}Hz) 정밀 디에싱"
+            if is_instrumental
+            else f"🐍 보컬·심벌 치찰음({sib_hz}Hz) 정밀 디에싱"
+        ),
         "status": "warning",
-        "delta_badge": f"치찰음 피크 {sib_hz}Hz · 고역 Air {air_pct}% (권장 6~22%)",
+        "delta_badge": f"고역 피크 {sib_hz}Hz · 고역 Air {air_pct}% (권장 6~22%)",
         "expected_gain": "+4.1%p",
-        "ar_summary": f"스마트폰 스피커 환경에서 ㅅ·ㅈ·ㅊ 발음({sib_hz}Hz)이 날카롭게 튀면 믹스 완성도가 떨어져 보입니다. 치찰음만 매끄럽게 정돈해도 상업 발매급 보컬 퀄리티로 격상됩니다.",
-        "text": f"보컬 및 하이햇이 겹치는 {sib_hz}Hz 대역에서 순간적인 고역 스파이크가 감지되었습니다.",
+        "ar_summary": (
+            f"스마트폰 스피커 환경에서 하이햇·신스 고역({sib_hz}Hz)이 날카롭게 튀면 AI/디지털 특유의 거친 질감이 도드라집니다. 초고역 피크만 정돈해도 훨씬 고급스러운 마스터링이 됩니다."
+            if is_instrumental
+            else f"스마트폰 스피커 환경에서 ㅅ·ㅈ·ㅊ 발음({sib_hz}Hz)이 날카롭게 튀면 믹스 완성도가 떨어져 보입니다. 치찰음만 매끄럽게 정돈해도 상업 발매급 보컬 퀄리티로 격상됩니다."
+        ),
+        "text": (
+            f"하이햇 및 신스 배음이 겹치는 {sib_hz}Hz 대역에서 순간적인 고역 스파이크가 감지되었습니다."
+            if is_instrumental
+            else f"보컬 및 하이햇이 겹치는 {sib_hz}Hz 대역에서 순간적인 고역 스파이크가 감지되었습니다."
+        ),
         "pro_prescription": {
-            "step1": f"Split-Band 디에싱: 보컬 트랙 {sib_hz}Hz(5.5~9kHz 밴드)에 Threshold를 맞춰 최대 -3.8dB 감쇄",
-            "step2": f"심벌 고역 제어: 오버헤드·하이햇 버스 {sib_hz}Hz 대역을 보컬 자음 타이밍에 -2.0dB 사이드체인 덕킹",
-            "step3": "리버브 프리필터: 리버브 Send 앞단에 6.5kHz 로우패스 필터를 걸어 치찰음이 공간에 번지는 현상 차단"
+            "step1": f"Split-Band 디에싱: {'신스/하이햇 버스' if is_instrumental else '보컬 트랙'} {sib_hz}Hz(5.5~9kHz 밴드)에 Threshold를 맞춰 최대 -3.8dB 감쇄",
+            "step2": f"심벌 고역 제어: 오버헤드·하이햇 버스 {sib_hz}Hz 대역을 다이나믹 EQ로 -2.0dB 부드럽게 제어",
+            "step3": "리버브 프리필터: 리버브 Send 앞단에 6.5kHz 로우패스 필터를 걸어 고역 거칠음이 공간에 번지는 현상 차단"
         }
     }))
 
@@ -925,20 +1075,26 @@ def generate_sound_doctor(
         "pro_prescription": {
             "step1": "Mid/Side EQ: 마스터 Side 채널 8.5kHz 이상을 +2.0dB 하이쉘프 부스트해 좌우 개방감 확보",
             "step2": f"박자 동기화 공간감: {predelay_ms}ms Pre-delay와 {dotted_8th_ms}ms 점8분 딜레이를 코러스 더블링 트랙에 14% 블렌딩",
-            "step3": "코러스 와이드닝: 백업 보컬 및 패드 악기를 좌/우 65% 이상 패닝해 센터 리드 보컬 공간 분리"
+            "step3": (
+                "코러스 와이드닝: 패드·서브 리드 악기를 좌/우 65% 이상 패닝해 센터 멜로디 공간 분리"
+                if is_instrumental
+                else "코러스 와이드닝: 백업 보컬 및 패드 악기를 좌/우 65% 이상 패닝해 센터 리드 보컬 공간 분리"
+            ),
         }
     }))
 
-    # [M06] 드럼 트랜지언트/어택 약화 (weak_transient)
-    sev_trans = (0.62 - dance) * 42.0 + (11.0 if top_defect == "weak_transient" else 0.0)
+    # [M06] 드럼 트랜지언트/어택 약화 (weak_transient) - danceability 또는 pro_dsp transient_punch_db < 9.5dB 연동
+    sev_trans_dance = (0.62 - dance) * 42.0 + (11.0 if top_defect == "weak_transient" else 0.0)
+    sev_trans_punch = (9.5 - punch_db) * 2.6 if punch_db < 9.5 else -10.0
+    sev_trans = max(sev_trans_dance, sev_trans_punch)
     modules.append((sev_trans, {
         "module_id": "M06_WEAK_TRANSIENT",
-        "category": f"🥁 드럼 어택 타격감 & 숏폼 리듬 그루브 보강 (킥 {kick_hz}Hz)",
+        "category": f"🥁 드럼 어택 타격감 & 숏폼 리듬 그루브 보강 (킥 {kick_hz}Hz · 펀치 {punch_db}dB)",
         "status": "warning",
-        "delta_badge": f"킥 중심 {kick_hz}Hz · 내 그루브 {my_dance}% (레퍼런스 {ref_groove}%)",
+        "delta_badge": f"트랜지언트 펀치 {punch_db}dB · 내 그루브 {my_dance}% (레퍼런스 {ref_groove}%)",
         "expected_gain": "+5.2%p",
-        "ar_summary": f"릴스·틱톡 15초 챌린지에서 리스너의 고개를 끄덕이게 만드는 건 드럼 첫 박의 펀치감입니다. 레퍼런스(그루브 {ref_groove}%) 대비 어택이 무디므로 타격감을 살려야 바이럴 타율이 올라갑니다.",
-        "text": f"파형 분석에서 드럼 어택 초기 트랜지언트가 둔화되어 {kick_hz}Hz 킥의 리듬 추진력이 약화되었습니다.",
+        "ar_summary": f"릴스·틱톡 15초 챌린지에서 리스너의 고개를 끄덕이게 만드는 건 드럼 첫 박의 펀치감입니다. 레퍼런스(그루브 {ref_groove}%) 대비 어택이 무디므로 타격감을 살려야 바이럴 타율이 올라납니다.",
+        "text": f"파형 분석에서 드럼 어택 초기 트랜지언트 펀치({punch_db}dB)가 둔화되어 {kick_hz}Hz 킥의 리듬 추진력이 약화되었습니다.",
         "pro_prescription": {
             "step1": "트랜지언트 쉐이퍼: 드럼 버스 Attack을 +3.5dB 강조하고 Sustain을 -1.5dB 조여 선명한 타격감 확보",
             "step2": f"킥 배음 부스트: {kick_hz}Hz 펀치(+2.0dB)와 스마트폰 스피커 가청 대역인 {max(1800, harsh_hz - 600)}Hz 클릭 배음(+1.5dB) 보강",
@@ -1005,12 +1161,20 @@ def generate_sound_doctor(
         "status": "warning",
         "delta_badge": f"Verse({verse_db}dB) → Chorus({chorus_db}dB) 상승폭 {db_jump:+.1f}dB",
         "expected_gain": "+5.6%p",
-        "ar_summary": "벌스와 후렴의 에너지 차이가 작아 리스너가 '여기가 하이라이트다!'라고 느낄 카타르시스가 부족합니다. 후렴 직전 반 박자 정적(Silence)과 좌우 더블링 보컬을 투입해 15초 숏폼 구간을 터뜨려야 합니다.",
+        "ar_summary": (
+            "벌스와 후렴의 에너지 차이가 작아 리스너가 '여기가 하이라이트다!'라고 느낄 카타르시스가 부족합니다. 드롭 직전 반 박자 정적(Silence)과 좌우 와이드 신스·퍼커션 레이어를 투입해 15초 숏폼 구간을 터뜨려야 합니다."
+            if is_instrumental
+            else "벌스와 후렴의 에너지 차이가 작아 리스너가 '여기가 하이라이트다!'라고 느낄 카타르시스가 부족합니다. 후렴 직전 반 박자 정적(Silence)과 좌우 더블링 보컬을 투입해 15초 숏폼 구간을 터뜨려야 합니다."
+        ),
         "text": f"Verse({verse_e}%)에서 Chorus({chorus_e}%)로의 에너지 점프(+{drop_jump}%p, {db_jump:+.1f}dB)가 차트 상위권 기준(+1.5~3.0dB)보다 평탄합니다.",
         "pro_prescription": {
             "step1": f"벌스 다이어트: Verse에서 하이햇·서브 패드를 덜어내고 스테레오 폭을 {max(18, stereo_w - 12)}%로 좁혀 후렴 마진 확보",
             "step2": f"드롭 직전 정적(Silence Gap): 후렴 진입 직전 반 박자({sc_release_ms * 2}ms) 동안 리버브 테일과 드럼 일제 뮤트",
-            "step3": f"코러스 풀투입: 후렴 첫 박에 {kick_hz}Hz 서브드롭 + 좌우 더블링 보컬(+2.0dB) + Side 채널 +1.5dB 확장"
+            "step3": (
+                f"코러스 풀투입: 후렴 첫 박에 {kick_hz}Hz 서브드롭 + 메인 리드 레이어(+2.0dB) + Side 채널 +1.5dB 확장"
+                if is_instrumental
+                else f"코러스 풀투입: 후렴 첫 박에 {kick_hz}Hz 서브드롭 + 좌우 더블링 보컬(+2.0dB) + Side 채널 +1.5dB 확장"
+            ),
         }
     }))
 
@@ -1039,7 +1203,11 @@ def generate_sound_doctor(
         "status": "warning",
         "delta_badge": f"초저역(20~90Hz) 비중 {sub_pct}% (권장 14~25%)",
         "expected_gain": "+4.0%p",
-        "ar_summary": "초저역 에너지가 리미터의 헤드룸을 독식하고 있어 정작 보컬과 중역대 음압이 손해를 보고 있습니다. 보이지 않는 초저역 군살만 정리해도 단단하고 큰 음압을 얻을 수 있습니다.",
+        "ar_summary": (
+            "초저역 에너지가 리미터의 헤드룸을 독식하고 있어 정작 메인 리드와 중역대 타격감이 손해를 보고 있습니다. 보이지 않는 초저역 군살만 정리해도 단단하고 큰 음압을 얻을 수 있습니다."
+            if is_instrumental
+            else "초저역 에너지가 리미터의 헤드룸을 독식하고 있어 정작 보컬과 중역대 음압이 손해를 보고 있습니다. 보이지 않는 초저역 군살만 정리해도 단단하고 큰 음압을 얻을 수 있습니다."
+        ),
         "text": f"20~90Hz 서브 대역이 전체 에너지의 {sub_pct}%를 차지해 마스터 리미터가 조기 작동(Pumping)하고 있습니다.",
         "pro_prescription": {
             "step1": f"서브 타이트닝: 32Hz 이하 초저역을 24dB/oct 하이패스 필터로 컷하고 {kick_hz}Hz 서스테인 길이를 {sc_release_ms * 2}ms 이내로 단축",
@@ -1056,12 +1224,20 @@ def generate_sound_doctor(
         "status": "warning",
         "delta_badge": f"고역 Air 비중 {air_pct}% (권장 6.0~14%)",
         "expected_gain": "+3.8%p",
-        "ar_summary": "보컬 숨소리와 심벌의 반짝이는 고역 윤기(Air)가 부족해 막이 한 겹 씌워진 듯 들립니다. 10kHz 이상 공기감을 살짝 열어주면 메이저 스튜디오 특유의 개방감이 살아납니다.",
-        "text": f"4.8kHz 이상 고역 에너지 비율이 {air_pct}%로 낮아 보컬 브레스와 공간계 배음이 어둡게 감쇄되어 있습니다.",
+        "ar_summary": (
+            "심벌·하이햇과 리드 신스의 반짝이는 고역 윤기(Air)가 부족해 막이 한 겹 씌워진 듯 들립니다. 10kHz 이상 공기감을 살짝 열어주면 메이저 스튜디오 특유의 개방감이 살아납니다."
+            if is_instrumental
+            else "보컬 숨소리와 심벌의 반짝이는 고역 윤기(Air)가 부족해 막이 한 겹 씌워진 듯 들립니다. 10kHz 이상 공기감을 살짝 열어주면 메이저 스튜디오 특유의 개방감이 살아납니다."
+        ),
+        "text": (
+            f"4.8kHz 이상 고역 에너지 비율이 {air_pct}%로 낮아 리드 악기와 공간계 배음이 어둡게 감쇄되어 있습니다."
+            if is_instrumental
+            else f"4.8kHz 이상 고역 에너지 비율이 {air_pct}%로 낮아 보컬 브레스와 공간계 배음이 어둡게 감쇄되어 있습니다."
+        ),
         "pro_prescription": {
-            "step1": "엑사이터/하이쉘프: 보컬 및 마스터 Side 채널 11kHz 대역을 Pultec 스타일 EQ로 +2.0dB 부스트",
+            "step1": f"엑사이터/하이쉘프: {'리드 버스 및 ' if is_instrumental else '보컬 및 '}마스터 Side 채널 11kHz 대역을 Pultec 스타일 EQ로 +2.0dB 부스트",
             "step2": f"고역 마스킹 해제: {mud_hz}Hz 중저역 공명을 -1.8dB 감쇄해 고역 배음이 자연스럽게 들리도록 유도",
-            "step3": f"쉬머 레이어링: 후렴 보컬에 {predelay_ms}ms 프리딜레이의 밝은 Plate 리버브를 8% 블렌딩"
+            "step3": f"쉬머 레이어링: 후렴 리드/공간계에 {predelay_ms}ms 프리딜레이의 밝은 Plate 리버브를 8% 블렌딩"
         }
     }))
 
@@ -1073,19 +1249,68 @@ def generate_sound_doctor(
         "status": "warning",
         "delta_badge": f"Intro 에너지 {intro_e}% → Chorus {chorus_e}%",
         "expected_gain": "+4.4%p",
-        "ar_summary": f"스트리밍 리스너의 40%는 첫 7초 안에 스킵 여부를 결정합니다. 현재 인트로({intro_e}%)가 다소 차분하게 시작되므로, 초반 3초 안에 시그니처 사운드나 보컬 훅을 던져주는 편곡이 유리합니다.",
+        "ar_summary": (
+            f"스트리밍 리스너의 40%는 첫 7초 안에 스킵 여부를 결정합니다. 현재 인트로({intro_e}%)가 다소 차분하게 시작되므로, 초반 3초 안에 시그니처 리프나 임팩트 사운드를 던져주는 편곡이 유리합니다."
+            if is_instrumental
+            else f"스트리밍 리스너의 40%는 첫 7초 안에 스킵 여부를 결정합니다. 현재 인트로({intro_e}%)가 다소 차분하게 시작되므로, 초반 3초 안에 시그니처 사운드나 보컬 훅을 던져주는 편곡이 유리합니다."
+        ),
         "text": f"도입부(Intro) 평균 에너지가 {intro_e}%로 낮아 플레이리스트 첫 재생 시 초반 주목도가 떨어질 수 있습니다.",
         "pro_prescription": {
-            "step1": "티저 훅(Teaser Hook) 배치: 후렴 킬링파트 보컬 1마디를 필터링해 0:00~0:04 인트로 최전방에 배치",
+            "step1": (
+                "티저 훅(Teaser Hook) 배치: 메인 드롭 리프 1마디를 필터링해 0:00~0:04 인트로 최전방에 배치"
+                if is_instrumental
+                else "티저 훅(Teaser Hook) 배치: 후렴 킬링파트 보컬 1마디를 필터링해 0:00~0:04 인트로 최전방에 배치"
+            ),
             "step2": f"라이저/임팩트 연출: Verse 진입 직전 {dotted_8th_ms}ms 리버스 리버브 테일로 긴장감 유도",
-            "step3": "인트로 길이 단축: 전주가 14초를 넘기지 않도록 4마디 이내에서 메인 보컬 진입 권장"
+            "step3": (
+                "인트로 길이 단축: 전주가 14초를 넘기지 않도록 4마디 이내에서 메인 리듬/테마 진입 권장"
+                if is_instrumental
+                else "인트로 길이 단축: 전주가 14초를 넘기지 않도록 4마디 이내에서 메인 보컬 진입 권장"
+            ),
+        }
+    }))
+
+    # [M16] True Peak 인터샘플 클리핑 위험 (pro_dsp 연동)
+    sev_tp = (3.0 + tp_db * 6.5) if tp_db > 0.1 else -10.0
+    modules.append((sev_tp, {
+        "module_id": "M16_TRUE_PEAK_CLIP",
+        "category": f"⚡ True Peak({tp_db:+.1f}dBTP) 인터샘플 클리핑 방지 & 스트리밍 헤드룸 확보",
+        "status": "warning",
+        "delta_badge": f"True Peak {tp_db:+.2f}dBTP (권장 -1.0dBTP 이하) · 통합 {lufs_val} LUFS",
+        "expected_gain": "+3.7%p",
+        "ar_summary": f"현재 최대 피크가 {tp_db:+.2f}dBTP로 0dBTP를 초과해 스포티파이·유튜브 AAC/Opus 인코딩 변환 시 고역이 찢어지거나 거친 디지털 왜곡(AI/리미터 클리핑)이 발생할 수 있습니다.",
+        "text": f"4x 오버샘플링 계측 결과 True Peak가 {tp_db:+.2f}dBTP로 스트리밍 안전 실링(-1.0dBTP)을 초과했습니다.",
+        "pro_prescription": {
+            "step1": "리미터 실링(Ceiling) 재설정: 마스터 리미터 Out Ceiling을 -1.0dBTP로 고정하고 Oversampling(4x) 활성화",
+            "step2": f"순간 피크 정리: 스네어·하이햇 버스 피크만 소프트 클리퍼로 1.2dB 눌러 통합 음압({lufs_val} LUFS) 손실 없이 피크 제어",
+            "step3": "코덱 모니터링: -1.0dBTP 출력 후 AAC/MP3 프리뷰로 고역 왜곡 여부 최종 점검"
+        }
+    }))
+
+    # [M17] 120Hz 이하 저역 스테레오 위상 번짐 / 모노 호환성 저하 (pro_dsp 연동)
+    sev_lphase = max(
+        (low_120_side - 15.0) * 1.4,
+        (0.70 - low_120_corr) * 35.0,
+        (0.25 - phase_corr) * 40.0,
+    )
+    if low_120_side <= 15.0 and low_120_corr >= 0.70 and phase_corr >= 0.25:
+        sev_lphase = -10.0
+    modules.append((sev_lphase, {
+        "module_id": "M17_LOW_MONO_PHASE",
+        "category": f"🧭 120Hz 이하 저역 위상 정리 & 모노 호환성 보강 (Side {low_120_side}%)",
+        "status": "warning",
+        "delta_badge": f"저역 Side 비중 {low_120_side}% · 저역 상관계수 {low_120_corr:.2f} (권장 ≥0.75)",
+        "expected_gain": "+4.2%p",
+        "ar_summary": "120Hz 이하 저역이 좌우로 퍼져 있어 클럽 PA나 스마트폰 모노 스피커에서 재생할 때 킥과 베이스 힘이 얇아지거나 위상 상쇄가 일어날 수 있습니다.",
+        "text": f"120Hz 이하 저역 Side 에너지({low_120_side}%) 및 위상 상관계수({low_120_corr:.2f})가 불안정해 저역 펀치가 분산되고 있습니다.",
+        "pro_prescription": {
+            "step1": "Bass Mono 고정: 마스터 M/S EQ 또는 Imager로 110~120Hz 이하 Side 성분을 100% Mono(컷) 처리",
+            "step2": f"저역 코러스/리버브 제거: 베이스·킥({kick_hz}Hz)에 걸린 스테레오 코러스·리버브의 150Hz 이하를 하이패스 컷",
+            "step3": f"위상 정렬: 전체 M/S 상관계수({phase_corr:.2f})를 0.45~0.85 범위로 안정화해 모노 재생 시 펀치 유지"
         }
     }))
 
     # [M15] 상업 차트 스펙트럼 & 기승전결 밸런스 우수 (최종 등급 final_score와 1:1 동기화)
-    # - 76점 이상(차트인 유력 히트곡): 99.0 (항상 1순위 합격 카드 보장)
-    # - 54~75점(중상위권 유망 트랙): 4.5 (1~2순위 디테일 튜닝 후 3순위로 기본기 인정)
-    # - 54점 미만(원석/데모 단계): -10.0 (합격 카드 미노출, 결함 처방만 집중)
     if final_score >= 76.0:
         sev_good_spec = 99.0
     elif final_score >= 54.0:
@@ -1095,16 +1320,53 @@ def generate_sound_doctor(
 
     modules.append((sev_good_spec, {
         "module_id": "M15_CHART_READY_STRENGTH",
-        "category": f"✅ 상업 차트 표준 스펙트럼 & {key_name} 마스터 완성도 양호",
+        "category": (
+            f"✅ 인스트루멘탈 마스터 스펙 & {key_name} 사운드 밸런스 양호"
+            if is_instrumental
+            else f"✅ 상업 차트 표준 스펙트럼 & {key_name} 마스터 완성도 양호"
+        ),
         "status": "good",
-        "delta_badge": f"저역 {low_sum}% · 보컬 존재감 {presence_pct}% · Crest {crest_db}dB",
+        "delta_badge": (
+            f"저역 {low_sum}% · 리드 대역 {presence_pct}% · Crest {crest_db}dB"
+            if is_instrumental
+            else f"저역 {low_sum}% · 보컬 존재감 {presence_pct}% · Crest {crest_db}dB"
+        ),
         "expected_gain": "최상 유지 (+2.0%p 디테일 여지)",
-        "ar_summary": f"사운드 밀도, 주파수 밸런스, {int(tempo)}BPM 그루브가 상업 차트 기준선에 안정적으로 들어와 있습니다. 15초 숏폼 구간을 중심으로 즉시 프로모션이 가능한 체급입니다.",
+        "ar_summary": (
+            f"보컬이 없는 인스트루멘탈 트랙 기준, 반주 밀도·주파수 밸런스·{int(tempo)}BPM 그루브가 상업 트랙 수준에 안정적으로 들어와 있습니다."
+            if is_instrumental
+            else f"사운드 밀도, 주파수 밸런스, {int(tempo)}BPM 그루브가 상업 차트 기준선에 안정적으로 들어와 있습니다. 15초 숏폼 구간을 중심으로 즉시 프로모션이 가능한 체급입니다."
+        ),
         "text": "물리 스펙과 48kHz 청취 분석 결과, 전체 주파수 밸런스와 음압 정합도가 상업 발매 기준에 부합합니다.",
         "pro_prescription": {
             "step1": f"후렴 공간 디테일: 킬링파트 진입 시 {predelay_ms}ms 프리딜레이 리버브와 Side +1.0dB 오토메이션으로 입체감 극대화",
             "step2": f"저역 위상 최종 점검: {kick_hz}Hz 이하 서브 대역 모노 호환성 및 True Peak -1.0dBTP 안전 마진 유지",
             "step3": f"모바일 전달력 보존: {max(1800, harsh_hz - 500)}Hz 배음을 유지해 스마트폰 스피커에서도 {my_dance}% 그루브가 선명히 들리도록 고정"
+        }
+    }))
+
+    # [M18] 인스트루멘탈(보컬 미검출) 전용 탑라인/포켓 & 마스터링 안내
+    pocket_open = c_foc_db is None or float(c_foc_db) <= 8.5
+    modules.append((-20.0, {
+        "module_id": "M18_INSTRUMENTAL_POCKET",
+        "category": (
+            f"🎹 인스트루멘탈(보컬 미검출) · {'보컬 탑라인 진입 공간 양호' if pocket_open else '센터 1.2~4.2kHz 포켓 정리 권장'} ({lufs_val} LUFS)"
+        ),
+        "status": "tip",
+        "delta_badge": f"포켓 대비 저역 {v_mud_db:+.1f}dB · True Peak {tp_db:+.1f}dBTP · {lufs_val} LUFS",
+        "expected_gain": "인스트루멘탈 진단",
+        "ar_summary": (
+            f"보컬이 감지되지 않은 인스트루멘탈/비트 트랙입니다. {'센터 중역 포켓 여유가 있어 추후 보컬/랩을 얹기 좋은 구조입니다.' if pocket_open else '리드 악기가 센터 1.2~4.2kHz를 강하게 점유 중이라, 보컬을 추가할 경우 2~3dB 덕킹 공간 확보가 필요합니다.'}"
+        ),
+        "text": f"인스트루멘탈 기준 계측: 통합 음압 {lufs_val} LUFS, True Peak {tp_db:+.2f}dBTP, 120Hz 이하 Side {low_120_side}%.",
+        "pro_prescription": {
+            "step1": (
+                f"보컬 추가 시: 1.2~4.2kHz 센터 대역에서 리드 신스/기타를 -1.8dB ~ -2.5dB 다이나믹 덕킹해 탑라인 자리 확보"
+                if not pocket_open
+                else f"보컬 추가 시: 현재 센터 포켓 여유가 양호하므로 리드 멜로디와 {boxy_hz}Hz 대역만 살짝 겹치지 않게 정리"
+            ),
+            "step2": f"단독 BGM/인스트 발매 시: {ref_loud}dB 기준 대비 음압({lufs_val} LUFS)과 True Peak({tp_db:+.2f}dBTP → -1.0dBTP) 정렬",
+            "step3": f"저역·공간 점검: 120Hz 이하 Side({low_120_side}%) 모노 유지 및 15초 하이라이트 구간 전환 임팩트 강조"
         }
     }))
 
@@ -1118,6 +1380,17 @@ def generate_sound_doctor(
             selected.append((sev, item))
         elif item["status"] != "good" and sev >= 2.5:
             selected.append((sev, item))
+
+    if is_instrumental:
+        non_good_count = sum(1 for _, it in selected if it.get("status") != "good")
+        if non_good_count == 0:
+            inst_item = next((it for _, it in modules if it.get("module_id") == "M18_INSTRUMENTAL_POCKET"), None)
+            if inst_item is not None:
+                if len(selected) >= 3:
+                    selected = selected[:2] + [(3.2, inst_item)]
+                else:
+                    selected.append((3.2, inst_item))
+
     if not selected:
         selected.append(modules[0])
 
@@ -1125,6 +1398,9 @@ def generate_sound_doctor(
     for rank_idx, (sev, item) in enumerate(selected[:3], start=1):
         if item["status"] == "good":
             prio = "합격 · CHART READY"
+        elif item.get("module_id") == "M18_INSTRUMENTAL_POCKET":
+            prio = "🎹 인스트루멘탈 · TOP-LINE GUIDE"
+            item["status"] = "tip"
         elif final_score >= 76.0:
             # 76점 이상 상위권 트랙은 CRITICAL 빨간불 대신 디테일 튜닝으로 부드럽게 제안
             prio = "💡 디테일 튜닝 · 선택 제안"
@@ -1293,6 +1569,263 @@ def build_doctor_qa_context(
     }
 
 
+def compute_studio_engine_b(
+    audio_feats: dict[str, Any],
+    studio_metering: dict[str, Any] | None,
+    detected_genre: str,
+    clap_raw_score: float,
+) -> tuple[float, dict[str, Any]]:
+    """
+    Studio-Anchored Engine B v2:
+    Positive Mastering Quality Core (LUFS/Grace, TruePeak+Dynamics, M/S Phase, Pocket+Air)
+    combined with CLAP (0.78 / 0.22) minus Studio Hygiene Defect Penalties.
+    Falls back cleanly to legacy 5-band physics if studio_metering is unavailable.
+    """
+    spec_prof = audio_feats.get("spectral_profile", {})
+    crest = float(spec_prof.get("crest_factor_db", 9.5))
+    air = float(spec_prof.get("air_pct", 8.0))
+    low_sum = float(spec_prof.get("sub_pct", 15.0) + spec_prof.get("low_mud_pct", 22.0))
+
+    required_keys = ("loudness_standard", "true_peak", "stereo_phase", "mix_separation_proxy")
+    if not studio_metering or any(k not in studio_metering for k in required_keys):
+        raw_loud = float(audio_feats.get("loudness", -8.5))
+        raw_width = float(spec_prof.get("stereo_width_pct", 30))
+        loud_s = float(np.clip((raw_loud + 16.5) / 11.5, 0.0, 1.0)) * 100.0
+        air_s = float(np.clip(air / 12.0, 0.0, 1.0)) * 100.0
+        crest_s = float(np.clip(1.0 - max(0.0, crest - 10.8) / 5.5, 0.25, 1.0)) * 100.0
+        low_bal_s = 100.0 if 12.0 <= low_sum <= 42.0 else max(30.0, 100.0 - abs(low_sum - 27.0) * 2.2)
+        width_s = float(np.clip(raw_width / 32.0, 0.35, 1.0)) * 100.0
+        phys_sound = loud_s * 0.42 + air_s * 0.23 + crest_s * 0.15 + low_bal_s * 0.10 + width_s * 0.10
+        fallback_b = round(float(np.clip(phys_sound * 0.65 + clap_raw_score * 0.35, 22.0, 94.0)), 1)
+        return fallback_b, {
+            "fallback": True,
+            "studio_phys": round(phys_sound, 1),
+            "clap_raw": round(clap_raw_score, 1),
+            "penalties": 0.0,
+        }
+
+    genre_lower = detected_genre.lower()
+    lufs_target_map = {
+        "edm": -6.5,
+        "k-pop": -7.5,
+        "rock": -7.5,
+        "pop": -8.0,
+        "hip-hop": -8.0,
+        "r-n-b": -9.0,
+        "indie": -9.2,
+        "acoustic": -8.8,
+        "jazz": -11.5,
+    }
+    target = lufs_target_map.get(genre_lower, -8.5)
+
+    ls = studio_metering["loudness_standard"]
+    tp_info = studio_metering["true_peak"]
+    sp = studio_metering["stereo_phase"]
+    mx = studio_metering["mix_separation_proxy"]
+
+    lufs = float(ls["integrated_lufs"])
+    lra = float(ls["lra_lu"])
+    tp = float(tp_info["true_peak_dbtp"])
+
+    corr = float(sp["phase_correlation"])
+    min_corr = float(sp["min_phase_corr_1s"])
+    low_side = float(sp["low_120hz_side_pct"])
+    low_corr = float(sp["low_120hz_phase_corr"])
+    is_mono = bool(sp["is_mono_source"])
+
+    v_mud = float(mx["vocal_to_mud_db"])
+    c_foc = mx["center_vocal_focus_db"]
+    perc_harm = float(mx.get("perc_to_harm_db", 0.0))
+    punch_db = float(mx.get("transient_punch_db", 12.0))
+
+    # Detect Clean Normalized Commercial Master (e.g., streaming-normalized polished hit)
+    is_clean_normalized_master = (
+        (-14.8 <= lufs < target - 1.0)
+        and (-2.8 <= tp <= -0.8)
+        and (not is_mono and 0.35 <= corr <= 0.90 and low_side <= 16.0)
+        and (air >= 7.5 and v_mud >= -1.5)
+        and (c_foc is not None and 1.5 <= c_foc <= 13.5)
+        and (clap_raw_score >= 75.0)
+    )
+
+    # 1) Genre-Calibrated ITU-R Integrated LUFS (weight 0.28)
+    if lufs < target - 1.0:
+        deficit = (target - 1.0) - lufs
+        lufs_score = max(18.0, 100.0 - deficit * 9.5)
+        if is_clean_normalized_master:
+            lufs_score = max(lufs_score, 85.0)
+    elif lufs > target + 2.5:
+        excess = lufs - (target + 2.5)
+        lufs_score = max(62.0, 100.0 - excess * 8.0 - (6.0 if lra < 2.2 else 0.0))
+    else:
+        lufs_score = 100.0
+
+    # 2) 4x True Peak & Dynamic Range Health (weight 0.14)
+    if -2.6 <= tp <= -0.1:
+        tp_s = 100.0 if (lufs >= target - 3.5 or is_clean_normalized_master) else 72.0
+    elif tp < -2.6:
+        tp_s = max(48.0, 88.0 - (-2.6 - tp) * 11.0)
+    elif tp <= 1.2:
+        tp_s = 88.0 if lufs >= -9.6 else 72.0
+    elif tp <= 2.8:
+        tp_s = 82.0 if lufs >= -9.0 else 60.0
+    else:
+        tp_s = 72.0 if lufs >= -9.0 else 52.0
+
+    if 2.8 <= lra <= 8.5:
+        lra_s = 100.0
+    elif lra < 2.8:
+        lra_s = max(55.0, 100.0 - (2.8 - lra) * 18.0)
+    else:
+        lra_s = max(55.0, 100.0 - (lra - 8.5) * 6.5)
+
+    if 6.0 <= crest <= 11.5:
+        crest_s = 100.0
+    elif crest < 6.0:
+        crest_s = max(55.0, 100.0 - (6.0 - crest) * 14.0)
+    else:
+        crest_s = max(42.0, 100.0 - (crest - 11.5) * 8.0)
+
+    tp_dyn_score = tp_s * 0.50 + lra_s * 0.25 + crest_s * 0.25
+
+    # 3) M/S Stereo Phase & Sub-120Hz Mono Compatibility (weight 0.20)
+    if corr < 0.0 or min_corr < -0.25:
+        phase_score = 10.0
+    elif is_mono or corr > 0.985:
+        phase_score = 26.0
+    elif corr > 0.955:
+        base_p = max(46.0, 88.0 - (corr - 0.955) * 1100.0)
+        if low_side > 18.0 or low_corr < 0.65:
+            base_p = min(base_p, 56.0)
+        phase_score = base_p
+    elif low_side > 22.0 or low_corr < 0.55:
+        phase_score = 50.0
+    elif low_side > 18.0 or low_corr < 0.65:
+        phase_score = 65.0
+    else:
+        base_p = 97.0 if corr <= 0.92 else max(80.0, 97.0 - (corr - 0.92) * 350.0)
+        phase_score = base_p - min(12.0, max(0.0, low_side - 10.0) * 1.4)
+
+    # 4) Spectral Air, Low-Mid Clarity & Center-Vocal Pocket (weight 0.38)
+    mud_s = 100.0 if v_mud >= -1.0 else max(20.0, 100.0 - (-1.0 - v_mud) * 10.0)
+    if c_foc is None:
+        focus_s = 32.0
+    elif c_foc < 1.5:
+        focus_s = max(35.0, 62.0 - (1.5 - c_foc) * 12.0)
+    elif c_foc > 14.0:
+        focus_s = max(38.0, 90.0 - (c_foc - 14.0) * 3.5)
+    else:
+        focus_s = 98.0
+
+    air_s = float(np.clip((air - 1.0) / 9.5, 0.05, 1.0)) * 100.0
+    low_bal_s = 100.0 if 14.0 <= low_sum <= 40.0 else max(25.0, 100.0 - abs(low_sum - 27.0) * 2.5)
+    pocket_spec_score = mud_s * 0.35 + focus_s * 0.25 + air_s * 0.30 + low_bal_s * 0.10
+
+    studio_phys = (
+        lufs_score * 0.28
+        + tp_dyn_score * 0.14
+        + phase_score * 0.20
+        + pocket_spec_score * 0.38
+    )
+
+    # 5) Studio Hygiene Defect Penalties
+    penalties = 0.0
+    if corr < 0.0 or min_corr < -0.25:
+        penalties += 18.0
+    if is_mono or corr > 0.985:
+        penalties += 12.0
+    elif corr > 0.965 and (c_foc is None or c_foc > 13.5):
+        penalties += 10.0
+
+    # Unmastered peak spikes at sub-commercial loudness
+    if lufs < -9.5 and tp > 1.2:
+        penalties += min(10.0, (tp - 1.2) * 5.0 + (-9.5 - lufs) * 2.0)
+
+    # Excess headroom / attenuated unmastered ceiling
+    if tp < -2.8:
+        penalties += min(9.0, (-2.8 - tp) * 4.0)
+
+    # Under-loudness / unmastered quiet floor (unless clean normalized hit)
+    if lufs < -12.0 and not is_clean_normalized_master:
+        penalties += min(14.0, (-12.0 - lufs) * 3.2)
+
+    # Unmastered low-loudness + high-crest bounce (e.g., unmastered AI/demo mix in pop/hip-hop/k-pop)
+    if (
+        genre_lower not in {"acoustic", "jazz"}
+        and not is_clean_normalized_master
+        and lufs < -11.0
+        and crest >= 11.2
+    ):
+        penalties += min(6.5, (-11.0 - lufs) * 2.5 + max(0.0, crest - 11.0) * 1.5)
+
+    # High-frequency deficiency (phone mic / 6kHz LPF / muffled bounce)
+    if air < 5.5:
+        penalties += min(16.0, (5.5 - air) * 3.5)
+
+    # Combined low-mid mud + dull top-end (muddy bedroom / raw bounce)
+    if v_mud < -4.0 and air < 5.0:
+        penalties += 4.5
+
+    # Unpolished bedroom/raw acoustic recording (only when real recording defects exist)
+    if genre_lower == "acoustic" and not is_clean_normalized_master:
+        has_raw_recording_defect = (
+            (v_mud < -3.5)
+            or (c_foc is None or c_foc > 11.0)
+            or (air < 5.5)
+        )
+        if has_raw_recording_defect and (crest > 11.0 or lufs < -10.0):
+            penalties += 10.0
+
+    raw_engine_b = studio_phys * 0.78 + clap_raw_score * 0.22 - penalties
+    if corr < 0.0 or min_corr < -0.25:
+        raw_engine_b = min(raw_engine_b, 55.0)
+
+    engine_b_v5 = round(float(np.clip(raw_engine_b, 20.0, 95.0)), 1)
+    breakdown = {
+        "lufs_score": round(lufs_score, 1),
+        "tp_dyn_score": round(tp_dyn_score, 1),
+        "phase_score": round(phase_score, 1),
+        "pocket_spec_score": round(pocket_spec_score, 1),
+        "studio_phys": round(studio_phys, 1),
+        "clap_raw": round(clap_raw_score, 1),
+        "penalties": round(penalties, 1),
+        "clean_norm_grace": is_clean_normalized_master,
+        "air_pct": round(air, 2),
+        "crest_db": round(crest, 2),
+        "lra_lu": round(lra, 2),
+        "vocal_to_mud_db": round(v_mud, 2),
+        "center_vocal_focus_db": c_foc,
+        "low_120hz_side_pct": round(low_side, 1),
+        "low_120hz_phase_corr": round(low_corr, 3),
+        "perc_to_harm_db": round(perc_harm, 2),
+        "transient_punch_db": round(punch_db, 1),
+    }
+    return engine_b_v5, breakdown
+
+
+def _combine_dual_scores_with_gate(
+    engine_a_genre: float,
+    engine_a_global: float,
+    engine_b: float,
+    trend_bonus: float,
+    w_a: float,
+    w_b: float,
+) -> tuple[float, float]:
+    """Combine Engine A & Engine B with the Rough Diamond gate (EngA >= 75 and EngB < 70)."""
+    raw_g = engine_a_genre * w_a + engine_b * w_b + trend_bonus
+    raw_gl = engine_a_global * w_a + engine_b * w_b + trend_bonus
+    if engine_a_genre >= 75.0 and engine_b < 70.0:
+        capped_g = 65.0 + (engine_b / 70.0) * 6.5 + min(3.0, (engine_a_genre - 75.0) * 0.2)
+        return (
+            round(float(np.clip(min(raw_g, capped_g), 65.0, 74.5)), 1),
+            round(float(np.clip(min(raw_gl, capped_g), 62.0, 74.5)), 1),
+        )
+    return (
+        round(float(np.clip(raw_g, 5.0, 92.0)), 1),
+        round(float(np.clip(raw_gl, 5.0, 92.0)), 1),
+    )
+
+
 @app.post("/api/predict")
 async def predict_hit(
     request: Request,
@@ -1335,6 +1868,7 @@ async def predict_hit(
                 "message": "통화 녹음이나 음성 메모, 혹은 반주가 너무 작은 파일일 수 있어요. 악기 반주나 멜로디가 담긴 음악 파일(.mp3 / .wav)을 다시 올려주시면 제대로 분석해 드릴게요!",
             }
         detected_genre = clap_info["final_genre"]
+        is_instrumental = bool(clap_info.get("is_instrumental", False))
 
         # 3. [v3.0 엔진 A] 볼륨 불변 구조 & 트렌드 포텐셜 점수 산출 (RMS=0.18 정규화 피처 + 장르 표준 음압 치환)
         ea = audio_feats.get("engine_a_features", {})
@@ -1424,23 +1958,17 @@ async def predict_hit(
             anchored_global = np.clip(raw_global_score, engine_a_score - 12.0, engine_a_score + 3.0)
         engine_a_global = round(float(np.clip(anchored_global, 5.0, 92.0)), 1)
 
-        # 5. [v3.0 엔진 B] 원본 파형 기반 믹싱 & 사운드 완성도 점수 산출 (5-Band FFT + Crest + Width + Loudness + CLAP)
+        # 5. [v5.0 엔진 B v2] 스튜디오 Pro DSP 미터링(78%) + CLAP 48kHz(22%) - 위생 결함 감점
         raw_loud = float(audio_feats["loudness"])
-        raw_air = float(spec_prof.get("air_pct", 8.0))
-        raw_low_sum = float(spec_prof.get("sub_pct", 15.0) + spec_prof.get("low_mud_pct", 22.0))
-        raw_width = float(spec_prof.get("stereo_width_pct", 30))
-
-        loud_s = float(np.clip((raw_loud + 16.5) / 11.5, 0.0, 1.0)) * 100.0
-        air_s = float(np.clip(raw_air / 12.0, 0.0, 1.0)) * 100.0
-        crest_s = float(np.clip(1.0 - max(0.0, crest_val - 10.8) / 5.5, 0.25, 1.0)) * 100.0
-        low_bal_s = 100.0 if 12.0 <= raw_low_sum <= 42.0 else max(30.0, 100.0 - abs(raw_low_sum - 27.0) * 2.2)
-        width_s = float(np.clip(raw_width / 32.0, 0.35, 1.0)) * 100.0
-        phys_sound = loud_s * 0.42 + air_s * 0.23 + crest_s * 0.15 + low_bal_s * 0.10 + width_s * 0.10
-
         clap_raw_score = float(clap_info["dl_score"])
-        engine_b_score = round(float(np.clip(phys_sound * 0.65 + clap_raw_score * 0.35, 22.0, 94.0)), 1)
+        engine_b_score, engine_b_breakdown = compute_studio_engine_b(
+            audio_feats,
+            audio_feats.get("studio_metering"),
+            detected_genre,
+            clap_raw_score,
+        )
 
-        # 6. 월간 최신 차트 기준점 대비 트렌드 정렬 보정 & 스마트 종합 점수(원석 vs 완성곡)
+        # 6. 월간 최신 차트 기준점 대비 트렌드 정렬 보정 & 비율 분리(단일곡 55:45 / 타이틀 선정 75:25) + 원석 게이트
         targets_map = MONTHLY_CHART_DB.get("chart_dna_targets", DEFAULT_CHART_DNA)
         chart_target = targets_map.get(genre_key_lower, DEFAULT_CHART_DNA["pop"])
 
@@ -1456,17 +1984,14 @@ async def predict_hit(
         elif engine_a_score >= 75.0 and engine_b_score < 70.0:
             dl_comment = f"작곡·편곡 구조({engine_a_score:.1f}점)는 상업 히트급이나 마스터링 음압·고역 믹싱 보강이 시급합니다."
 
-        raw_combined_genre = engine_a_score * 0.75 + engine_b_score * 0.25 + trend_bonus
-        raw_combined_global = engine_a_global * 0.75 + engine_b_score * 0.25 + trend_bonus
-
-        # 원석 게이트: 엔진 A >= 75 이고 엔진 B < 70 인 미마스터링/데모 트랙은 종합 점수를 65~74.5점대('다이아몬드 원석')로 스마트 밸런싱
-        if engine_a_score >= 75.0 and engine_b_score < 70.0:
-            capped_g = 65.0 + (engine_b_score / 70.0) * 6.5 + min(3.0, (engine_a_score - 75.0) * 0.2)
-            final_genre_score = round(float(np.clip(min(raw_combined_genre, capped_g), 65.0, 74.5)), 1)
-            final_global_score = round(float(np.clip(min(raw_combined_global, capped_g), 62.0, 74.5)), 1)
-        else:
-            final_genre_score = round(float(np.clip(raw_combined_genre, 5.0, 92.0)), 1)
-            final_global_score = round(float(np.clip(raw_combined_global, 5.0, 92.0)), 1)
+        # 단일곡 정밀 분석: 작곡·구조 55% + 사운드 45%
+        final_genre_score, final_global_score = _combine_dual_scores_with_gate(
+            engine_a_score, engine_a_global, engine_b_score, trend_bonus, 0.55, 0.45
+        )
+        # 타이틀곡 선정(A&R 다중 비교): 상업성·편곡 우선 75% + 사운드 25%
+        title_genre_score, title_global_score = _combine_dual_scores_with_gate(
+            engine_a_score, engine_a_global, engine_b_score, trend_bonus, 0.75, 0.25
+        )
 
         if engine_a_score >= 74.0 and engine_b_score >= 70.0:
             xray_verdict = "🔥 차트인 마스터피스"
@@ -1495,7 +2020,7 @@ async def predict_hit(
             grade_label = "🛠️ 사운드 보강 권장 · 원석 단계"
 
         similar_tracks = find_similar_tracks(audio_feats, detected_genre)
-        vocal_match = recommend_vocal_match(audio_feats, detected_genre)
+        vocal_match = recommend_vocal_match(audio_feats, detected_genre, is_instrumental=is_instrumental)
         feedback_list = generate_sound_doctor(
             audio_feats,
             timeline_sections,
@@ -1504,6 +2029,8 @@ async def predict_hit(
             clap_info.get("clap_diag"),
             top_ref=similar_tracks[0] if similar_tracks else None,
             final_score=final_genre_score,
+            studio_metering=audio_feats.get("studio_metering"),
+            is_instrumental=is_instrumental,
         )
         doctor_qa_context = build_doctor_qa_context(
             audio_feats=audio_feats,
@@ -1523,6 +2050,7 @@ async def predict_hit(
             "detected_genre": detected_genre,
             "genre_confidence": clap_info["genre_confidence"],
             "is_auto_detected": clap_info["is_auto_detected"],
+            "is_instrumental": is_instrumental,
             "prediction_tier": pred_tier,
             "prediction_label": grade_label,
             "engine_a_score": engine_a_score,
@@ -1532,29 +2060,39 @@ async def predict_hit(
             "dual_scores": {
                 "genre_score": final_genre_score,
                 "global_score": final_global_score,
+                "title_genre_score": title_genre_score,
+                "title_global_score": title_global_score,
                 "engine_a_score": engine_a_score,
                 "engine_b_score": engine_b_score,
                 "xray_verdict": xray_verdict,
                 "xray_desc": xray_desc,
                 "trend_bonus": trend_bonus,
-                "chart_updated_at": MONTHLY_CHART_DB.get("updated_at", "최신 차트")
+                "chart_updated_at": MONTHLY_CHART_DB.get("updated_at", "최신 차트"),
+                "scoring_weights": {
+                    "single": {"engine_a": 0.55, "engine_b": 0.45},
+                    "title_selector": {"engine_a": 0.75, "engine_b": 0.25},
+                },
+                "engine_b_breakdown": engine_b_breakdown,
             },
             "dual_brain": {
                 "final_hit_score": final_genre_score,
                 "left_brain_ml": {
                     "score": engine_a_score,
                     "global_score": engine_a_global,
-                    "weight": "75%",
-                    "role": "엔진 A · 작곡·편곡 구조 & 장르 백분위 (볼륨 불변)"
+                    "weight": "55%",
+                    "role": "엔진 A · 73,975곡 차트 학습 작곡·편곡 구조 & 장르 백분위"
                 },
                 "right_brain_dl": {
                     "score": engine_b_score,
-                    "weight": "25%",
-                    "role": "엔진 B · 5-Band FFT + CLAP 48kHz 사운드 완성도",
-                    "comment": dl_comment
+                    "weight": "45%",
+                    "role": "엔진 B v2 · 스튜디오 Pro 미터링(LUFS·True Peak·M/S 위상·보컬 포켓) + CLAP 48kHz",
+                    "comment": dl_comment,
+                    "breakdown": engine_b_breakdown,
                 }
             },
             "extracted_features": audio_feats,
+            "highlight_offset": round(float(highlight_offset), 2),
+            "studio_metering": audio_feats.get("studio_metering"),
             "section_dynamics": audio_feats.get("section_dynamics", {}),
             "chart_benchmark": chart_target,
             "timeline": timeline_sections,
@@ -1571,6 +2109,160 @@ async def predict_hit(
         print(f"[predict_hit] 분석 오류: {e}")
         raise HTTPException(status_code=500, detail="음원 분석 처리 중 오류가 발생했습니다. 파일 형식을 확인해 주세요.")
     finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def _extract_bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1].strip()
+    return ""
+
+
+@app.post("/api/verify-title-shells")
+async def verify_title_shells(authorization: str | None = Header(default=None)):
+    bearer = _extract_bearer_token(authorization)
+    wallet = _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=_TITLE_SHELL_COST)
+    return {"status": "ok", "tokens": wallet["tokens"]}
+
+
+@app.post("/api/consume-title-shells")
+async def consume_title_shells(authorization: str | None = Header(default=None)):
+    bearer = _extract_bearer_token(authorization)
+    _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=_TITLE_SHELL_COST)
+    deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_TITLE_SHELL_COST)
+    return {
+        "status": "success",
+        "shells_spent": _TITLE_SHELL_COST,
+        "tokens_remaining": deduct.get("tokens"),
+    }
+
+
+@app.post("/api/deep-coach")
+async def deep_coach_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    daw_id: str = Form("universal"),
+    lang: str = Form("ko"),
+    detected_genre: str = Form("auto"),
+    bpm: str = Form(""),
+    key_name: str = Form(""),
+    highlight_offset: str = Form(""),
+    studio_metering_json: str = Form(""),
+    spectral_profile_json: str = Form("{}"),
+    is_instrumental: str = Form(""),
+    authorization: str | None = Header(default=None),
+):
+    bearer = _extract_bearer_token(authorization)
+    wallet = _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=_DEEP_COACH_SHELL_COST)
+    user_id = wallet["user_id"]
+
+    _DEEP_COACH_GUARD.check_quota(_get_client_ip(request))
+    if not _DEEP_COACH_GUARD.acquire_user_inflight(user_id):
+        raise HTTPException(status_code=429, detail="이전 정밀 청음 코칭을 처리 중입니다. 잠시 후 다시 시도해 주세요.")
+
+    suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
+    if suffix not in _ALLOWED_AUDIO_EXTS:
+        _DEEP_COACH_GUARD.release_user_inflight(user_id)
+        raise HTTPException(status_code=400, detail="지원하지 않는 파일 형식입니다.")
+
+    total_bytes = 0
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_AUDIO_BYTES:
+                    max_mb = _MAX_AUDIO_BYTES // (1024 * 1024)
+                    raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
+                tmp.write(chunk)
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail="빈 파일은 분석할 수 없습니다.")
+
+        parsed_metering = None
+        if studio_metering_json:
+            try:
+                cand_m = json.loads(studio_metering_json)
+                if isinstance(cand_m, dict) and "loudness_standard" in cand_m:
+                    parsed_metering = cand_m
+            except Exception:
+                parsed_metering = None
+
+        parsed_hl = None
+        if highlight_offset != "":
+            try:
+                hl_cand = float(highlight_offset)
+                if hl_cand >= 0.0:
+                    parsed_hl = hl_cand
+            except Exception:
+                parsed_hl = None
+
+        try:
+            spec_prof = json.loads(spectral_profile_json) if spectral_profile_json else {}
+        except Exception:
+            spec_prof = {}
+
+        if parsed_metering is not None and parsed_hl is not None:
+            metering = parsed_metering
+            hl_offset = parsed_hl
+            bpm_val = float(bpm) if bpm else None
+            key_val = key_name or None
+        else:
+            audio_feats, _, _, hl_offset, _ = extract_full_audio_features(temp_path)
+            metering = audio_feats.get("studio_metering") or {}
+            bpm_val = float(bpm) if bpm else audio_feats.get("tempo")
+            key_val = key_name or audio_feats.get("key_name")
+            if not spec_prof:
+                spec_prof = audio_feats.get("spectral_profile") or {}
+
+        mp3_bytes, clip_dur = slice_highlight_mp3_bytes(
+            source_audio_path=temp_path,
+            highlight_offset=hl_offset,
+            clip_seconds=36.0,
+        )
+
+        context_info = {
+            "file_name": file.filename or "Untitled Track",
+            "detected_genre": detected_genre,
+            "bpm": bpm_val,
+            "key_name": key_val,
+            "is_instrumental": str(is_instrumental).strip().lower() in {"1", "true", "yes"},
+            "spectral_profile": spec_prof if isinstance(spec_prof, dict) else {},
+        }
+
+        coach_res = generate_deep_audio_coaching(
+            mp3_bytes=mp3_bytes,
+            clip_dur=clip_dur,
+            highlight_offset=hl_offset,
+            metering=metering,
+            context_info=context_info,
+            daw_id=daw_id,
+            lang=lang,
+        )
+
+        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_DEEP_COACH_SHELL_COST)
+        return {
+            "status": "success",
+            "file_name": file.filename,
+            "highlight_offset": round(float(hl_offset), 2),
+            "deep_coach": coach_res,
+            "shells_spent": _DEEP_COACH_SHELL_COST,
+            "tokens_remaining": deduct.get("tokens"),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[deep_coach] 코칭 오류: {e}")
+        raise HTTPException(status_code=500, detail="AI 정밀 청음 코칭 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
+    finally:
+        _DEEP_COACH_GUARD.release_user_inflight(user_id)
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
 
@@ -2084,56 +2776,69 @@ def generate_cover(
     user_prompt: str = Form(""),
     art_style: str = Form("y2k_chrome"),
     market: str = Form("kr"),
+    authorization: str | None = Header(default=None),
 ):
-    if "ensure_monthly_chart_fresh" in globals():
-        ensure_monthly_chart_fresh()
-    genre = (genre or "pop").lower()
-    if genre not in _COVER_GENRES:
-        genre = {"indie": "indie-pop", "jazz": "acoustic"}.get(genre, "pop")
-    if art_style not in _ART_STYLES:
-        art_style = "y2k_chrome"
-    market = "global" if (market or "").lower() == "global" else "kr"
-    valence, energy, acousticness = [min(1.0, max(0.0, float(v))) for v in (valence, energy, acousticness)]
-    tempo = min(240.0, max(40.0, float(tempo)))
+    bearer = _extract_bearer_token(authorization)
+    wallet = _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=_COVER_SHELL_COST)
+    cover_lock_key = f"cover:{wallet['user_id']}"
+    if not _DEEP_COACH_GUARD.acquire_user_inflight(cover_lock_key):
+        raise HTTPException(status_code=429, detail="이전 앨범 커버 생성 요청을 처리 중입니다. 잠시만 기다려 주세요.")
 
-    pal, variants = _build_prompts(genre, valence, energy, acousticness, tempo, user_prompt, art_style,
-                                   album_title, artist_name, include_typography, market=market)
-    provider, key = _resolve_image_provider()
-    if provider:
-        _check_cover_quota(_get_client_ip(request))
-    seed = int(valence * 1000) * 7 + int(energy * 1000) * 13 + int(tempo)
+    try:
+        if "ensure_monthly_chart_fresh" in globals():
+            ensure_monthly_chart_fresh()
+        genre = (genre or "pop").lower()
+        if genre not in _COVER_GENRES:
+            genre = {"indie": "indie-pop", "jazz": "acoustic"}.get(genre, "pop")
+        if art_style not in _ART_STYLES:
+            art_style = "y2k_chrome"
+        market = "global" if (market or "").lower() == "global" else "kr"
+        valence, energy, acousticness = [min(1.0, max(0.0, float(v))) for v in (valence, energy, acousticness)]
+        tempo = min(240.0, max(40.0, float(tempo)))
 
-    def _make(v):
-        used = "mock"
-        image = None
+        pal, variants = _build_prompts(genre, valence, energy, acousticness, tempo, user_prompt, art_style,
+                                       album_title, artist_name, include_typography, market=market)
+        provider, key = _resolve_image_provider()
         if provider:
-            try:
-                image = _generate_real_image(provider, key, v["prompt"])
-                used = provider
-            except Exception as e:
-                print(f"[generate-cover] {provider} 실패, Mock 대체: {e}")
-        if image is None:
-            image = _mock_cover_svg(v["id"], pal["colors"], genre, valence, energy, art_style,
-                                    album_title, artist_name, include_typography, seed)
-        return {"id": v["id"], "label": v["label"], "image": image, "source": used, "prompt": v["prompt"]}
+            _check_cover_quota(_get_client_ip(request))
+        seed = int(valence * 1000) * 7 + int(energy * 1000) * 13 + int(tempo)
 
-    with _TPE(max_workers=3) as ex:
-        covers = list(ex.map(_make, variants))
+        def _make(v):
+            used = "mock"
+            image = None
+            if provider:
+                try:
+                    image = _generate_real_image(provider, key, v["prompt"])
+                    used = provider
+                except Exception as e:
+                    print(f"[generate-cover] {provider} 실패, Mock 대체: {e}")
+            if image is None:
+                image = _mock_cover_svg(v["id"], pal["colors"], genre, valence, energy, art_style,
+                                        album_title, artist_name, include_typography, seed)
+            return {"id": v["id"], "label": v["label"], "image": image, "source": used, "prompt": v["prompt"]}
 
-    trend_info = _get_genre_trend(genre, market)
-    return {
-        "status": "success",
-        "mode": "mock" if all(c["source"] == "mock" for c in covers) else (provider or "mock"),
-        "genre": genre,
-        "market": market,
-        "art_style": art_style,
-        "style_label": _STYLE_LABELS[art_style],
-        "palette": pal["colors"],
-        "signature_colors": [c for c, _ in trend_info.get("colors", [])],
-        "trend_sample_count": trend_info.get("n", 0),
-        "total_db_count": _COVER_TRENDS.get("meta", {}).get("total_rows", 15824),
-        "covers": covers,
-    }
+        with _TPE(max_workers=3) as ex:
+            covers = list(ex.map(_make, variants))
+
+        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_COVER_SHELL_COST)
+        trend_info = _get_genre_trend(genre, market)
+        return {
+            "status": "success",
+            "mode": "mock" if all(c["source"] == "mock" for c in covers) else (provider or "mock"),
+            "genre": genre,
+            "market": market,
+            "art_style": art_style,
+            "style_label": _STYLE_LABELS[art_style],
+            "palette": pal["colors"],
+            "signature_colors": [c for c, _ in trend_info.get("colors", [])],
+            "trend_sample_count": trend_info.get("n", 0),
+            "total_db_count": _COVER_TRENDS.get("meta", {}).get("total_rows", 15824),
+            "covers": covers,
+            "shells_spent": _COVER_SHELL_COST,
+            "tokens_remaining": deduct.get("tokens"),
+        }
+    finally:
+        _DEEP_COACH_GUARD.release_user_inflight(cover_lock_key)
 
 
 class RhymeAnalyzeRequest(BaseModel):

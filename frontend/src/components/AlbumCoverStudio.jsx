@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { supabase } from '../supabaseClient';
 import ShellConfirmModal from './ShellConfirmModal';
 
 const API_BASE_URL =
@@ -180,6 +181,7 @@ export default function AlbumCoverStudio({
   shellTokens = 0,
   lang = 'ko',
   onConsumeShells,
+  onSyncShellTokens = null,
   onOpenAuth,
 }) {
   const isEn = lang === 'en';
@@ -352,11 +354,24 @@ export default function AlbumCoverStudio({
       fd.append('art_style', artStyle);
       fd.append('market', market);
 
+      const { data: sessionData } = supabase ? await supabase.auth.getSession() : { data: null };
+      const accessToken = sessionData?.session?.access_token || '';
+      if (!accessToken) {
+        onOpenAuth?.();
+        throw new Error(isEn ? 'Session expired. Please sign in again.' : '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
+      }
+
       // Mock 모드에서도 유저가 KKIRI 페인팅 연출을 최소 2.4초간 감상할 수 있도록 보장
       const fetchWithRetry = async (retries = 2) => {
         for (let attempt = 0; attempt <= retries; attempt++) {
           try {
-            return await fetch(`${API_BASE_URL}/api/generate-cover`, { method: 'POST', body: fd });
+            return await fetch(`${API_BASE_URL}/api/generate-cover`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+              },
+              body: fd,
+            });
           } catch (err) {
             if (attempt === retries) throw err;
             await sleep(2500);
@@ -370,9 +385,13 @@ export default function AlbumCoverStudio({
       ]);
       const data = await res.json();
       if (!res.ok || data.status !== 'success') throw new Error(data.detail || (isEn ? 'Generation failed' : '생성 실패'));
-      const spent = await onConsumeShells?.(COVER_SHELL_COST);
-      if (spent === false) {
-        throw new Error(isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.');
+      if (data.tokens_remaining !== undefined && data.tokens_remaining !== null) {
+        onSyncShellTokens?.(data.tokens_remaining);
+      } else if (onConsumeShells) {
+        const spent = await onConsumeShells(COVER_SHELL_COST);
+        if (spent === false) {
+          throw new Error(isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.');
+        }
       }
       setResult(data);
       setSelectedId('A');

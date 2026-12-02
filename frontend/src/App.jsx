@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import SingleAnalyzer, { API_BASE_URL } from './components/SingleAnalyzer';
-import RhymeChecker from './components/RhymeChecker';
-import TitleSelector from './components/TitleSelector';
-import TrendAnalyzer from './components/TrendAnalyzer';
-import AlbumCoverStudio from './components/AlbumCoverStudio';
-import AuthModal from './components/AuthModal';
-import WhatsNewModal from './components/WhatsNewModal';
+const RhymeChecker = lazy(() => import('./components/RhymeChecker'));
+const TitleSelector = lazy(() => import('./components/TitleSelector'));
+const TrendAnalyzer = lazy(() => import('./components/TrendAnalyzer'));
+const AlbumCoverStudio = lazy(() => import('./components/AlbumCoverStudio'));
+const AuthModal = lazy(() => import('./components/AuthModal'));
+const WhatsNewModal = lazy(() => import('./components/WhatsNewModal'));
 import { supabase } from './supabaseClient';
 import { getInitialLang, setStoredLang } from './utils/i18n';
 import {
@@ -24,12 +24,12 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q1',
     q: 'Q1. 업로드한 내 미발매 음원이 외부에 유출되거나 AI 학습에 쓰이지 않나요?',
-    a: '절대 안심하세요! 업로드된 오디오 파일은 서버 메모리에서 스펙 추출 및 청음 분석이 끝나는 즉시 영구 삭제되며, 별도 DB에 저장되거나 AI 재학습에 절대 사용되지 않습니다.',
+    a: '절대 안심하세요! 기본 1곡 분석은 외부 LLM 전송 없이 서버 메모리에서 스펙 추출 직후 영구 삭제됩니다. 선택 기능인 정밀 청음 Deep Coach 실행 시에도 36초 하이라이트 구간만 비학습(Zero-Retention) 유료 API로 청음한 뒤 임시 오디오를 즉시 삭제합니다.',
   },
   {
     id: 'q2',
-    q: 'Q2. 종합 점수는 어떤 기준으로 계산되나요? (75 : 25 듀얼 브레인)',
-    a: "아티스트 인지도나 마케팅 거품을 배제하고, 작곡·편곡 구조 경쟁력 75%(좌뇌 CatBoost · 73,975곡 차트 기준)와 48kHz 원본 파형 믹싱·마스터링 완성도 25%(우뇌 LAION-CLAP 딥러닝)를 결합해 산출합니다. 작곡 점수가 75점 이상인데 믹싱만 아쉬운 곡은 '💎 다이아몬드 원석'으로 특별 보호 판정됩니다.",
+    q: 'Q2. 종합 점수는 어떤 기준으로 계산되나요? (단일곡 55:45 · 타이틀곡 75:25)',
+    a: "아티스트 인지도나 마케팅 거품을 배제하고, 단일곡 정밀 분석은 작곡·편곡 구조 경쟁력 55%(좌뇌 CatBoost · 73,975곡 차트 기준)와 스튜디오 Pro 미터링(LUFS·True Peak·M/S 위상·보컬 포켓) + LAION-CLAP 48kHz 사운드 완성도 45%(우뇌 Engine B v2)를 결합해 산출합니다. 다중 비교 '타이틀곡 선정'은 상업성 우선 기준인 75 : 25를 적용하며, 작곡 점수가 75점 이상인데 믹싱만 아쉬운 곡은 '💎 다이아몬드 원석' 게이트로 보호됩니다.",
   },
   {
     id: 'q3',
@@ -44,7 +44,7 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q5',
     q: 'Q5. 🐚 조개 토큰은 어떻게 모으고 어디에 사용하나요?',
-    a: '로그인 첫날 웰컴 보너스 2개 + 일일 출석 1개(총 3개)가 지급되며, 이후 매일 접속할 때마다 출석 보상으로 🐚 조개 1개가 자동 적립됩니다. 1곡 정밀 분석·라임 체커·동향 분석은 평생 무료로 이용하실 수 있으며, 앨범 다중 분석(타이틀곡 선정 1회 🐚 3개)과 AI 앨범 커버 3종 생성(1회 🐚 10개)에 조개가 사용됩니다.',
+    a: '로그인 첫날 웰컴 보너스 2개 + 일일 출석 1개(총 3개)가 지급되며, 이후 매일 접속할 때마다 출석 보상으로 🐚 조개 1개가 자동 적립됩니다. 1곡 기본 분석·라임 체커·동향 분석은 평생 무료이며, 1곡 실전 청음 Deep Coach(🐚 3개)·타이틀곡 선정(🐚 3개)·AI 앨범 커버 3종(🐚 10개)에 조개가 사용됩니다.',
   },
 ];
 
@@ -52,12 +52,12 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q1',
     q: 'Q1. Could my unreleased demo leak or be used to train AI models?',
-    a: 'Never. Uploaded audio files are permanently deleted (os.remove) from server memory immediately after feature extraction and auditioning, and are never stored in a database or used for AI training.',
+    a: 'Never. Standard Single Track analysis runs in-memory with zero external LLM transfer and deletes your file immediately. When you optionally trigger Deep Coach, only a 36s highlight clip is audited via a non-training paid API and temporary audio is deleted right away.',
   },
   {
     id: 'q2',
-    q: 'Q2. How is the Overall Hit Score calculated? (75 : 25 Dual-Brain)',
-    a: 'Stripping out marketing or fame bias, it combines Composition & Arrangement Structure (75%, Left-Brain CatBoost across 73,975 chart hits) with 48kHz Waveform Mixing & Mastering Quality (25%, Right-Brain LAION-CLAP Deep Learning). Tracks with 75+ composition scores that only need mix polish receive special "💎 Rough Diamond" protection.',
+    q: 'Q2. How is the Overall Hit Score calculated? (Single 55:45 · Title Picker 75:25)',
+    a: 'Stripping out marketing or fame bias, Single Track Analysis combines Composition & Arrangement Structure (55%, Left-Brain CatBoost across 73,975 chart hits) with Studio Pro Metering (LUFS, True Peak, M/S Phase, Vocal Pocket) + 48kHz LAION-CLAP Sound Quality (45%, Right-Brain Engine B v2). Multi-Track Title Picker keeps a commercial-first 75 : 25 split, and tracks with 75+ composition scores that only need mix polish receive special "💎 Rough Diamond" protection.',
   },
   {
     id: 'q3',
@@ -72,7 +72,7 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q5',
     q: 'Q5. How do I earn and spend 🐚 Shell Tokens?',
-    a: 'Sign in to receive +2 Welcome Shells + 1 Daily Check-in (3 Shells on Day 1), plus +1 Shell every day you check in. Single Track Analysis, Rhyme Checker, and Trend Lab are free forever, while 🐚 Shells power Multi-Track Title Picker (3 🐚 per run) and AI Album Cover 3-Concept Studio (10 🐚 per run).',
+    a: 'Sign in to receive +2 Welcome Shells + 1 Daily Check-in (3 Shells on Day 1), plus +1 Shell every day you check in. Standard Single Track Analysis, Rhyme Checker, and Trend Lab are free forever, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), Multi-Track Title Picker (3 🐚), and AI Cover 3-Concept Studio (10 🐚).',
   },
 ];
 
@@ -80,20 +80,20 @@ const GUIDE_STEPS_KO = [
   {
     id: 'single',
     tab: 'single',
-    title: 'STEP 1 · 1곡 정밀 분석 & 1:1 코칭',
+    title: 'STEP 1 · 1곡 정밀 분석 & 사운드 닥터 / Deep Coach',
     bullets: [
-      '음원을 업로드하면 45초 핵심 하이라이트와 15초 숏폼(릴스/틱톡) 킬링파트를 자동 추적합니다.',
-      "결과 화면 하단의 'KKIRI 1:1 코칭 챗봇'에서 내 DAW(Logic, Cubase, FL, Ableton) 기준 실전 노브 수치를 바로 처방받으세요.",
+      '음원을 업로드하면 55:45 듀얼 브레인 점수와 프로 스튜디오 미터링(LUFS·True Peak·M/S 위상), 45초 하이라이트·15초 숏폼 킬링파트를 무료로 분석합니다.',
+      "결과 화면의 무료 'AI 사운드 닥터'가 핵심 개선 포인트를 1줄씩 짚어주며, 실측 기반 믹싱·마스터링 정밀 파라미터 처방과 36초 직접 청음 코멘트는 'Deep Coach (🐚 3개)'에서 받아보세요.",
       '우측 상단 [리포트 카드 저장 (PNG)] 버튼으로 인스타 스토리용 인증 카드를 소장할 수 있습니다.',
     ],
   },
   {
     id: 'rhyme',
     tab: 'rhyme',
-    title: 'STEP 2 · AI 라임 & 플로우 체커',
+    title: 'STEP 2 · AI 데모 라임 업그레이드 스튜디오',
     bullets: [
-      '4~8마디 랩 가사를 넣으면 10,000곡 학습 ML 모델이 ~했어/~됐어 어미 반복을 걸러내고 진짜 타격감을 채점합니다.',
-      '분석된 곡의 BPM과 자동 연동해 초당 음절 포켓을 진단하며, 줄 끝에 ? 를 넣으면 어울리는 라임 단어를 즉시 추천합니다.',
+      '최대 16마디(1벌스) 작업 중인 데모 가사를 넣으면 살아있는 라임 결을 짚어주고 더 찰진 추천 단어를 제안합니다.',
+      '막히는 줄 끝에 ? 를 적어두거나 아쉬운 마디를 눌러 추천 단어를 원탭으로 대입·편집해 보세요.',
     ],
   },
   {
@@ -126,20 +126,20 @@ const GUIDE_STEPS_EN = [
   {
     id: 'single',
     tab: 'single',
-    title: 'STEP 1 · Single Track Analysis & 1:1 Coaching',
+    title: 'STEP 1 · Single Track Analysis, Sound Doctor & Deep Coach',
     bullets: [
-      'Upload a track to detect the 45s core highlight and 15s short-form viral hook automatically.',
-      'Pick your DAW in the KKIRI 1:1 Coaching Room for exact plugin & knob prescriptions.',
+      'Upload a track for free 55:45 Dual-Brain scoring, Pro Studio Metering (LUFS, True Peak, M/S Phase), 45s highlight & 15s short-form hook tracking.',
+      'Get free 1-line improvement takeaways from AI Sound Doctor, or unlock Deep Coach (3 🐚) for 36s ear audition, timestamp notes, and studio-calibrated mix/mastering parameter prescriptions.',
       'Export a shareable studio card via [Save A&R Report Card (PNG)].',
     ],
   },
   {
     id: 'rhyme',
     tab: 'rhyme',
-    title: 'STEP 2 · AI Rhyme & Flow Checker',
+    title: 'STEP 2 · AI Demo Rhyme Co-Writer',
     bullets: [
-      'Paste 4–8 bars of lyrics to score real multisyllabic tightness while penalizing empty grammatical endings.',
-      'Syncs with your recent track BPM for flow pocket diagnostics and recommends instant rhyming words whenever a line ends with "?".',
+      'Paste up to 16 bars (1 full verse) of demo lyrics to map live rhyme flows and discover tighter rhyme words.',
+      'Leave "?" at the end of an unfinished bar or tap any line to swap in word ideas and refine endings inline.',
     ],
   },
   {
@@ -173,7 +173,12 @@ export default function App() {
   const [wallet, setWallet] = useState(null);
   const [shellToast, setShellToast] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [activeStudioTab, setActiveStudioTab] = useState('single');
+  const [activeStudioTab, _setActiveStudioTab] = useState('single');
+  const [visitedTabs, setVisitedTabs] = useState({ single: true });
+  const setActiveStudioTab = (nextTab) => {
+    _setActiveStudioTab(nextTab);
+    setVisitedTabs((prev) => (prev[nextTab] ? prev : { ...prev, [nextTab]: true }));
+  };
   const [singleViewStep, setSingleViewStep] = useState('input');
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [myPageOpen, setMyPageOpen] = useState(false);
@@ -351,6 +356,39 @@ export default function App() {
     }
 
     return localId;
+  };
+
+  const handleUpdateHistory = (entryId, nextData) => {
+    if (!nextData) return;
+    const currentList = historyRef.current;
+    let targetEntry = null;
+    const updated = currentList.map((item, idx) => {
+      const matched =
+        (entryId !== null && entryId !== undefined && String(item.id) === String(entryId)) ||
+        ((entryId === null || entryId === undefined) && idx === 0 && item.data?.file_name === nextData.file_name);
+      if (matched) {
+        targetEntry = item;
+        return { ...item, data: nextData };
+      }
+      return item;
+    });
+    if (!targetEntry) return;
+    historyRef.current = updated;
+    setHistory(updated);
+    persistHistoryLocal(updated, nextData);
+
+    if (supabase && user?.id) {
+      const dbId =
+        targetEntry.cloudId ?? (!String(targetEntry.id || '').startsWith('local_') ? targetEntry.id : null);
+      if (dbId !== null && dbId !== undefined) {
+        supabase
+          .from('analysis_history')
+          .update({ report_json: nextData })
+          .eq('id', dbId)
+          .eq('user_id', user.id)
+          .then(() => {});
+      }
+    }
   };
 
   const handleDeleteHistoryItem = (entryId) => {
@@ -541,13 +579,7 @@ export default function App() {
     syncedUserIdRef.current = currentUser.id;
 
     try {
-      // 0. 서버 측 보안 RPC (claim_daily_shell_reward) 우선 시도
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const dd = String(now.getDate()).padStart(2, '0');
-      const todayStr = `${yyyy}-${mm}-${dd}`;
-      const yearMonthStr = `${yyyy}-${mm}`;
+      // 서버 측 보안 RPC (claim_daily_shell_reward)로 출석·지갑 동기화
       const fallbackName =
         currentUser.user_metadata?.full_name ||
         currentUser.email?.split('@')[0] ||
@@ -578,87 +610,18 @@ export default function App() {
       }
 
       if (rpcErr) {
-        console.warn('claim_daily_shell_reward RPC 폴백 전환:', rpcErr.message || rpcErr);
+        console.warn('claim_daily_shell_reward RPC 조회 전환:', rpcErr.message || rpcErr);
       }
 
-      // 1. RPC 미적용 시 폴백: user_wallets 조회 (신규 유저는 웰컴 조개 2개로 생성 후 오늘치 +1 지급)
-      const isAdminEmail = currentUser.email?.toLowerCase() === '436dus@gmail.com';
-      let activeWallet = null;
-      let isNewWallet = false;
+      // RLS 정책상 클라이언트 직접 쓰기는 금지되어 있으므로 읽기 전용 조회만 수행
       const { data: walletData } = await supabase
         .from('user_wallets')
-        .select('*')
+        .select('user_id, display_name, tokens')
         .eq('user_id', currentUser.id)
         .maybeSingle();
 
       if (walletData) {
-        activeWallet = walletData;
-      } else {
-        isNewWallet = true;
-        const { data: insertedWallet } = await supabase
-          .from('user_wallets')
-          .upsert({
-            user_id: currentUser.id,
-            email: currentUser.email,
-            display_name: fallbackName,
-            provider: currentUser.app_metadata?.provider || 'email',
-            tokens: isAdminEmail ? 100 : 2,
-          })
-          .select()
-          .maybeSingle();
-        if (insertedWallet) activeWallet = insertedWallet;
-      }
-
-      if (isAdminEmail && activeWallet && Number(activeWallet.tokens ?? 0) < 100) {
-        const { data: adminWallet } = await supabase
-          .from('user_wallets')
-          .update({ tokens: 100 })
-          .eq('user_id', currentUser.id)
-          .select()
-          .maybeSingle();
-        activeWallet = adminWallet || { ...activeWallet, tokens: 100 };
-      }
-
-      if (activeWallet) setWallet(activeWallet);
-
-      // 2. 오늘 날짜 출석 여부 확인 -> 하루 1회 🐚 조개 +1개 지급
-      const { data: todayLog } = await supabase
-        .from('attendance_logs')
-        .select('id')
-        .eq('user_id', currentUser.id)
-        .eq('attend_date', todayStr)
-        .maybeSingle();
-
-      if (!todayLog) {
-        const { error: logErr } = await supabase.from('attendance_logs').insert({
-          user_id: currentUser.id,
-          attend_date: todayStr,
-          year_month: yearMonthStr,
-        });
-
-        if (!logErr && activeWallet) {
-          const nextTokens = Number(activeWallet.tokens ?? 0) + 1;
-          const { data: updatedWallet, error: updErr } = await supabase
-            .from('user_wallets')
-            .update({ tokens: nextTokens })
-            .eq('user_id', currentUser.id)
-            .select()
-            .maybeSingle();
-
-          if (!updErr && updatedWallet) {
-            setWallet(updatedWallet);
-            setShellToast(
-              isNewWallet
-                ? (langRef.current === 'en'
-                    ? `🐚 Welcome! +2 Welcome + 1 Check-in = ${nextTokens} Shells credited.`
-                    : `🐚 첫 방문 환영해요! 웰컴 2개 + 출석 1개 = 총 ${nextTokens}개 적립됐어요.`)
-                : (langRef.current === 'en'
-                    ? `🐚 Check-in complete! +1 Shell credited. (Balance: ${nextTokens})`
-                    : `🐚 출석 완료! 오늘의 조개 +1개가 적립됐어요. (보유 ${nextTokens}개)`)
-            );
-            setTimeout(() => setShellToast(''), 5000);
-          }
-        }
+        setWallet(walletData);
       }
     } catch (err) {
       syncedUserIdRef.current = null;
@@ -758,25 +721,16 @@ export default function App() {
   const handleConsumeShells = async (cost = 3) => {
     if (!supabase || !user) return false;
     const { data: rpcRes, error: rpcErr } = await supabase.rpc('consume_shells', { p_cost: cost });
-    if (!rpcErr && rpcRes) {
-      if (!rpcRes.ok) return false;
+    if (!rpcErr && rpcRes && rpcRes.ok) {
       setWallet((prev) => ({ ...(prev || {}), tokens: Number(rpcRes.tokens ?? 0) }));
       return true;
     }
-    const cur = Number(wallet?.tokens ?? 0);
-    if (cur < cost) return false;
-    const nextTokens = cur - cost;
-    const { data: upd, error: updErr } = await supabase
-      .from('user_wallets')
-      .update({ tokens: nextTokens })
-      .eq('user_id', user.id)
-      .select()
-      .maybeSingle();
-    if (!updErr && upd) {
-      setWallet(upd);
-      return true;
-    }
     return false;
+  };
+
+  const handleSyncShellTokens = (nextTokens) => {
+    if (nextTokens === null || nextTokens === undefined) return;
+    setWallet((prev) => ({ ...(prev || {}), tokens: Number(nextTokens) }));
   };
 
   const faqItems = isEn ? FAQ_ITEMS_EN : FAQ_ITEMS_KO;
@@ -958,7 +912,7 @@ export default function App() {
             transition: 'all 0.15s ease',
           }}
         >
-          {isEn ? 'Title Picker (🐚 3)' : '타이틀 선정 (🐚 3)'}
+          {isEn ? 'Title Picker' : '타이틀 선정'}
         </button>
         <button
           type="button"
@@ -975,7 +929,7 @@ export default function App() {
             transition: 'all 0.15s ease',
           }}
         >
-          {isEn ? 'Cover Studio (🐚 10)' : '앨범 커버 (🐚 10)'}
+          {isEn ? 'Cover Studio' : '앨범 커버'}
         </button>
       </div>
 
@@ -986,7 +940,11 @@ export default function App() {
           freeCredits={999}
           lang={lang}
           history={history}
+          shellTokens={Number(wallet?.tokens ?? 0)}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onSyncShellTokens={handleSyncShellTokens}
           onSaveHistory={handleSaveHistory}
+          onUpdateHistory={handleUpdateHistory}
           onOpenMyPageTracks={openMyPageTracks}
           pendingTrackAction={pendingTrackAction}
           onConsumePendingTrackAction={() => setPendingTrackAction(null)}
@@ -996,44 +954,62 @@ export default function App() {
       </div>
 
       <div style={{ display: activeStudioTab === 'rhyme' ? 'block' : 'none' }}>
-        <RhymeChecker lang={lang} />
+        {visitedTabs.rhyme && (
+          <Suspense fallback={<div className="glass-panel" style={{ padding: '28px', textAlign: 'center', color: '#a1a1aa', fontSize: '13px' }}>{isEn ? 'Loading Rhyme Studio...' : '라임 스튜디오 불러오는 중...'}</div>}>
+            <RhymeChecker lang={lang} />
+          </Suspense>
+        )}
       </div>
 
       <div style={{ display: activeStudioTab === 'title' ? 'block' : 'none' }}>
-        <TitleSelector
-          lang={lang}
-          user={user}
-          shellTokens={Number(wallet?.tokens ?? 0)}
-          onOpenAuth={() => setAuthModalOpen(true)}
-          onConsumeShells={handleConsumeShells}
-        />
+        {visitedTabs.title && (
+          <Suspense fallback={<div className="glass-panel" style={{ padding: '28px', textAlign: 'center', color: '#a1a1aa', fontSize: '13px' }}>{isEn ? 'Loading Title Picker...' : '타이틀 선정 스튜디오 불러오는 중...'}</div>}>
+            <TitleSelector
+              lang={lang}
+              user={user}
+              shellTokens={Number(wallet?.tokens ?? 0)}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onConsumeShells={handleConsumeShells}
+              onSyncShellTokens={handleSyncShellTokens}
+            />
+          </Suspense>
+        )}
       </div>
 
       <div style={{ display: activeStudioTab === 'cover' ? 'block' : 'none' }}>
-        <AlbumCoverStudio
-          user={user}
-          shellTokens={Number(wallet?.tokens ?? 0)}
-          lang={lang}
-          onOpenAuth={() => setAuthModalOpen(true)}
-          onConsumeShells={handleConsumeShells}
-        />
+        {visitedTabs.cover && (
+          <Suspense fallback={<div className="glass-panel" style={{ padding: '28px', textAlign: 'center', color: '#a1a1aa', fontSize: '13px' }}>{isEn ? 'Loading Cover Studio...' : '앨범 커버 스튜디오 불러오는 중...'}</div>}>
+            <AlbumCoverStudio
+              user={user}
+              shellTokens={Number(wallet?.tokens ?? 0)}
+              lang={lang}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onConsumeShells={handleConsumeShells}
+              onSyncShellTokens={handleSyncShellTokens}
+            />
+          </Suspense>
+        )}
       </div>
 
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthSuccess={(loggedInUser) => {
-          setUser(loggedInUser);
-          syncUserProfileAndAttendance(loggedInUser);
-        }}
-      />
+      <Suspense fallback={null}>
+        {authModalOpen && (
+          <AuthModal
+            isOpen={authModalOpen}
+            onClose={() => setAuthModalOpen(false)}
+            onAuthSuccess={(loggedInUser) => {
+              setUser(loggedInUser);
+              syncUserProfileAndAttendance(loggedInUser);
+            }}
+          />
+        )}
 
-      <WhatsNewModal
-        forceOpen={whatsNewOpen}
-        onCloseForce={() => setWhatsNewOpen(false)}
-        suspendAutoOpen={splashState !== 'done'}
-        lang={lang}
-      />
+        <WhatsNewModal
+          forceOpen={whatsNewOpen}
+          onCloseForce={() => setWhatsNewOpen(false)}
+          suspendAutoOpen={splashState !== 'done'}
+          lang={lang}
+        />
+      </Suspense>
 
       {myPageOpen && (
         <div className="mypage-modal-backdrop" onClick={closeMyPage}>
@@ -1232,8 +1208,8 @@ export default function App() {
                       </div>
                       <div className="mypage-hub-sub">
                         {isEn
-                          ? 'Demo privacy · 75:25 score · Upload fixes · 🐚 Shells'
-                          : '미발매 보안 · 75:25 점수 기준 · 업로드 오류 · 🐚 조개 안내'}
+                          ? 'Demo privacy · 55:45 / 75:25 score · Upload fixes · 🐚 Shells'
+                          : '미발매 보안 · 55:45 / 75:25 점수 기준 · 업로드 오류 · 🐚 조개 안내'}
                       </div>
                     </button>
 
@@ -1426,7 +1402,9 @@ export default function App() {
                     KKIRI TREND LAB
                   </span>
                 </div>
-                <TrendAnalyzer lang={lang} />
+                <Suspense fallback={null}>
+                  <TrendAnalyzer lang={lang} />
+                </Suspense>
               </div>
             )}
 

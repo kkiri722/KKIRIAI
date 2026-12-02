@@ -5,6 +5,7 @@ python-multipart
 joblib
 librosa
 numpy
+scipy
 pandas
 scikit-learn
 catboost

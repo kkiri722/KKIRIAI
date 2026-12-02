@@ -432,4 +432,28 @@
 * **파열음 종성 교차 · 한·영 1박 이중모음 교차 · 빈 마디 크로스바 구제 (`05c8c27`, `backend/rhyme_engine.py`):** `_PLOSIVE_CODAS` / `_codas_compatible`로 파열음 종성 교차(`희극↔희끗`, `불빛↔규칙`)를 허용하고, `cross_single_beat=True`를 통해 한·영 1박 이중모음 및 비강세 약화모음+종성 교차(`얘기를 해↔믿을래↔middle name↔미룰래`, 기존 `바이브↔alive` 보존)를 구현했으며, 빈 마디가 남을 때 크로스바 그룹 1개를 최대 5그룹까지 구제(`다 찢어놔↔다 비워놔`)하도록 정교화했습니다.
 * **원탭 `지우기` 버튼 & 모바일 헤더 축약 (`05c8c27`, `frontend/src/components/RhymeChecker.jsx`):** 샘플 버튼 우측에 원탭 `지우기`(`Clear`) 버튼을 추가(가사 입력 시 노출, 클릭 시 입력/되돌리기/에러 초기화 및 포커스 복귀)하고 입력 헤더를 `가사 입력 (최대 8마디)`로 축약해 모바일 우측 잘림을 해결했습니다 (`npm --prefix frontend run lint` 0 errors, `vite build` 661ms 0 errors, 미학습 홀드아웃 실곡 + 원슈타인 + 이센스 2벌스 + 12종 회귀 테스트 전수 통과).
 
+---
+
+### Milestone 16. Studio Engine B v2 · 인스트루멘탈 분기 · 사운드 닥터/Deep Coach v2 고도화 (2026-12-02)
+
+#### 1) 환경 이관 복구 & 절대경로·FFmpeg 자동 탐색 안정화 (`backend/main.py`, `backend/deep_coach.py`)
+* **Windows `ffmpeg` 자동 탐색 (`_resolve_ffmpeg_binary`):** 기존에 열린 터미널·IDE 세션에서 WinGet 설치 직후 `PATH`가 갱신되지 않아 `/api/deep-coach`가 `500` 실패하던 문제를 Windows 레지스트리 `Path` 및 WinGet `Gyan.FFmpeg` 경로 자동 탐색·주입으로 해결했습니다.
+* **백엔드 데이터 상대경로 버그 수정 (`backend/main.py`):** `monthly_chart_benchmark.json`과 `musicdata.csv`를 `_HERE_DIR` 기반 절대경로(`_MONTHLY_CHART_PATH`, `_MUSICDATA_CSV_PATH`)로 고정해 루트 등 어떤 작업 디렉터리에서 `uvicorn`을 실행해도 5,522곡 레퍼런스 DB가 누락되지 않도록 수정했습니다.
+
+#### 2) 보컬 미검출(인스트루멘탈) 자동 판별 & `pro_dsp` 실측 결함 연동 (`backend/main.py`, `frontend/src/utils/localizeCoachingEn.js`)
+* **CLAP + `speechiness` 기반 `is_instrumental` 판별:** 추가 추론 지연 없이 인스트루멘탈·AI 비트 트랙을 자동 식별하고, 업템포 일렉트로닉 인스트루멘탈(`>=118 BPM`, `acousticness < 0.38`)에 EDM 장르 보정(`+0.75`)을 적용했습니다.
+* **`pro_dsp` 실측 결함 닥터 모듈 확장 (`M16_TRUE_PEAK_CLIP`, `M17_LOW_MONO_PHASE`, `M18_INSTRUMENTAL_POCKET`):** `True Peak > +0.1 dBTP` 인터샘플 클리핑 위험, `120Hz` 이하 저역 스테레오 위상 번짐, 보컬 미검출 시 탑라인 보컬 포켓 여유도(`M18`)를 포착하고, 보컬 전제 문구를 리드 멜로디/센터 포켓 관점으로 분기했습니다(`predictCache` 키 `kkiri_predict_cache_v5_2` 갱신).
+
+#### 3) 첫 화면 리포트 UX 개편 & Deep Coach v2 (0-API 6종 DAW 스위처) (`frontend/src/components/SingleAnalyzer.jsx`, `frontend/src/App.jsx`, `frontend/src/App.css`, `backend/deep_coach.py`)
+* **첫 화면 기본 탭 전환 & 무료 닥터 디테일 강화:** 분석 직후 기본 탭을 **`🩺 AI 사운드 닥터`**로 열고, 각 항목에 실측 근거(`delta_badge`)·청취/차트 영향(`ar_summary`)·1차 우선 처방(`pro_prescription.step1`)까지 함께 노출해 무료 사용성도 강화했습니다. 상단 메인 4탭의 조개 표기(`(🐚 3)`, `(🐚 10)`)를 제거해 진입 저항을 낮추고, `📊 오디오 DNA` 내 중복 `spec-cards-grid`를 정리했습니다.
+* **Deep Coach v2 해결책 중심 개편 & 무료 DAW 전환:** `thinkingLevel: "MEDIUM"`, `maxOutputTokens: 6144`, `ear_audit` 끝 즉시 처방(`→ 처방:`), `timecode_notes.action_fix`, 우선순위 1→2→3 `why_and_effect` 및 5대 DAW(`logic`/`ableton`/`fl`/`cubase`/`free`) 동시 생성(`daw_plugins`)을 적용해 결과 화면에서 추가 API 호출·조개 차감 없이 DAW별 실전 플러그인 세팅을 즉시 전환할 수 있도록 구현했습니다.
+
+#### 4) 서버 사이드 조개 차감 보안 강화 & 라임 체커 v3.5 (16마디 풀벌스 · 데모 작사 어시스트 개편)
+* **서버 사이드 조개 검증·차감 일원화 (`backend/main.py`, `AlbumCoverStudio.jsx`, `TitleSelector.jsx`):**
+  * `/api/generate-cover`(10조개), `/api/verify-title-shells` + `/api/consume-title-shells`(3조개)에 Supabase Auth 검증 및 서버 RPC 차감을 강제하고 클라이언트의 직접 `user_wallets` 잔액 수정 폴백을 제거했습니다.
+* **라임 체커 v3.5 — 16마디 1벌스 풀지원 & 데모 가사 업그레이드 정체성 재정립 (`backend/rhyme_engine.py`, `frontend/src/components/RhymeChecker.jsx`, `frontend/src/App.jsx`):**
+  * **16마디 풀벌스 확장:** 활성 마디 상한을 8마디 → **16마디**로 확장하고, `9~16마디` 구간에서는 `max_groups`/`upgrade_spots` 캡과 `RHYME_PALETTE`(8색)·`GROUP_LABELS`(`A~J`)를 비례 확장해 8마디 이하 기존 회귀 동작은 그대로 유지하면서 후반부 마디까지 빈틈없이 라임을 포착합니다.
+  * **개발 환경 fetch 오류 제거 & 어미 반복 참고 메모 (`subtle_hint`):** 불필요한 `127.0.0.1:7862` 선요청을 제거하고, `~했어/~됐어` 어미 반복이 섞여 있을 때는 경고 강조 없이 차분한 1줄 `subtle_hint` 참고 메모로만 안내합니다(`top_styles` 닮은 래퍼 미노출 유지).
+  * **스마트 조사 보존 치환 & 즉시 추천 패널:** 비-`?` 마디에서도 받침 조화를 맞춘 한국어 조사 보존 치환(`buildSmartSwappedLine`), `[바로 대입 | 어미 직접 다듬기]` 모드 전환, 추천 카드 내 인라인 마디 수정, 분석 직후 actionable 마디 자동 선택, 16마디 뷰 구간 필터(`전체 | 1~8마디 | 9~16마디`) 및 데모 작사 동반자 톤 문구 개편을 반영했습니다.
+
 

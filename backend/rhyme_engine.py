@@ -80,7 +80,7 @@ VOWEL_DISPLAY_EN: dict[str, str] = {
     "AY": "AY", "EY": "EY", "AW": "AW", "OW": "OW", "OY": "OY",
 }
 
-GROUP_LABELS: list[str] = list("ABCDEFGH")
+GROUP_LABELS: list[str] = list("ABCDEFGHIJ")
 
 KR_CODA_CLASS: dict[str, str] = {
     "": "OPEN",
@@ -267,6 +267,9 @@ RHYME_PALETTE = [
     "#38bdf8",  # sky cyan
     "#c084fc",  # studio violet
     "#fbbf24",  # warm amber
+    "#fb923c",  # sunset orange
+    "#2dd4bf",  # mint teal
+    "#a3e635",  # electric lime
 ]
 
 TOKEN_RE = re.compile(r"[가-힣]+|[A-Za-z][A-Za-z']*")
@@ -2330,7 +2333,15 @@ def _compute_features_and_highlights(
     valid_gids.sort(key=_group_rank_key)
     end_gids = [g for g in valid_gids if any(sp.get("kind") in {"end", "slant"} for _, sp in group_occurrences[g])]
     non_end_gids = [g for g in valid_gids if g not in end_gids]
-    max_groups = max(4 if n_lines >= 6 else 3, len(end_gids))
+    if n_lines >= 13:
+        base_max_groups, rescue_cap = 7, 8
+    elif n_lines >= 9:
+        base_max_groups, rescue_cap = 6, 7
+    elif n_lines >= 6:
+        base_max_groups, rescue_cap = 4, 5
+    else:
+        base_max_groups, rescue_cap = 3, 5
+    max_groups = max(base_max_groups, len(end_gids))
     kept_gids = end_gids + non_end_gids[: max(0, max_groups - len(end_gids))]
     covered_bars = {b_i for g in kept_gids for b_i, _ in group_occurrences[g]}
     rescue_cands = sorted(
@@ -2341,7 +2352,7 @@ def _compute_features_and_highlights(
         ),
     )
     for g in rescue_cands:
-        if len(kept_gids) >= 5:
+        if len(kept_gids) >= rescue_cap:
             break
         g_bars = {b_i for b_i, _ in group_occurrences[g]}
         if g_bars and g_bars.isdisjoint(covered_bars) and _group_syl_len(g) >= 6:
@@ -2757,8 +2768,8 @@ def _build_pinpoint_coaching(
     intra_rhyme_pairs: int,
     flow_diag: dict[str, Any],
     lang: str,
-) -> tuple[str, str, list[dict[str, Any]]]:
-    """점수 없이 사용자 가사를 직접 인용하는 핀포인트 코멘트와 선택적 '살릴 포인트'(upgrade_spots)를 생성한다."""
+) -> tuple[str, str, list[dict[str, Any]], str | None]:
+    """점수 없이 데모 가사의 현재 라임 결과 살릴 포인트를 짚어주고, 어미 반복 참고 메모(subtle_hint)를 생성한다."""
     is_en = lang == "en"
     sps = float(flow_diag.get("syllables_per_sec", 3.8))
     pocket_code = flow_diag.get("pocket_code", "optimal")
@@ -2777,12 +2788,13 @@ def _build_pinpoint_coaching(
     else:
         style_label = "Narrative Groove Flow" if is_en else "서사 · 리듬 중심 플로우"
 
-    # --- 선택적 "💡 여기서 라임을 더 살려볼 수도 있어요" upgrade_spots 생성 (최대 2개) ---
+    # --- 선택적 "💡 여기서 라임을 더 살려볼 수도 있어요" upgrade_spots 생성 (8마디 이하 최대 2개, 9~16마디 최대 3개) ---
     upgrade_spots: list[dict[str, Any]] = []
     seen_bar_spots: set[int] = set()
+    spot_cap = 3 if len(bars) >= 9 else 2
 
     def _add_spot(bar_i: int, tag: str, focus_text: str, target_vowel: str, aha_message: str) -> None:
-        if bar_i in seen_bar_spots or len(upgrade_spots) >= 2:
+        if bar_i in seen_bar_spots or len(upgrade_spots) >= spot_cap:
             return
         seen_bar_spots.add(bar_i)
         upgrade_spots.append(
@@ -2855,39 +2867,47 @@ def _build_pinpoint_coaching(
             ),
         )
 
-    # 4) 앞쪽/중간 라임은 있는데 끝이 열린 마디
+    # 4) 앞쪽/중간 라임은 있는데 끝이 열린 마디 (9~16마디인 경우 후반부 열린 마디도 1개 제안)
     unlinked_bars = [
         b for b in bars
         if not b.get("has_wildcard") and b.get("end_rhyme_score", 0.0) < 0.45 and b.get("bar_warning") not in {"cliche", "self_rhyme"}
     ]
     if unlinked_bars:
-        ub = unlinked_bars[0]
-        ui = ub["line_index"]
-        end_u = line_eojeols[ui][-1].text if line_eojeols[ui] else ""
-        nbr_i = ui - 1 if ui > 0 else (1 if len(bars) > 1 else 0)
-        nbr_tok = line_eojeols[nbr_i][-1] if line_eojeols[nbr_i] else None
-        nbr_v = _eojeol_vowel_hint(nbr_tok, lang) if nbr_tok else ""
-        nbr_w = nbr_tok.text if nbr_tok else ""
-        has_internal_here = any(sp.get("kind") in {"internal", "mid"} for sp in ub.get("spans", []))
-        if has_internal_here:
-            msg = (
-                f"Bar {ui+1} already rides nice internal rhymes — if you want to lock the tail too, try matching '{end_u}' to '{nbr_w}' [{nbr_v}]."
-                if is_en
-                else f"{ui+1}번 마디 앞쪽 내부 라임이 이미 좋아요. 끝까지 꽉 감고 싶다면 '{end_u}'를 {nbr_i+1}번 끝 '{nbr_w}'([{nbr_v}]) 결로 이어보세요."
+        picked_unlinked = [unlinked_bars[0]]
+        if len(bars) >= 9:
+            second_half_ub = next(
+                (b for b in unlinked_bars if b["line_index"] >= 8 and b["line_index"] not in seen_bar_spots and b["line_index"] != unlinked_bars[0]["line_index"]),
+                None,
             )
-        else:
-            msg = (
-                f"Bar {ui+1} leaves '{end_u}' open for storytelling — keep the breath as-is, or rhyme it with '{nbr_w}' [{nbr_v}] for an extra drop."
-                if is_en
-                else f"{ui+1}번 마디는 서사를 자연스럽게 흘린 여백이에요. 포인트를 주고 싶다면 '{end_u}'를 {nbr_i+1}번 끝 '{nbr_w}'([{nbr_v}]) 결에 맞춰볼 수 있어요."
+            if second_half_ub is not None:
+                picked_unlinked.append(second_half_ub)
+        for ub in picked_unlinked:
+            ui = ub["line_index"]
+            end_u = line_eojeols[ui][-1].text if line_eojeols[ui] else ""
+            nbr_i = ui - 1 if ui > 0 else (1 if len(bars) > 1 else 0)
+            nbr_tok = line_eojeols[nbr_i][-1] if line_eojeols[nbr_i] else None
+            nbr_v = _eojeol_vowel_hint(nbr_tok, lang) if nbr_tok else ""
+            nbr_w = nbr_tok.text if nbr_tok else ""
+            has_internal_here = any(sp.get("kind") in {"internal", "mid"} for sp in ub.get("spans", []))
+            if has_internal_here:
+                msg = (
+                    f"Bar {ui+1} already rides nice internal rhymes — if you want to lock the tail too, try matching '{end_u}' to '{nbr_w}' [{nbr_v}]."
+                    if is_en
+                    else f"{ui+1}번 마디 앞쪽 내부 라임이 이미 좋아요. 끝까지 꽉 감고 싶다면 '{end_u}'를 {nbr_i+1}번 끝 '{nbr_w}'([{nbr_v}]) 결로 이어보세요."
+                )
+            else:
+                msg = (
+                    f"Bar {ui+1} leaves '{end_u}' open for storytelling — keep the breath as-is, or rhyme it with '{nbr_w}' [{nbr_v}] for an extra drop."
+                    if is_en
+                    else f"{ui+1}번 마디는 서사를 자연스럽게 흘린 여백이에요. 포인트를 주고 싶다면 '{end_u}'를 {nbr_i+1}번 끝 '{nbr_w}'([{nbr_v}]) 결에 맞춰볼 수 있어요."
+                )
+            _add_spot(
+                ui,
+                "Connect Ending" if is_en else "끝 라임 이어보기",
+                end_u,
+                nbr_v,
+                msg,
             )
-        _add_spot(
-            ui,
-            "Connect Ending" if is_en else "끝 라임 이어보기",
-            end_u,
-            nbr_v,
-            msg,
-        )
 
     # 5) 각운은 찰진데 내부 라임이 비어있는 경우 -> 선택적 내부 라임 아이디어
     if not upgrade_spots and intra_rhyme_pairs == 0 and rhyme_groups:
@@ -2923,7 +2943,8 @@ def _build_pinpoint_coaching(
             ),
         )
 
-    # --- 점수 없는 순수 작사/플로우 코멘트 생성 ---
+    # --- 점수 없는 순수 데모 작사/업그레이드 코멘트 & 가벼운 참고 메모 생성 ---
+    subtle_hint: str | None = None
     if rhyme_groups:
         g0 = rhyme_groups[0]
         ex_list = g0.get("examples", [])
@@ -2931,32 +2952,52 @@ def _build_pinpoint_coaching(
         pair_quote = f"'{ex_list[0]}' ↔ '{ex_list[1]}'" if len(ex_list) >= 2 else (f"'{ex_list[0]}'" if ex_list else "")
         if intra_rhyme_pairs >= 1:
             comment = (
-                f"{pair_quote} [{vp}] interlocks with internal rhymes for a crisp {style_label} texture."
+                f"{pair_quote} [{vp}] interlocks with internal rhymes nicely — keep this groove and try the word ideas below on any bar you want to sharpen."
                 if is_en
-                else f"{pair_quote} [{vp}] 결에 마디 안쪽 내부 라임까지 자연스럽게 맞물린 {style_label} 흐름이에요."
+                else f"{pair_quote} [{vp}] 결에 마디 안쪽 라임까지 자연스럽게 맞물려 있어요. 이 흐름을 살려 아쉬운 마디만 아래 추천 단어로 가볍게 다듬어 보세요."
             )
         else:
             comment = (
-                f"{pair_quote} [{vp}] lands cleanly at the bar endings — great tension-and-release {style_label} phrasing."
+                f"{pair_quote} [{vp}] lands cleanly at the bar endings — tap any bar you want to punch up and test matching rhyme words below."
                 if is_en
-                else f"{pair_quote} [{vp}] 끝 라임이 또렷하게 꽂히는 {style_label} 흐름이에요. 앞부분에서 서사를 깔고 끝에서 터뜨리는 밸런스가 좋습니다."
+                else f"{pair_quote} [{vp}] 끝 라임이 깔끔하게 잡혀 있어요. 타격감을 더 주고 싶은 마디를 눌러 어울리는 추천 단어를 대입해 보세요."
+            )
+        if cliche_bars:
+            b0 = cliche_bars[0]
+            i0 = b0["line_index"]
+            end_w0 = line_eojeols[i0][-1].text if line_eojeols[i0] else b0["text"]
+            subtle_hint = (
+                f"Note · Bar {i0+1} ('{end_w0}') connects lightly on its grammatical ending — keep the relaxed conversational feel, or match the vowel before the ending for extra punch."
+                if is_en
+                else f"참고 · {i0+1}번('{end_w0}') 등 일부 마디는 끝 어미 위주로 가볍게 이어져 있어요. 담백한 구어체 맛으로 두거나, 힘을 주고 싶다면 어미 앞 단어 모음까지 맞춰볼 수 있어요."
+            )
+        elif self_bars:
+            b0 = self_bars[0]
+            i0 = b0["line_index"]
+            end_w0 = line_eojeols[i0][-1].text if line_eojeols[i0] else ""
+            subtle_hint = (
+                f"Note · Bar {i0+1} ('{end_w0}') repeats the same ending word — keep it for an intentional hook, or try a suggested rhyme word below for variation."
+                if is_en
+                else f"참고 · {i0+1}번('{end_w0}')에 같은 끝 단어가 반복돼요. 의도한 훅이라면 그대로 살리고, 변주를 주고 싶다면 아래 추천 단어를 대입해 보세요."
             )
     elif cliche_bars:
-        w1 = line_eojeols[0][-1].text if (line_eojeols and line_eojeols[0]) else ""
-        w2 = line_eojeols[1][-1].text if (len(line_eojeols) > 1 and line_eojeols[1]) else ""
+        i0 = cliche_bars[0]["line_index"]
+        i1 = cliche_bars[1]["line_index"] if len(cliche_bars) > 1 else (1 if i0 == 0 and len(bars) > 1 else max(0, i0 - 1))
+        w1 = line_eojeols[i0][-1].text if (0 <= i0 < len(line_eojeols) and line_eojeols[i0]) else ""
+        w2 = line_eojeols[i1][-1].text if (0 <= i1 < len(line_eojeols) and line_eojeols[i1]) else ""
         comment = (
-            f"'{w1}' and '{w2}' share only grammatical endings — conversational and relaxed, or match the stem vowel before the ending if you want sharper punch."
+            f"'{w1}' and '{w2}' connect casually on their endings — if you want tighter punch on this demo, try matching the stem vowel before the ending below."
             if is_en
-            else f"'{w1}'와 '{w2}'는 끝 어미만 겹친 담백한 구어체 흐름이에요. 만약 펀치감을 더 살리고 싶다면 어미 바로 앞 단어 모음까지 살짝 맞춰볼 수 있어요."
+            else f"'{w1}' · '{w2}'처럼 끝 어미가 편하게 이어진 데모 흐름이에요. 라임의 쫀득함을 더 살리고 싶다면 어미 앞 단어 모음까지 추천 단어로 맞춰보세요."
         )
     else:
         comment = (
-            f"A free-flowing {style_label} verse focused on storytelling — drop a matching vowel on just one key punchline bar if you want extra emphasis."
+            f"A storytelling-first demo flow — pick one or two key bars below and drop in a matching rhyme word where you want extra impact."
             if is_en
-            else f"라임에 얽매이지 않고 서사와 호흡을 먼저 풀어낸 {style_label} 흐름이에요. 포인트를 주고 싶은 마디 끝에만 모음 결을 한 번 얹어봐도 매력적입니다."
+            else f"서사와 호흡을 먼저 편하게 풀어낸 데모 가사예요. 힘을 실어주고 싶은 핵심 마디 끝에만 아래 추천 단어로 라임 포인트를 얹어보세요."
         )
 
-    return comment, style_label, upgrade_spots
+    return comment, style_label, upgrade_spots, subtle_hint
 
 
 def analyze_rhyme_payload(
@@ -2966,13 +3007,15 @@ def analyze_rhyme_payload(
     lang: str = "ko",
 ) -> dict[str, Any]:
     bundle = _load_model_bundle()
-    raw_non_empty = [ln.strip() for ln in str(lyrics or "").splitlines() if ln.strip()]
+    safe_lyrics = str(lyrics or "")[:8000]
+    raw_non_empty = [ln.strip() for ln in safe_lyrics.splitlines() if ln.strip()]
     if len(raw_non_empty) < 2:
         raise ValueError("최소 2마디 이상의 가사를 입력해 주세요." if lang != "en" else "Please enter at least 2 bars of lyrics.")
 
+    MAX_BARS = 16
     total_lines_submitted = len(raw_non_empty)
-    truncated_over_8 = total_lines_submitted > 8
-    active_raw = raw_non_empty[:8]
+    truncated_over_max = total_lines_submitted > MAX_BARS
+    active_raw = raw_non_empty[:MAX_BARS]
 
     wildcard_flags: list[bool] = []
     eval_lines: list[str] = []
@@ -3050,7 +3093,7 @@ def analyze_rhyme_payload(
 
     flow_diag = _diagnose_flow(fe["mean_syllables"], fe["syllable_count_cv"], bpm, genre, lang)
     top_styles = _match_rapper_styles(fe, bundle, tightness_score)
-    rhyme_comment, rhyme_style, upgrade_spots = _build_pinpoint_coaching(
+    rhyme_comment, rhyme_style, upgrade_spots, subtle_hint = _build_pinpoint_coaching(
         fe,
         bars_out,
         computed["rhyme_groups"],
@@ -3064,14 +3107,17 @@ def analyze_rhyme_payload(
         "status": "success",
         "tightness_score": tightness_score,
         "rhyme_comment": rhyme_comment,
+        "subtle_hint": subtle_hint,
         "rhyme_style": rhyme_style,
         "rhyme_groups": computed["rhyme_groups"],
         "upgrade_spots": upgrade_spots,
         "grade_badge": grade_badge,
         "grade_color": grade_color,
         "active_bar_count": len(active_raw),
+        "max_bars": MAX_BARS,
         "total_lines_submitted": total_lines_submitted,
-        "truncated_over_8": truncated_over_8,
+        "truncated_over_8": truncated_over_max,
+        "truncated_over_max": truncated_over_max,
         "features": fe,
         "bars": bars_out,
         "flow_diagnostics": flow_diag,
