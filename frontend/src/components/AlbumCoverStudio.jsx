@@ -490,13 +490,13 @@ export default function AlbumCoverStudio({
         { num: 1, label: 'Market' },
         { num: 2, label: 'Style' },
         { num: 3, label: 'Details' },
-        { num: 4, label: 'Generate' },
+        { num: 4, label: 'Create' },
       ]
     : [
-        { num: 1, label: '차트 감성' },
-        { num: 2, label: '장르·스타일' },
-        { num: 3, label: '타이틀·장면' },
-        { num: 4, label: '확인·생성' },
+        { num: 1, label: '마켓' },
+        { num: 2, label: '스타일' },
+        { num: 3, label: '디테일' },
+        { num: 4, label: '생성' },
       ];
 
   return (
@@ -546,30 +546,30 @@ export default function AlbumCoverStudio({
 
       {/* STEP 1: 타겟 차트 감성 기준 선택 (카드 클릭 시 즉시 STEP 2 이동) */}
       {!loading && !result && wizardStep === 1 && (
-        <div className="glass-panel cover-step-card" style={{ padding: '16px' }}>
-          <div style={{ marginBottom: '14px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 900, color: '#f472b6', letterSpacing: '0.5px', marginBottom: '4px' }}>
+        <div className="glass-panel cover-step-card" style={{ padding: '14px' }}>
+          <div style={{ marginBottom: '10px' }}>
+            <div style={{ fontSize: '10.5px', fontWeight: 900, color: '#f472b6', letterSpacing: '0.5px', marginBottom: '3px' }}>
               STEP 1 / 4
             </div>
-            <div style={{ fontSize: '16px', fontWeight: 900, color: '#ffffff' }}>
-              {isEn ? 'Select Your Target Chart Visual Market' : '어떤 차트 감성 기준으로 앨범 커버를 제작할까요?'}
+            <div style={{ fontSize: '15px', fontWeight: 900, color: '#ffffff' }}>
+              {isEn ? 'Select Your Target Chart Visual Market' : '타겟 차트 감성 기준 선택'}
             </div>
-            <div style={{ fontSize: '12px', color: '#a1a1aa', marginTop: '4px' }}>
+            <div style={{ fontSize: '11.5px', color: '#a1a1aa', marginTop: '3px' }}>
               {isEn
-                ? 'Tap a card below to pick your market direction and move straight to Step 2.'
-                : '원하는 차트 감성 카드를 클릭하면 바로 다음 단계로 넘어갑니다.'}
+                ? 'Tap a market card below to continue to Step 2.'
+                : '카드를 선택하면 바로 다음 단계로 넘어갑니다.'}
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '10px' }}>
             {(isEn
               ? [
                   {
                     key: 'kr',
                     badge: 'Korea Chart Optimized',
                     title: 'KR K-Chart Aesthetic Direction',
-                    sub: 'Melon · Genie · FLO · Bugs Top 100 Trends',
-                    desc: 'High-saturation focal accents, sleek close-up framing, and vivid modern color grading tuned for K-Chart CTR.',
+                    sub: 'Melon · Genie · FLO · Bugs Top 100',
+                    desc: 'High-saturation focal accents and modern framing tuned for K-Chart CTR.',
                     accent: '#1ed760',
                     bgActive: 'linear-gradient(135deg, rgba(30,215,96,0.20) 0%, rgba(16,185,129,0.06) 100%)',
                     colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).kr,
@@ -578,8 +578,8 @@ export default function AlbumCoverStudio({
                     key: 'global',
                     badge: 'Worldwide Streaming & Reels',
                     title: 'GLOBAL 21-Market Chart Aesthetic',
-                    sub: 'Billboard · Apple Music · Spotify Global Trends',
-                    desc: 'Bold high-contrast lighting, cinematic atmosphere, and international streaming artwork grammar.',
+                    sub: 'Billboard · Apple Music · Spotify Global',
+                    desc: 'Bold high-contrast lighting and cinematic global streaming artwork grammar.',
                     accent: '#38bdf8',
                     bgActive: 'linear-gradient(135deg, rgba(56,189,248,0.22) 0%, rgba(139,92,246,0.08) 100%)',
                     colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).global,
@@ -590,8 +590,8 @@ export default function AlbumCoverStudio({
                     key: 'kr',
                     badge: '국내 음원 사이트 최적화',
                     title: 'KR 국내 K-차트 감성 기준',
-                    sub: '멜론 · 지니 · 플로 · 벅스 TOP 100 트렌드',
-                    desc: '트렌디한 고채도 포인트, 감각적인 인물·소품 클로즈업, 한국 리스너가 선호하는 선명하고 세련된 색감 가중치 적용',
+                    sub: '멜론 · 지니 · 플로 · 벅스 TOP 100',
+                    desc: '고채도 포인트와 인물·소품 클로즈업 중심의 국내 스트리밍 최적화 색감',
                     accent: '#1ed760',
                     bgActive: 'linear-gradient(135deg, rgba(30,215,96,0.20) 0%, rgba(16,185,129,0.06) 100%)',
                     colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).kr,
@@ -599,9 +599,9 @@ export default function AlbumCoverStudio({
                   {
                     key: 'global',
                     badge: '해외 스트리밍 & 릴스 최적화',
-                    title: 'GLOBAL 글로벌 21개국 차트 감성 기준',
-                    sub: '미국 빌보드 · 애플뮤직 · 스포티파이 글로벌 트렌드',
-                    desc: '과감한 명암 대비(High-Contrast), 시네마틱 무드, 북미·유럽·글로벌 21개국 차트 히트곡의 아트워크 문법 적용',
+                    title: 'GLOBAL 글로벌 21개국 차트 감성',
+                    sub: '빌보드 · 애플뮤직 · 스포티파이 글로벌',
+                    desc: '과감한 명암 대비와 시네마틱 무드 중심의 글로벌 21개국 아트워크 문법',
                     accent: '#38bdf8',
                     bgActive: 'linear-gradient(135deg, rgba(56,189,248,0.22) 0%, rgba(139,92,246,0.08) 100%)',
                     colors: (DEFAULT_GENRE_SIGNATURE[dna.genre] || DEFAULT_GENRE_SIGNATURE.pop).global,
@@ -617,7 +617,7 @@ export default function AlbumCoverStudio({
                     setWizardStep(2);
                   }}
                   style={{
-                    padding: '16px 18px',
+                    padding: '13px 14px',
                     borderRadius: '13px',
                     cursor: 'pointer',
                     background: active ? item.bgActive : 'rgba(0,0,0,0.35)',
@@ -627,7 +627,7 @@ export default function AlbumCoverStudio({
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
-                    gap: '10px',
+                    gap: '7px',
                   }}
                 >
                   <div>

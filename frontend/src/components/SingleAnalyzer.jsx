@@ -72,32 +72,6 @@ export const GENRE_LIST_EN = [
   { value: 'jazz', label: 'Jazz / Groove' },
 ];
 
-const GENRE_GOLDEN_SPECS = {
-  auto: { bpm: 'AI 자동 매칭', loudness: '-6.5 dB 내외', groove: '70% 이상', point: '우뇌 CLAP과 좌뇌 물리 피처가 곡에 맞는 최적 장르 기준점을 자동 선택합니다' },
-  'k-pop': { bpm: '122 ~ 134 BPM', loudness: '-6.5 dB', groove: '74% 이상', point: '초반 34초 내 1st Hook 진입 & 고밀도 음압' },
-  pop: { bpm: '108 ~ 124 BPM', loudness: '-7.2 dB', groove: '72% 이상', point: '이지리스닝 리듬 바운스와 선명한 보컬 밸런스' },
-  'hip-hop': { bpm: '88 ~ 108 BPM', loudness: '-7.0 dB', groove: '80% 이상', point: '808 서브베이스 타격감과 랩 딜리버리 선명도' },
-  'r-n-b': { bpm: '82 ~ 105 BPM', loudness: '-8.4 dB', groove: '68% 이상', point: '레이백(Lay-back) 그루브와 세련된 공간감' },
-  indie: { bpm: '96 ~ 120 BPM', loudness: '-9.2 dB', groove: '62% 이상', point: '자연스러운 다이내믹 레인지와 어쿠스틱 배음' },
-  edm: { bpm: '124 ~ 132 BPM', loudness: '-5.8 dB', groove: '82% 이상', point: '강력한 드롭(Drop) 에너지와 사이드체인 펌핑' },
-  rock: { bpm: '115 ~ 142 BPM', loudness: '-6.5 dB', groove: '54% 이상', point: '후렴구 밴드 사운드 폭발력과 보컬 벨팅' },
-  acoustic: { bpm: '78 ~ 110 BPM', loudness: '-11.5 dB', groove: '52% 이상', point: '따뜻한 중저음 브레스와 악기 정위감' },
-  jazz: { bpm: '90 ~ 115 BPM', loudness: '-13.0 dB', groove: '56% 이상', point: '스윙 그루브와 자연스러운 어쿠스틱 공간감' },
-};
-
-const GENRE_GOLDEN_SPECS_EN = {
-  auto: { bpm: 'AI Matched', loudness: 'Around -6.5 dB', groove: '70%+' },
-  'k-pop': { bpm: '122 ~ 134 BPM', loudness: '-6.5 dB', groove: '74%+' },
-  pop: { bpm: '108 ~ 124 BPM', loudness: '-7.2 dB', groove: '72%+' },
-  'hip-hop': { bpm: '88 ~ 108 BPM', loudness: '-7.0 dB', groove: '80%+' },
-  'r-n-b': { bpm: '82 ~ 105 BPM', loudness: '-8.4 dB', groove: '68%+' },
-  indie: { bpm: '96 ~ 120 BPM', loudness: '-9.2 dB', groove: '62%+' },
-  edm: { bpm: '124 ~ 132 BPM', loudness: '-5.8 dB', groove: '82%+' },
-  rock: { bpm: '115 ~ 142 BPM', loudness: '-6.5 dB', groove: '54%+' },
-  acoustic: { bpm: '78 ~ 110 BPM', loudness: '-11.5 dB', groove: '52%+' },
-  jazz: { bpm: '90 ~ 115 BPM', loudness: '-13.0 dB', groove: '56%+' },
-};
-
 export const getKeyName = (keyCode, mode) => {
   const keys = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const root = keys[keyCode] || 'C';
@@ -1438,8 +1412,6 @@ export default function SingleAnalyzer({
   const detectedGenreStr = (result?.detected_genre || result?.genre || 'k-pop').toUpperCase();
   const genreConf = result?.genre_confidence || 92;
   const tierTheme = result ? getTierTheme(result.prediction_tier) : null;
-  const activeSpecs = isEn ? GENRE_GOLDEN_SPECS_EN : GENRE_GOLDEN_SPECS;
-  const currentBench = activeSpecs[genre] || activeSpecs['auto'];
   const activeSteps = isEn ? STEPPER_STEPS_EN : STEPPER_STEPS;
   const activeGenres = isEn ? GENRE_LIST_EN : GENRE_LIST;
   const doctorImprovements = result ? buildDoctorSummaryLines(result, lang) : [];
@@ -1724,7 +1696,7 @@ export default function SingleAnalyzer({
           <div className="form-2col-row">
             <div>
               <label className="control-label">
-                {isEn ? 'Target Release Genre (AI Auto-Detect)' : '타겟 발매 장르 (AI 자동 감지 기본)'}
+                {isEn ? 'Target Release Genre' : '타겟 발매 장르'}
               </label>
               <select
                 className="custom-select"
@@ -1763,19 +1735,16 @@ export default function SingleAnalyzer({
             </div>
           </div>
 
-          {/* 슬림화된 1줄 장르 기준 스펙 가이드 캡션 */}
+          {/* Zero-Retention 보안 안내 바 */}
           <div className="genre-spec-caption">
-            <span>{isEn ? 'Target Specs:' : '권장 스펙:'}</span>
-            <strong style={{ color: '#e4e4e7' }}>{currentBench.bpm}</strong>
+            <strong style={{ color: '#1ed760' }}>
+              {isEn ? '🔒 Zero-Retention Security' : '🔒 Zero-Retention 보안'}
+            </strong>
             <span>·</span>
             <span>
-              {isEn ? 'Loudness' : '타겟 음압'}{' '}
-              <strong style={{ color: '#1ed760' }}>{currentBench.loudness}</strong>
-            </span>
-            <span>·</span>
-            <span>
-              {isEn ? 'Groove' : '그루브'}{' '}
-              <strong style={{ color: '#38bdf8' }}>{currentBench.groove}</strong>
+              {isEn
+                ? 'Deleted right after analysis · Never used for AI training'
+                : '분석 직후 음원 즉시 파기 · AI 학습 미사용'}
             </span>
           </div>
 

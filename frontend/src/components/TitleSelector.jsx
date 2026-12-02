@@ -1538,7 +1538,7 @@ export default function TitleSelector({
       <div className="form-2col-row">
         <div>
           <label className="control-label">
-            {isEn ? 'Target Release Genre (AI Auto-Detect)' : '타겟 발매 장르 (AI 자동 감지 기본)'}
+            {isEn ? 'Target Release Genre' : '타겟 발매 장르'}
           </label>
           <select className="custom-select" value={genre} onChange={(e) => setGenre(e.target.value)}>
             {activeGenres.map((g) => (
