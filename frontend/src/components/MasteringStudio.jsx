@@ -74,6 +74,7 @@ export default function MasteringStudio({
   shellTokens = 0,
   lang = 'ko',
   incomingTrack = null,
+  prewarmedMaster = null,
   onConsumeIncomingTrack = null,
   onOpenAuth = null,
   onSyncShellTokens = null,
@@ -131,6 +132,9 @@ export default function MasteringStudio({
   const abortRef = useRef(null);
   const audioRefs = useRef({ before: null, after: null });
   const abModeRef = useRef('after');
+  const appliedPrewarmKeyRef = useRef('');
+  const manualOverrideRef = useRef(false);
+  const lastSeenPrewarmKeyRef = useRef('');
 
   useEffect(() => {
     abModeRef.current = abMode;
@@ -209,18 +213,90 @@ export default function MasteringStudio({
     if (!incomingTrack?.file) return;
     const f = incomingTrack.file;
     const hl = incomingTrack.highlightOffset ?? null;
+    manualOverrideRef.current = false;
     setFile(f);
     setHighlightOffset(hl);
     setLastDownload(null);
-    runPreview(f, style, intensity, hl);
+
+    const matchesPrewarm = prewarmedMaster?.file === f;
+    if (matchesPrewarm && prewarmedMaster.status === 'ready' && prewarmedMaster.previewData) {
+      stopAllAudio();
+      setStyle(prewarmedMaster.style || 'balanced');
+      setIntensity(prewarmedMaster.intensity || 'standard');
+      setPreviewError('');
+      setFullError('');
+      setPreviewData(prewarmedMaster.previewData);
+      setAbMode('after');
+      setPlayDur(Number(prewarmedMaster.previewData.clip_duration || 30));
+      setPreviewLoading(false);
+      appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
+    } else if (matchesPrewarm && prewarmedMaster.status === 'loading') {
+      stopAllAudio();
+      setStyle(prewarmedMaster.style || 'balanced');
+      setIntensity(prewarmedMaster.intensity || 'standard');
+      setPreviewError('');
+      setFullError('');
+      setPreviewData(null);
+      setPreviewLoading(true);
+    } else {
+      if (prewarmedMaster?.fileKey) {
+        appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
+      }
+      runPreview(f, style, intensity, hl);
+    }
+
     if (onConsumeIncomingTrack) onConsumeIncomingTrack();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingTrack]);
+
+  // Background prewarm hydration from SingleAnalyzer
+  useEffect(() => {
+    if (!prewarmedMaster?.file) return;
+    if (prewarmedMaster.fileKey !== lastSeenPrewarmKeyRef.current) {
+      lastSeenPrewarmKeyRef.current = prewarmedMaster.fileKey;
+      manualOverrideRef.current = false;
+    }
+    if (manualOverrideRef.current) return;
+    if (appliedPrewarmKeyRef.current === prewarmedMaster.fileKey) return;
+
+    if (prewarmedMaster.status === 'ready' && prewarmedMaster.previewData) {
+      stopAllAudio();
+      setFile(prewarmedMaster.file);
+      setHighlightOffset(prewarmedMaster.highlightOffset ?? null);
+      setStyle(prewarmedMaster.style || 'balanced');
+      setIntensity(prewarmedMaster.intensity || 'standard');
+      setLastDownload(null);
+      setPreviewError('');
+      setFullError('');
+      setPreviewData(prewarmedMaster.previewData);
+      setAbMode('after');
+      setPlayDur(Number(prewarmedMaster.previewData.clip_duration || 30));
+      setPreviewLoading(false);
+      appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
+    } else if (prewarmedMaster.status === 'loading') {
+      stopAllAudio();
+      setFile(prewarmedMaster.file);
+      setHighlightOffset(prewarmedMaster.highlightOffset ?? null);
+      setLastDownload(null);
+      setPreviewError('');
+      setFullError('');
+      setPreviewData(null);
+      setPreviewLoading(true);
+    } else {
+      appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
+      setFile(prewarmedMaster.file);
+      setHighlightOffset(prewarmedMaster.highlightOffset ?? null);
+      setLastDownload(null);
+      runPreview(prewarmedMaster.file, style, intensity, prewarmedMaster.highlightOffset ?? null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prewarmedMaster]);
 
   const handleFileChange = (e) => {
     const picked = e.target.files?.[0];
     if (!picked) return;
     e.target.value = '';
+    manualOverrideRef.current = true;
     setFile(picked);
     setHighlightOffset(null);
     setLastDownload(null);
@@ -232,6 +308,7 @@ export default function MasteringStudio({
     setDragActive(false);
     const picked = e.dataTransfer?.files?.[0];
     if (!picked) return;
+    manualOverrideRef.current = true;
     setFile(picked);
     setHighlightOffset(null);
     setLastDownload(null);
@@ -240,6 +317,9 @@ export default function MasteringStudio({
 
   const handleSelectStyle = (nextStyle) => {
     if (nextStyle === style) return;
+    if (prewarmedMaster?.fileKey) {
+      appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
+    }
     setStyle(nextStyle);
     setLastDownload(null);
     if (file instanceof File) {
@@ -249,6 +329,9 @@ export default function MasteringStudio({
 
   const handleSelectIntensity = (nextInten) => {
     if (nextInten === intensity) return;
+    if (prewarmedMaster?.fileKey) {
+      appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
+    }
     setIntensity(nextInten);
     setLastDownload(null);
     if (file instanceof File) {

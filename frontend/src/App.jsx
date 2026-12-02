@@ -19,6 +19,13 @@ import './App.css';
 
 const MASCOT_URL = "/icon-192.png";
 const KAKAO_OPENCHAT_URL = "https://open.kakao.com/me/kkiriai";
+const ENABLE_AUTO_MASTER_PREWARM = true;
+const MAX_PREWARM_FILE_BYTES = 15 * 1024 * 1024;
+
+function makeMasterTrackKey(file, hl) {
+  if (!(file instanceof File)) return '';
+  return `${file.name}::${file.size}::${file.lastModified}::${hl ?? ''}`;
+}
 
 const FAQ_ITEMS_KO = [
   {
@@ -191,6 +198,87 @@ export default function App() {
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [pendingTrackAction, setPendingTrackAction] = useState(null);
   const [masterIncomingTrack, setMasterIncomingTrack] = useState(null);
+  const [prewarmedMaster, setPrewarmedMaster] = useState(null);
+  const prewarmTimerRef = useRef(null);
+  const prewarmAbortRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (prewarmTimerRef.current) clearTimeout(prewarmTimerRef.current);
+      if (prewarmAbortRef.current) prewarmAbortRef.current.abort();
+    };
+  }, []);
+
+  const handleTrackAnalyzed = (trackPayload) => {
+    if (prewarmTimerRef.current) {
+      clearTimeout(prewarmTimerRef.current);
+      prewarmTimerRef.current = null;
+    }
+    if (prewarmAbortRef.current) {
+      prewarmAbortRef.current.abort();
+      prewarmAbortRef.current = null;
+    }
+
+    const targetFile = trackPayload?.file;
+    if (!(targetFile instanceof File)) return;
+
+    const hl = trackPayload?.highlightOffset ?? null;
+    const fileKey = makeMasterTrackKey(targetFile, hl);
+    const shouldPrewarm = ENABLE_AUTO_MASTER_PREWARM && targetFile.size <= MAX_PREWARM_FILE_BYTES;
+
+    setPrewarmedMaster({
+      fileKey,
+      file: targetFile,
+      fileName: trackPayload.fileName || targetFile.name,
+      highlightOffset: hl,
+      style: 'balanced',
+      intensity: 'standard',
+      status: shouldPrewarm ? 'loading' : 'idle',
+      previewData: null,
+      ts: Date.now(),
+    });
+
+    if (!shouldPrewarm) return;
+
+    prewarmTimerRef.current = setTimeout(async () => {
+      prewarmTimerRef.current = null;
+      const ctrl = new AbortController();
+      prewarmAbortRef.current = ctrl;
+
+      try {
+        const fd = new FormData();
+        fd.append('file', targetFile);
+        fd.append('style', 'balanced');
+        fd.append('intensity', 'standard');
+        if (hl !== null && hl !== undefined && Number.isFinite(Number(hl))) {
+          fd.append('highlight_offset', String(hl));
+        }
+
+        const res = await fetch(`${API_BASE_URL}/api/master-preview`, {
+          method: 'POST',
+          body: fd,
+          signal: ctrl.signal,
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data) {
+          throw new Error('prewarm_failed');
+        }
+        setPrewarmedMaster((prev) =>
+          prev?.fileKey === fileKey ? { ...prev, status: 'ready', previewData: data } : prev
+        );
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        setPrewarmedMaster((prev) =>
+          prev?.fileKey === fileKey ? { ...prev, status: 'error' } : prev
+        );
+      } finally {
+        if (prewarmAbortRef.current === ctrl) {
+          prewarmAbortRef.current = null;
+        }
+      }
+    }, 900);
+  };
+
   const handleOpenMasterWithTrack = (trackPayload) => {
     if (trackPayload?.file) {
       setMasterIncomingTrack({ ...trackPayload, ts: Date.now() });
@@ -973,6 +1061,7 @@ export default function App() {
           onUpdateHistory={handleUpdateHistory}
           onOpenMyPageTracks={openMyPageTracks}
           onOpenMasterWithTrack={handleOpenMasterWithTrack}
+          onTrackAnalyzed={handleTrackAnalyzed}
           pendingTrackAction={pendingTrackAction}
           onConsumePendingTrackAction={() => setPendingTrackAction(null)}
           viewStep={singleViewStep}
@@ -988,6 +1077,7 @@ export default function App() {
               shellTokens={Number(wallet?.tokens ?? 0)}
               lang={lang}
               incomingTrack={masterIncomingTrack}
+              prewarmedMaster={prewarmedMaster}
               onConsumeIncomingTrack={() => setMasterIncomingTrack(null)}
               onOpenAuth={() => setAuthModalOpen(true)}
               onSyncShellTokens={handleSyncShellTokens}
