@@ -269,6 +269,7 @@ export default function SingleAnalyzer({
   shellTokens = 0,
   onOpenAuth = null,
   onSyncShellTokens = null,
+  onOpenShop = null,
   onSaveHistory = null,
   onUpdateHistory = null,
   onOpenMyPageTracks = null,
@@ -567,6 +568,10 @@ export default function SingleAnalyzer({
             ? `Not enough Shells (Current: 🐚 ${shellTokens}, Required: 🐚 ${DEEP_COACH_SHELL_COST}).`
             : `보유 조개가 부족합니다. (현재 🐚 ${shellTokens}개 / 필요 🐚 ${DEEP_COACH_SHELL_COST}개)`
         );
+        onOpenShop?.({
+          requiredShells: DEEP_COACH_SHELL_COST,
+          featureName: 'Deep Coach',
+        });
         return;
       }
       setDeepCoachConfirmOpen(true);
@@ -687,6 +692,10 @@ export default function SingleAnalyzer({
           ? `Not enough Shells (Current: 🐚 ${shellTokens}, Required: 🐚 ${DEEP_COACH_SHELL_COST}).`
           : `보유 조개가 부족합니다. (현재 🐚 ${shellTokens}개 / 필요 🐚 ${DEEP_COACH_SHELL_COST}개)`
       );
+      onOpenShop?.({
+        requiredShells: DEEP_COACH_SHELL_COST,
+        featureName: 'Deep Coach',
+      });
       return;
     }
     setDeepCoachConfirmOpen(true);
@@ -2818,6 +2827,7 @@ export default function SingleAnalyzer({
                   cost={DEEP_COACH_SHELL_COST}
                   currentBalance={shellTokens}
                   lang={lang}
+                  onOpenShop={onOpenShop}
                   title={isEn ? 'Unlock Deep Coach DAW Prescriptions?' : 'Deep Coach 초 단위 · DAW 정밀 처방을 열까요?'}
                   message={
                     isEn

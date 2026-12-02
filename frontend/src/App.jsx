@@ -6,8 +6,10 @@ const MasteringStudio = lazy(() => import('./components/MasteringStudio'));
 const AlbumCoverStudio = lazy(() => import('./components/AlbumCoverStudio'));
 const AuthModal = lazy(() => import('./components/AuthModal'));
 const WhatsNewModal = lazy(() => import('./components/WhatsNewModal'));
+const ShellShopModal = lazy(() => import('./components/ShellShopModal'));
 import { supabase } from './supabaseClient';
 import { getInitialLang, setStoredLang } from './utils/i18n';
+import { recoverUnconsumedPlayPurchases } from './utils/playBilling';
 import {
   HISTORY_STORAGE_KEY,
   MAX_HISTORY_ITEMS,
@@ -174,6 +176,8 @@ export default function App() {
   const [wallet, setWallet] = useState(null);
   const [shellToast, setShellToast] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [shellShopOpen, setShellShopOpen] = useState(false);
+  const [shellShopHint, setShellShopHint] = useState(null);
   const [activeStudioTab, _setActiveStudioTab] = useState('single');
   const [visitedTabs, setVisitedTabs] = useState({ single: true });
   const setActiveStudioTab = (nextTab) => {
@@ -474,8 +478,19 @@ export default function App() {
     setMyPageView('home');
   };
 
+  const openShellShop = (hint = null) => {
+    setShellShopHint(hint);
+    setShellShopOpen(true);
+  };
+
+  const closeShellShop = () => {
+    setShellShopOpen(false);
+    setShellShopHint(null);
+  };
+
   // 모바일 뒤로가기 통합 가드 (1개의 히스토리 가드 엔트리로 계층 복귀 및 종료 팝업 제어)
   const navStateRef = useRef({
+    shellShopOpen,
     myPageOpen,
     myPageView,
     authModalOpen,
@@ -489,6 +504,7 @@ export default function App() {
 
   useEffect(() => {
     navStateRef.current = {
+      shellShopOpen,
       myPageOpen,
       myPageView,
       authModalOpen,
@@ -497,7 +513,7 @@ export default function App() {
       activeStudioTab,
       singleViewStep,
     };
-  }, [myPageOpen, myPageView, authModalOpen, whatsNewOpen, exitModalOpen, activeStudioTab, singleViewStep]);
+  }, [shellShopOpen, myPageOpen, myPageView, authModalOpen, whatsNewOpen, exitModalOpen, activeStudioTab, singleViewStep]);
 
   const armHistoryGuard = () => {
     if (guardArmedRef.current || allowExitRef.current) return;
@@ -524,6 +540,12 @@ export default function App() {
       if (s.exitModalOpen) {
         allowExitRef.current = true;
         setExitModalOpen(false);
+        return;
+      }
+      if (s.shellShopOpen) {
+        setShellShopOpen(false);
+        setShellShopHint(null);
+        armHistoryGuard();
         return;
       }
       if (s.myPageOpen && s.myPageView !== 'home') {
@@ -594,6 +616,27 @@ export default function App() {
         currentUser.email?.split('@')[0] ||
         'Producer';
 
+      const recoverPendingPurchases = async () => {
+        try {
+          const { data: sessData } = await supabase.auth.getSession();
+          const accessToken = sessData?.session?.access_token;
+          if (!accessToken) return;
+          const rec = await recoverUnconsumedPlayPurchases({ apiBaseUrl: API_BASE_URL, accessToken });
+          if (rec.recoveredCount > 0 && rec.latestTokens !== null) {
+            setWallet((prev) => ({
+              ...(prev || { user_id: currentUser.id, display_name: fallbackName }),
+              tokens: rec.latestTokens,
+            }));
+            setShellToast(
+              langRef.current === 'en'
+                ? `🐚 Restored +${rec.totalShellsAdded} Shells from pending Play purchase! (Balance: ${rec.latestTokens})`
+                : `🐚 미지급 결제 복구 완료! 조개 +${rec.totalShellsAdded}개가 지급됐어요. (보유 ${rec.latestTokens}개)`
+            );
+            setTimeout(() => setShellToast(''), 5000);
+          }
+        } catch { /* silent Play recovery */ }
+      };
+
       const { data: rpcRes, error: rpcErr } = await supabase.rpc('claim_daily_shell_reward', {
         p_email: String(currentUser.email || ''),
         p_display_name: String(fallbackName),
@@ -615,6 +658,7 @@ export default function App() {
           );
           setTimeout(() => setShellToast(''), 5000);
         }
+        await recoverPendingPurchases();
         return;
       }
 
@@ -632,6 +676,7 @@ export default function App() {
       if (walletData) {
         setWallet(walletData);
       }
+      await recoverPendingPurchases();
     } catch (err) {
       syncedUserIdRef.current = null;
       console.warn('프로필/조개 토큰 동기화 예외:', err);
@@ -969,6 +1014,7 @@ export default function App() {
           shellTokens={Number(wallet?.tokens ?? 0)}
           onOpenAuth={() => setAuthModalOpen(true)}
           onSyncShellTokens={handleSyncShellTokens}
+          onOpenShop={openShellShop}
           onSaveHistory={handleSaveHistory}
           onUpdateHistory={handleUpdateHistory}
           onOpenMyPageTracks={openMyPageTracks}
@@ -991,6 +1037,7 @@ export default function App() {
               onConsumeIncomingTrack={() => setMasterIncomingTrack(null)}
               onOpenAuth={() => setAuthModalOpen(true)}
               onSyncShellTokens={handleSyncShellTokens}
+              onOpenShop={openShellShop}
             />
           </Suspense>
         )}
@@ -1014,6 +1061,7 @@ export default function App() {
               onOpenAuth={() => setAuthModalOpen(true)}
               onConsumeShells={handleConsumeShells}
               onSyncShellTokens={handleSyncShellTokens}
+              onOpenShop={openShellShop}
             />
           </Suspense>
         )}
@@ -1029,6 +1077,7 @@ export default function App() {
               onOpenAuth={() => setAuthModalOpen(true)}
               onConsumeShells={handleConsumeShells}
               onSyncShellTokens={handleSyncShellTokens}
+              onOpenShop={openShellShop}
             />
           </Suspense>
         )}
@@ -1052,6 +1101,23 @@ export default function App() {
           suspendAutoOpen={splashState !== 'done'}
           lang={lang}
         />
+
+        {shellShopOpen && (
+          <ShellShopModal
+            isOpen={shellShopOpen}
+            onClose={closeShellShop}
+            user={user}
+            shellTokens={Number(wallet?.tokens ?? 0)}
+            lang={lang}
+            apiBaseUrl={API_BASE_URL}
+            contextHint={shellShopHint}
+            onOpenAuth={() => {
+              closeShellShop();
+              setAuthModalOpen(true);
+            }}
+            onSyncShellTokens={handleSyncShellTokens}
+          />
+        )}
       </Suspense>
 
       {myPageOpen && (
@@ -1107,18 +1173,36 @@ export default function App() {
                             : '매일 첫 로그인 시 일일 출석 보상 🐚 조개 +1개 자동 적립'}
                         </div>
                       </div>
-                      <div
-                        style={{
-                          padding: '6px 12px',
-                          borderRadius: '999px',
-                          background: 'rgba(0, 0, 0, 0.36)',
-                          border: '1px solid rgba(30, 215, 96, 0.45)',
-                          color: '#1ed760',
-                          fontSize: '13px',
-                          fontWeight: 900,
-                        }}
-                      >
-                        {isEn ? `🐚 ${wallet?.tokens ?? 0}` : `🐚 ${wallet?.tokens ?? 0}개`}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <div
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '999px',
+                            background: 'rgba(0, 0, 0, 0.36)',
+                            border: '1px solid rgba(30, 215, 96, 0.45)',
+                            color: '#1ed760',
+                            fontSize: '13px',
+                            fontWeight: 900,
+                          }}
+                        >
+                          {isEn ? `🐚 ${wallet?.tokens ?? 0}` : `🐚 ${wallet?.tokens ?? 0}개`}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openShellShop()}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '999px',
+                            border: 'none',
+                            background: 'linear-gradient(90deg, #1ed760, #16a34a)',
+                            color: '#04130a',
+                            fontSize: '12px',
+                            fontWeight: 900,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {isEn ? '🐚 Top Up' : '🐚 충전'}
+                        </button>
                       </div>
                     </div>
                   ) : (
@@ -1126,16 +1210,34 @@ export default function App() {
                       <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700 }}>
                         {isEn ? 'Sign in to earn free 🐚 Shell Tokens daily' : '로그인하고 매일 무료 🐚 조개 토큰 적립받기'}
                       </div>
-                      <button
-                        type="button"
-                        className="header-auth-btn"
-                        onClick={() => {
-                          closeMyPage();
-                          setAuthModalOpen(true);
-                        }}
-                      >
-                        {isEn ? 'Sign In / Join' : '로그인 / 가입하기'}
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => openShellShop()}
+                          style={{
+                            padding: '7px 11px',
+                            borderRadius: '999px',
+                            border: '1px solid rgba(30, 215, 96, 0.45)',
+                            background: 'rgba(30, 215, 96, 0.12)',
+                            color: '#86efac',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {isEn ? '🐚 Shell Store' : '🐚 조개 팩 보기'}
+                        </button>
+                        <button
+                          type="button"
+                          className="header-auth-btn"
+                          onClick={() => {
+                            closeMyPage();
+                            setAuthModalOpen(true);
+                          }}
+                        >
+                          {isEn ? 'Sign In / Join' : '로그인 / 가입하기'}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

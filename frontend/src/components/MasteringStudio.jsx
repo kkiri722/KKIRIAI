@@ -77,6 +77,7 @@ export default function MasteringStudio({
   onConsumeIncomingTrack = null,
   onOpenAuth = null,
   onSyncShellTokens = null,
+  onOpenShop = null,
 }) {
   const isEn = lang === 'en';
 
@@ -339,6 +340,10 @@ export default function MasteringStudio({
           ? `You need ${MASTER_FULL_SHELL_COST} 🐚 Shells to export the full master (Current balance: ${shellTokens}). Check in daily for free Shells!`
           : `풀버전 마스터 받기에는 🐚 조개 ${MASTER_FULL_SHELL_COST}개가 필요합니다. (현재 보유: ${shellTokens}개 · 매일 출석으로 무료 적립)`
       );
+      onOpenShop?.({
+        requiredShells: MASTER_FULL_SHELL_COST,
+        featureName: isEn ? 'Full-Track AI Mastering' : 'AI 마스터링 풀버전 저장',
+      });
       return;
     }
     setFullError('');
@@ -800,6 +805,7 @@ export default function MasteringStudio({
         cost={MASTER_FULL_SHELL_COST}
         currentBalance={shellTokens}
         lang={lang}
+        onOpenShop={onOpenShop}
         title={isEn ? 'Create Full-Track Master?' : '이 설정으로 풀버전 마스터를 만들까요?'}
         message={
           isEn

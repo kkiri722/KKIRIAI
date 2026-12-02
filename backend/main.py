@@ -116,6 +116,11 @@ from mastering_engine import (
     render_master_full,
     render_master_preview,
 )
+from billing import (
+    fetch_purchase_history as _fetch_billing_history,
+    get_catalog_payload as _get_billing_catalog,
+    verify_and_credit_google_play_purchase as _verify_and_credit_google_play,
+)
 
 _DEEP_COACH_GUARD = SupabaseShellGuard()
 _DEEP_COACH_SHELL_COST = 3
@@ -2137,6 +2142,43 @@ def _extract_bearer_token(authorization: str | None) -> str:
     if len(parts) == 2 and parts[0].lower() == "bearer":
         return parts[1].strip()
     return ""
+
+
+class GooglePlayVerifyRequest(BaseModel):
+    product_id: str
+    purchase_token: str
+    price_amount_micros: int | None = None
+    currency_code: str | None = None
+
+
+@app.get("/api/billing/catalog")
+async def get_billing_catalog():
+    return _get_billing_catalog()
+
+
+@app.post("/api/billing/google-play/verify")
+async def verify_google_play_purchase_endpoint(
+    payload: GooglePlayVerifyRequest,
+    authorization: str | None = Header(default=None),
+):
+    bearer = _extract_bearer_token(authorization)
+    return _verify_and_credit_google_play(
+        bearer_token=bearer,
+        product_id=payload.product_id,
+        purchase_token=payload.purchase_token,
+        price_amount_micros=payload.price_amount_micros,
+        currency_code=payload.currency_code,
+    )
+
+
+@app.get("/api/billing/history")
+async def get_billing_history(
+    limit: int = 20,
+    authorization: str | None = Header(default=None),
+):
+    bearer = _extract_bearer_token(authorization)
+    items = _fetch_billing_history(bearer_token=bearer, limit=limit)
+    return {"status": "success", "items": items}
 
 
 @app.post("/api/verify-title-shells")

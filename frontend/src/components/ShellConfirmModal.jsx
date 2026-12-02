@@ -11,9 +11,11 @@ export default function ShellConfirmModal({
   confirmLabel,
   cancelLabel,
   lang = 'ko',
+  onOpenShop = null,
 }) {
   if (!isOpen) return null;
   const isEn = lang === 'en';
+  const isShort = Number(currentBalance) < Number(cost);
   const remaining = Math.max(0, Number(currentBalance) - Number(cost));
 
   return (
@@ -126,20 +128,31 @@ export default function ShellConfirmModal({
           </button>
           <button
             type="button"
-            onClick={onConfirm}
+            onClick={() => {
+              if (isShort && onOpenShop) {
+                onClose?.();
+                onOpenShop({ requiredShells: cost, featureName: title });
+                return;
+              }
+              onConfirm?.();
+            }}
             style={{
               flex: 1.4,
               padding: '11px 12px',
               borderRadius: '11px',
               border: 'none',
-              background: 'linear-gradient(90deg, #1ed760, #16a34a)',
+              background: isShort && onOpenShop
+                ? 'linear-gradient(90deg, #38bdf8, #1ed760)'
+                : 'linear-gradient(90deg, #1ed760, #16a34a)',
               color: '#04130a',
               fontSize: '13px',
               fontWeight: 900,
               cursor: 'pointer',
             }}
           >
-            {confirmLabel || (isEn ? `Spend 🐚 ${cost}` : `🐚 ${cost}개 사용하기`)}
+            {isShort && onOpenShop
+              ? (isEn ? '🐚 Get Shells' : '🐚 조개 충전하기')
+              : (confirmLabel || (isEn ? `Spend 🐚 ${cost}` : `🐚 ${cost}개 사용하기`))}
           </button>
         </div>
       </div>

@@ -601,6 +601,7 @@ export default function TitleSelector({
   onConsumeShells,
   onSyncShellTokens = null,
   onOpenAuth,
+  onOpenShop = null,
 }) {
   const isEn = lang === 'en';
   const funMessages = isEn ? FUN_LOADING_MESSAGES_EN : FUN_LOADING_MESSAGES;
@@ -698,6 +699,10 @@ export default function TitleSelector({
           ? `Not enough 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST} · Earn +1 daily on check-in)`
           : `🐚 조개가 부족해요! (현재 ${shellTokens}개 / 필요 ${ALBUM_SHELL_COST}개 · 매일 출석 시 +1개 적립)`
       );
+      onOpenShop?.({
+        requiredShells: ALBUM_SHELL_COST,
+        featureName: isEn ? 'Multi-Track Title Picker' : '타이틀곡 선정',
+      });
       return;
     }
     setShellError('');
@@ -1661,6 +1666,7 @@ export default function TitleSelector({
         cost={ALBUM_SHELL_COST}
         currentBalance={Number(shellTokens ?? 0)}
         lang={lang}
+        onOpenShop={onOpenShop}
         title={isEn ? `🐚 ${ALBUM_SHELL_COST} Shells required` : `🐚 조개 ${ALBUM_SHELL_COST}개가 필요해요!`}
         message={
           isEn
