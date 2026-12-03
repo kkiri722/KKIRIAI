@@ -202,14 +202,7 @@ export default function App() {
   const prewarmTimerRef = useRef(null);
   const prewarmAbortRef = useRef(null);
 
-  useEffect(() => {
-    return () => {
-      if (prewarmTimerRef.current) clearTimeout(prewarmTimerRef.current);
-      if (prewarmAbortRef.current) prewarmAbortRef.current.abort();
-    };
-  }, []);
-
-  const handleTrackAnalyzed = (trackPayload) => {
+  const cancelMasterPrewarm = () => {
     if (prewarmTimerRef.current) {
       clearTimeout(prewarmTimerRef.current);
       prewarmTimerRef.current = null;
@@ -218,19 +211,32 @@ export default function App() {
       prewarmAbortRef.current.abort();
       prewarmAbortRef.current = null;
     }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (prewarmTimerRef.current) clearTimeout(prewarmTimerRef.current);
+      if (prewarmAbortRef.current) prewarmAbortRef.current.abort();
+    };
+  }, []);
+
+  const handleTrackAnalyzed = (trackPayload) => {
+    cancelMasterPrewarm();
 
     const targetFile = trackPayload?.file;
     if (!(targetFile instanceof File)) return;
 
     const hl = trackPayload?.highlightOffset ?? null;
+    const masterPid = trackPayload?.masterPreviewId || '';
     const fileKey = makeMasterTrackKey(targetFile, hl);
-    const shouldPrewarm = ENABLE_AUTO_MASTER_PREWARM && targetFile.size <= MAX_PREWARM_FILE_BYTES;
+    const shouldPrewarm = ENABLE_AUTO_MASTER_PREWARM && (Boolean(masterPid) || targetFile.size <= MAX_PREWARM_FILE_BYTES);
 
     setPrewarmedMaster({
       fileKey,
       file: targetFile,
       fileName: trackPayload.fileName || targetFile.name,
       highlightOffset: hl,
+      masterPreviewId: masterPid,
       style: 'balanced',
       intensity: 'standard',
       status: shouldPrewarm ? 'loading' : 'idle',
@@ -245,26 +251,38 @@ export default function App() {
       const ctrl = new AbortController();
       prewarmAbortRef.current = ctrl;
 
-      try {
+      const sendPrewarm = async (usePid) => {
         const fd = new FormData();
-        fd.append('file', targetFile);
         fd.append('style', 'balanced');
         fd.append('intensity', 'standard');
-        if (hl !== null && hl !== undefined && Number.isFinite(Number(hl))) {
-          fd.append('highlight_offset', String(hl));
+        if (usePid && masterPid) {
+          fd.append('preview_id', masterPid);
+        } else {
+          fd.append('file', targetFile);
+          if (hl !== null && hl !== undefined && Number.isFinite(Number(hl))) {
+            fd.append('highlight_offset', String(hl));
+          }
         }
-
-        const res = await fetch(`${API_BASE_URL}/api/master-preview`, {
+        return fetch(`${API_BASE_URL}/api/master-preview`, {
           method: 'POST',
           body: fd,
           signal: ctrl.signal,
         });
+      };
+
+      try {
+        let res = await sendPrewarm(Boolean(masterPid));
+        if (masterPid && res.status === 404 && targetFile.size <= MAX_PREWARM_FILE_BYTES) {
+          res = await sendPrewarm(false);
+        }
         const data = await res.json().catch(() => null);
         if (!res.ok || !data) {
           throw new Error('prewarm_failed');
         }
         setPrewarmedMaster((prev) =>
-          prev?.fileKey === fileKey ? { ...prev, status: 'ready', previewData: data } : prev
+          prev?.fileKey === fileKey
+            ? { ...prev, status: 'ready', previewData: data, masterPreviewId: data.preview_id || masterPid }
+            : prev
         );
       } catch (err) {
         if (err?.name === 'AbortError') return;
@@ -1079,6 +1097,7 @@ export default function App() {
               incomingTrack={masterIncomingTrack}
               prewarmedMaster={prewarmedMaster}
               onConsumeIncomingTrack={() => setMasterIncomingTrack(null)}
+              onCancelPrewarm={cancelMasterPrewarm}
               onOpenAuth={() => setAuthModalOpen(true)}
               onSyncShellTokens={handleSyncShellTokens}
             />

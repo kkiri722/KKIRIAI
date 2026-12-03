@@ -113,8 +113,10 @@ from deep_coach import (
 from mastering_engine import (
     VALID_INTENSITIES as _MASTER_INTENSITIES,
     VALID_STYLES as _MASTER_STYLES,
+    cache_preview_clip_from_full_48k,
     render_master_full,
     render_master_preview,
+    render_master_preview_from_cache,
 )
 
 _DEEP_COACH_GUARD = SupabaseShellGuard()
@@ -281,7 +283,7 @@ def fmt_sec(sec: float) -> str:
 # =====================================================================
 # 3. 오리지널 Librosa 피처 추출 수식 100% 보존 (수정 금지 원칙 준수)
 # =====================================================================
-def extract_full_audio_features(file_path: str):
+def extract_full_audio_features(file_path: str, cache_master_clip: bool = False):
     # 단일 디코딩 통합: 48kHz 스테레오로 1회만 로드 후 메모리에서 슬라이싱/다운샘플링
     y_full, _ = librosa.load(file_path, sr=48000, mono=False)
     total_samples = y_full.shape[-1] if y_full.ndim > 1 else len(y_full)
@@ -573,6 +575,10 @@ def extract_full_audio_features(file_path: str):
             "tempo": round(tempo_a, 2),
         },
     }
+    if cache_master_clip:
+        features_dict["_master_preview_id"] = cache_preview_clip_from_full_48k(
+            y_full, highlight_offset, total_duration, clip_seconds=30.0
+        )
 
     return features_dict, timeline_sections, viral_hook_info, highlight_offset, y_clap_30s
 
@@ -1874,7 +1880,10 @@ async def predict_hit(
             raise HTTPException(status_code=400, detail="빈 파일은 분석할 수 없습니다.")
 
         # 1. 오리지널 Librosa 피처 추출 (단일 48kHz 로드 통합)
-        audio_feats, timeline_sections, viral_hook, highlight_offset, y_clap_30s = extract_full_audio_features(temp_path)
+        audio_feats, timeline_sections, viral_hook, highlight_offset, y_clap_30s = extract_full_audio_features(
+            temp_path, cache_master_clip=True
+        )
+        master_preview_id = audio_feats.pop("_master_preview_id", None)
 
         # 2. 우뇌(LAION-CLAP 48kHz 핵심 30초) 청각 분석 & Zero-Latency 자동 장르 감지
         clap_info = run_clap_and_genre_brain(temp_path, highlight_offset, genre, audio_feats, y_48k=y_clap_30s)
@@ -2109,6 +2118,7 @@ async def predict_hit(
             },
             "extracted_features": audio_feats,
             "highlight_offset": round(float(highlight_offset), 2),
+            "master_preview_id": master_preview_id,
             "studio_metering": audio_feats.get("studio_metering"),
             "section_dynamics": audio_feats.get("section_dynamics", {}),
             "chart_benchmark": chart_target,
@@ -2310,14 +2320,39 @@ def _check_master_preview_quota(ip: str):
 @app.post("/api/master-preview")
 async def master_preview_endpoint(
     request: Request,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(default=None),
     style: str = Form("balanced"),
     intensity: str = Form("standard"),
     highlight_offset: str = Form(""),
+    preview_id: str = Form(""),
+    skip_before: str = Form("0"),
 ):
     _check_master_preview_quota(_get_client_ip(request))
     style_norm = style.strip().lower() if style.strip().lower() in _MASTER_STYLES else "balanced"
     inten_norm = intensity.strip().lower() if intensity.strip().lower() in _MASTER_INTENSITIES else "standard"
+    pid_clean = preview_id.strip()
+    skip_b = skip_before.strip() == "1"
+
+    if pid_clean and file is None:
+        async with _MASTER_CONCURRENCY_SEM:
+            cached_preview = await asyncio.to_thread(
+                render_master_preview_from_cache,
+                pid_clean,
+                style_norm,
+                inten_norm,
+                skip_b,
+            )
+        if cached_preview is None:
+            raise HTTPException(status_code=404, detail="PREVIEW_CACHE_EXPIRED")
+        return {
+            "status": "success",
+            "style": style_norm,
+            "intensity": inten_norm,
+            **cached_preview,
+        }
+
+    if file is None:
+        raise HTTPException(status_code=400, detail="마스터링할 음원 파일을 업로드해 주세요.")
 
     suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
     if suffix not in _ALLOWED_AUDIO_EXTS:
