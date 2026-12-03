@@ -35,7 +35,7 @@ _load_dotenv()
 
 warnings.filterwarnings("ignore")
 
-app = FastAPI(title="KKIRI A&R Lab - Dual-Brain Hit Predictor API")
+app = FastAPI(title="KKIRI AI Sound Producer - Dual-Brain Hit Predictor API")
 
 ALLOWED_ORIGINS = [
     "https://kkiri-ai.netlify.app",
@@ -1441,7 +1441,7 @@ def generate_sound_doctor(
 
 @app.get("/")
 def health_check():
-    return {"status": "ok", "service": "KKIRI A&R Lab Dual-Brain v4.3 (Dynamic Sound Doctor)"}
+    return {"status": "ok", "service": "KKIRI AI Sound Producer Dual-Brain v4.3 (Dynamic Sound Doctor)"}
 
 
 @app.get("/api/chart-trends")

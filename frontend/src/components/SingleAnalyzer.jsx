@@ -1119,8 +1119,8 @@ export default function SingleAnalyzer({
       } catch { /* fallback */ }
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 28px ${FONT}`;
-      ctx.fillText('KKIRI A&R LAB', 138, 86);
+      ctx.font = `900 26px ${FONT}`;
+      ctx.fillText('KKIRI AI SOUND PRODUCER', 138, 86);
       ctx.fillStyle = '#1ed760';
       ctx.font = `800 16px ${FONT}`;
       ctx.fillText('DUAL-BRAIN AI · SOUND & HIT REPORT', 138, 113);
@@ -1746,7 +1746,7 @@ export default function SingleAnalyzer({
           </div>
 
           <button className="analyze-btn" onClick={handleAnalyze}>
-            {isEn ? 'Run Dual-Brain A&R Analysis' : '듀얼 브레인 AI 포텐셜 분석 시작'}
+            {isEn ? 'Run Dual-Brain AI Analysis' : '듀얼 브레인 AI 포텐셜 분석 시작'}
           </button>
 
           {/* 최근 분석 아카이브 (최신 5곡 + 마이페이지 전체 관리 바로가기) */}
@@ -1876,7 +1876,7 @@ export default function SingleAnalyzer({
         >
           {cardExporting
             ? (isEn ? 'Exporting Card...' : '이미지 생성 중...')
-            : (isEn ? '↓ Save A&R Report Card (PNG)' : '↓ 리포트 카드 저장 (PNG)')}
+            : (isEn ? '↓ Save Report Card (PNG)' : '↓ 리포트 카드 저장 (PNG)')}
         </button>
       </div>
 
