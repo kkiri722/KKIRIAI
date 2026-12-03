@@ -945,7 +945,7 @@ export default function App() {
             <div className="brand-title">
               KKIRI AI
             </div>
-            <div style={{ fontSize: '11.5px', color: '#a1a1aa' }}>
+            <div className="brand-subtitle">
               Sound Producer
             </div>
           </div>

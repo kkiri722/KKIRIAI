@@ -409,10 +409,14 @@ export default function MasteringStudio({
     if (!picked) return;
     e.target.value = '';
     manualOverrideRef.current = true;
+    if (onCancelPrewarm) onCancelPrewarm();
+    stopAllAudio();
     setFile(picked);
     setHighlightOffset(null);
+    setPreviewData(null);
+    setPreviewError('');
+    setFullError('');
     setLastDownload(null);
-    runPreview(picked, style, intensity, null);
   };
 
   const handleDrop = (e) => {
@@ -421,10 +425,22 @@ export default function MasteringStudio({
     const picked = e.dataTransfer?.files?.[0];
     if (!picked) return;
     manualOverrideRef.current = true;
+    if (onCancelPrewarm) onCancelPrewarm();
+    stopAllAudio();
     setFile(picked);
     setHighlightOffset(null);
+    setPreviewData(null);
+    setPreviewError('');
+    setFullError('');
     setLastDownload(null);
-    runPreview(picked, style, intensity, null);
+  };
+
+  const handleStartPreview = () => {
+    if (!(file instanceof File)) {
+      alert(isEn ? 'Please select an audio track (.mp3, .wav) first!' : '마스터링할 음원(.mp3, .wav) 파일을 먼저 선택해 주세요!');
+      return;
+    }
+    runPreview(file, style, intensity, highlightOffset);
   };
 
   const handleSelectStyle = (nextStyle) => {
@@ -435,7 +451,7 @@ export default function MasteringStudio({
     }
     setStyle(nextStyle);
     setLastDownload(null);
-    if (file instanceof File) {
+    if (file instanceof File && previewData) {
       runPreview(file, nextStyle, intensity, highlightOffset);
     }
   };
@@ -448,7 +464,7 @@ export default function MasteringStudio({
     }
     setIntensity(nextInten);
     setLastDownload(null);
-    if (file instanceof File) {
+    if (file instanceof File && previewData) {
       runPreview(file, style, nextInten, highlightOffset);
     }
   };
@@ -640,12 +656,12 @@ export default function MasteringStudio({
     <div className="app-stage-container" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
       <div className="lounge-header" style={{ marginBottom: 0 }}>
         <h2 className="lounge-title">
-          {isEn ? 'Drop a track to master' : '마스터링할 음원을 올려주세요'}
+          {isEn ? 'Upload a track to master' : '마스터링할 음원을 올려주세요'}
         </h2>
         <p className="lounge-subtitle">
           {isEn
-            ? 'Compare 30s Before / After for free and export only when your ears love it.'
-            : '30초 Before · After를 바로 비교하고 마음에 들 때만 풀버전을 저장하세요.'}
+            ? 'Audition 30s free, then export the full master only when ready.'
+            : '30초 무료 비교 후 마음에 들 때만 풀버전을 저장하세요.'}
         </p>
       </div>
 
@@ -687,14 +703,14 @@ export default function MasteringStudio({
           </div>
           <div className="dropzone-sub-text">
             {isEn
-              ? '1 track (.mp3 / .wav / .m4a) · Instant 30s free A/B preview on upload'
-              : '1곡 (.mp3 / .wav / .m4a) · 올리는 즉시 30초 무료 A/B 미리듣기 생성'}
+              ? '1 track (.mp3 / .wav / .m4a) · Free 30s A/B preview'
+              : '1곡 (.mp3 / .wav / .m4a) · 30초 무료 A/B 미리듣기'}
           </div>
         </div>
       ) : (
         <div className="master-file-bar">
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="master-file-label">{isEn ? 'Loaded Track' : '현재 마스터링 중인 음원'}</div>
+            <div className="master-file-label">{isEn ? 'Selected Track' : '선택된 음원'}</div>
             <div className="master-file-name">{file.name}</div>
           </div>
           <button
@@ -711,7 +727,7 @@ export default function MasteringStudio({
       {/* 3x3 초간단 컨트롤 (장르 의존 0%) */}
       <div className="glass-panel master-controls-card">
         <div className="master-section-head">
-          <span>{isEn ? '1. Sound Character' : '1. 소리 질감 선택'}</span>
+          <span>{isEn ? 'Sound Tone' : '사운드 톤'}</span>
         </div>
         <div className="master-style-grid">
           {STYLE_OPTIONS.map((opt) => {
@@ -737,7 +753,7 @@ export default function MasteringStudio({
         </div>
 
         <div className="master-section-head" style={{ marginTop: '14px' }}>
-          <span>{isEn ? '2. Loudness Intensity' : '2. 음압 강도'}</span>
+          <span>{isEn ? 'Loudness' : '음압 강도'}</span>
           <span style={{ fontSize: '11.5px', color: '#a1a1aa' }}>
             {isEn ? 'All outputs strictly -1.0 dBTP clip-safe' : '모든 출력 -1.0 dBTP 클리핑 안전 보장'}
           </span>
@@ -760,6 +776,24 @@ export default function MasteringStudio({
           })}
         </div>
       </div>
+
+      {!previewData && !previewLoading && (
+        <div>
+          <button
+            type="button"
+            className="analyze-btn"
+            style={{ marginBottom: 0 }}
+            onClick={handleStartPreview}
+          >
+            {isEn ? 'Start Free 30s Mastering' : '30초 무료 마스터링 시작'}
+          </button>
+          <div style={{ marginTop: '8px', fontSize: '11.5px', color: '#71717a', textAlign: 'center', lineHeight: 1.45 }}>
+            {isEn
+              ? 'Free unlimited 30s A/B previews · Export full track only when ready'
+              : '30초 A/B 미리듣기는 무료 · 마음에 들 때만 풀버전 저장'}
+          </div>
+        </div>
+      )}
 
       {/* 로딩 / 에러 */}
       {previewLoading && (() => {
@@ -1034,11 +1068,21 @@ export default function MasteringStudio({
                 className="master-full-cta-btn"
                 onClick={handleRequestFullMaster}
               >
-                {!user
-                  ? (isEn ? 'Sign In to Get Full Master (Welcome 🐚 3)' : '로그인하고 풀버전 마스터 받기 (웰컴 🐚 3개)')
-                  : (isEn
-                      ? `Get Full ${outputFormat.toUpperCase()} Master (🐚 ${activeMasterCost})`
-                      : `풀버전 마스터 받기 · ${outputFormat.toUpperCase()} (🐚 ${activeMasterCost}개)`)}
+                {!user ? (
+                  <>
+                    <span>{isEn ? 'Sign In & Save Full Track' : '로그인하고 풀버전 저장'}</span>
+                    <span className="btn-shell-badge">🐚 {activeMasterCost}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {isEn
+                        ? `Save Full ${outputFormat.toUpperCase()} Master`
+                        : `풀버전 ${outputFormat.toUpperCase()} 저장`}
+                    </span>
+                    <span className="btn-shell-badge">🐚 {activeMasterCost}</span>
+                  </>
+                )}
               </button>
             )}
 

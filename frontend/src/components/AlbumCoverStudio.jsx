@@ -503,12 +503,12 @@ export default function AlbumCoverStudio({
     <div className="app-stage-container" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
       <div className="lounge-header" style={{ marginBottom: 0 }}>
         <h2 className="lounge-title">
-          {isEn ? 'Create your album cover step by step' : '앨범 커버를 단계별로 만들어보세요'}
+          {isEn ? 'Create your album cover' : '앨범 커버를 만들어보세요'}
         </h2>
         <p className="lounge-subtitle">
           {isEn
-            ? 'Pick 4 quick steps to generate 3 chart-tuned cover concepts.'
-            : '차트 감성부터 장면까지 4단계만 고르면 커버 3종을 바로 제작해 드려요.'}
+            ? 'Pick 4 quick steps to generate 3 album cover concepts.'
+            : '4단계 선택으로 앨범 커버 3종을 바로 제작합니다.'}
         </p>
       </div>
 
@@ -944,13 +944,39 @@ export default function AlbumCoverStudio({
               type="button"
               onClick={handleRequestGenerate}
               disabled={loading}
-              style={{ flex: 1, padding: '14px', borderRadius: '12px', border: 'none', cursor: loading ? 'wait' : 'pointer', background: (!user || Number(shellTokens) < COVER_SHELL_COST) ? 'linear-gradient(90deg,#3f3f46,#27272a)' : 'linear-gradient(90deg,#1ed760,#16a34a)', color: (!user || Number(shellTokens) < COVER_SHELL_COST) ? '#e4e4e7' : '#04130a', fontWeight: 900, fontSize: '13.5px', opacity: loading ? 0.7 : 1 }}
+              style={{
+                flex: 1,
+                padding: '14px',
+                borderRadius: '12px',
+                border: 'none',
+                cursor: loading ? 'wait' : 'pointer',
+                background: (!user || Number(shellTokens) < COVER_SHELL_COST) ? 'linear-gradient(90deg,#3f3f46,#27272a)' : 'linear-gradient(90deg,#1ed760,#16a34a)',
+                color: (!user || Number(shellTokens) < COVER_SHELL_COST) ? '#e4e4e7' : '#04130a',
+                fontWeight: 900,
+                fontSize: '13.5px',
+                opacity: loading ? 0.7 : 1,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+              }}
             >
-              {!user
-                ? (isEn ? `Sign In to Generate 3 Covers (🐚 ${COVER_SHELL_COST})` : `로그인 후 AI 앨범 커버 3종 생성하기 (🐚 ${COVER_SHELL_COST}개)`)
-                : Number(shellTokens) < COVER_SHELL_COST
-                  ? (isEn ? `Low 🐚 Shells (${shellTokens}/${COVER_SHELL_COST}) · Check in daily` : `🐚 조개 부족 (${shellTokens}/${COVER_SHELL_COST}개) · 출석으로 모으기`)
-                  : (isEn ? `Generate 3 Cover Concepts (🐚 ${COVER_SHELL_COST})` : `✨ 빅데이터 AI 앨범 커버 3종 생성하기 (🐚 ${COVER_SHELL_COST}개)`)}
+              {!user ? (
+                <>
+                  <span>{isEn ? 'Sign In & Generate Covers' : '로그인하고 앨범 커버 생성'}</span>
+                  <span className="btn-shell-badge muted">🐚 {COVER_SHELL_COST}</span>
+                </>
+              ) : Number(shellTokens) < COVER_SHELL_COST ? (
+                <>
+                  <span>{isEn ? `Low Shells · ${shellTokens} left` : `조개 충전 필요 · 보유 ${shellTokens}`}</span>
+                  <span className="btn-shell-badge muted">🐚 {COVER_SHELL_COST}</span>
+                </>
+              ) : (
+                <>
+                  <span>{isEn ? 'Generate 3 Album Covers' : '앨범 커버 3종 생성'}</span>
+                  <span className="btn-shell-badge">🐚 {COVER_SHELL_COST}</span>
+                </>
+              )}
             </button>
           </div>
         </div>
