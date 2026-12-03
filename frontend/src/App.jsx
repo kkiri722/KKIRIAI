@@ -108,7 +108,7 @@ const GUIDE_STEPS_KO = [
   {
     id: 'title',
     tab: 'title',
-    title: 'STEP 3 · 다중 분석 / 타이틀곡 선정 (A&R 보드)',
+    title: 'STEP 3 · 다중 분석 / 타이틀곡 선정 (프로듀서 보드)',
     bullets: [
       '앨범 수록곡이나 여러 버전의 데모(2~10곡)를 한 번에 올려 비교해 보세요. 대중성·사운드 완성도·숏폼 후킹력을 종합 비교해 1위 타이틀곡을 선정해 드립니다.',
     ],
@@ -139,7 +139,7 @@ const GUIDE_STEPS_EN = [
     bullets: [
       'Upload a track for free 55:45 Dual-Brain scoring, Pro Studio Metering (LUFS, True Peak, M/S Phase), 45s highlight & 15s short-form hook tracking.',
       'Get free 1-line improvement takeaways from AI Sound Doctor, or unlock Deep Coach (3 🐚) for 36s ear audition, timestamp notes, and studio-calibrated mix/mastering parameter prescriptions.',
-      'Export a shareable studio card via [Save A&R Report Card (PNG)].',
+      'Export a shareable studio card via [Save Report Card (PNG)].',
     ],
   },
   {
@@ -154,7 +154,7 @@ const GUIDE_STEPS_EN = [
   {
     id: 'title',
     tab: 'title',
-    title: 'STEP 3 · Multi-Track Title Picker (A&R Board)',
+    title: 'STEP 3 · Multi-Track Title Picker (Producer Board)',
     bullets: [
       'Compare 2 to 10 album demos at once across commercial appeal, mix readiness, and short-form hook power.',
     ],
@@ -901,7 +901,7 @@ export default function App() {
           <div className="kkiri-splash-avatar-wrap">
             <img src={MASCOT_URL} alt="KKIRI" />
           </div>
-          <span className="kkiri-splash-badge">KKIRI A&amp;R STUDIO</span>
+          <span className="kkiri-splash-badge">KKIRI AI SOUND PRODUCER</span>
           <div className="kkiri-splash-title">KKIRI AI</div>
           <div className="kkiri-splash-sub">
             {isEn
@@ -928,7 +928,7 @@ export default function App() {
               KKIRI AI
             </div>
             <div style={{ fontSize: '11.5px', color: '#a1a1aa' }}>
-              AI Sound Spec & Potential Lab
+              Sound Producer
             </div>
           </div>
         </div>
@@ -1262,7 +1262,7 @@ export default function App() {
                           : (isEn ? "Support · What's New" : '고객지원 · 새소식')}
                 </div>
                 <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '2px' }}>
-                  KKIRI AI Studio Pass &amp; Help Center
+                  KKIRI AI Sound Producer · Help Center
                 </div>
               </div>
               <button
@@ -1280,7 +1280,7 @@ export default function App() {
                 {/* 1) 내 프로필 & 보유 조개 지갑 */}
                 <div className="mypage-pass-card">
                   <div style={{ fontSize: '11px', fontWeight: 800, color: '#1ed760', marginBottom: '6px' }}>
-                    KKIRI AI
+                    KKIRI AI Sound Producer
                   </div>
                   {user ? (
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>

@@ -18,7 +18,7 @@ const FUN_LOADING_MESSAGES = [
 ];
 
 const FUN_LOADING_MESSAGES_EN = [
-  'KKIRI A&R is screening candidates for your lead single...',
+  'KKIRI AI Sound Producer is screening candidates for your lead single...',
   'Weighing commercial hit potential across every demo...',
   'Checking chorus lift and 15-second viral hooks...',
   'Benchmarking audio specs against 73,975 chart tracks...',
@@ -847,8 +847,8 @@ export default function TitleSelector({
           </div>
           <div style={{ fontSize: '12px', color: '#1ed760', fontWeight: 800, marginBottom: '6px' }}>
             {isEn
-              ? `ALBUM A&R SCREENING (Track ${progressIdx} / ${files.length})`
-              : `ALBUM A&R SCREENING (${progressIdx} / ${files.length}곡 진행 중)`}
+              ? `TITLE TRACK SCREENING (Track ${progressIdx} / ${files.length})`
+              : `TITLE TRACK SCREENING (${progressIdx} / ${files.length}곡 진행 중)`}
           </div>
 
           {/* 롤링되는 재밌는 메인 문구 */}
@@ -998,8 +998,8 @@ export default function TitleSelector({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
           <span className="lounge-step-tag" style={{ margin: 0 }}>
             {isEn
-              ? `A&R TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED (75:25 Commercial-First)`
-              : `A&R TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료 (75:25 상업성 우선)`}
+              ? `TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED (75:25 Commercial-First)`
+              : `TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료 (75:25 상업성 우선)`}
           </span>
           <button
             type="button"
@@ -1129,7 +1129,7 @@ export default function TitleSelector({
 
           {/* 왜 이 곡이 타이틀이어야 하는가? */}
           <div style={{ fontSize: '13.5px', fontWeight: 850, color: '#1ed760', marginBottom: '10px' }}>
-            {isEn ? 'Why This Track Leads (6 A&R Selection Criteria)' : '왜 이 곡을 타이틀로 해야 할까요? (AI A&R 6대 선정 근거)'}
+            {isEn ? 'Why This Track Leads (6 Producer Selection Criteria)' : '왜 이 곡을 타이틀로 해야 할까요? (AI 프로듀서 6대 선정 근거)'}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {winnerReasons.map((r, idx) => (
@@ -1637,7 +1637,7 @@ export default function TitleSelector({
       <div style={{ textAlign: 'center', marginTop: '6px' }}>
         <div style={{ fontSize: '11.5px', color: '#a1a1aa', marginBottom: '8px' }}>
           {isEn
-            ? "Don't have demos handy right now? Test all 4 A&R selection strategies with our 5-track mini-album sample."
+            ? "Don't have demos handy right now? Test all 4 producer selection strategies with our 5-track mini-album sample."
             : '지금 당장 여러 곡을 넣기 어렵다면? 5곡 미니앨범 샘플로 4가지 선정 기준을 즉시 테스트해 보세요!'}
         </div>
         <button

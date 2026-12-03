@@ -172,7 +172,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
               <img src="/icon-192.png" alt="KKIRI" />
             </div>
             <div>
-              <div className="auth-modal-title">KKIRI A&R Lab 멤버십</div>
+              <div className="auth-modal-title">KKIRI AI Sound Producer 멤버십</div>
               <div className="auth-modal-subtitle">분석 기록 영구 보관 & 월간 출석 체크</div>
             </div>
           </div>

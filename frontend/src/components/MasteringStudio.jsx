@@ -54,7 +54,7 @@ const FULL_MASTER_STEPS_KO = [
   '120Hz 이하 저역을 단단하게 모으고 보컬 포켓 EQ를 잡는 중이에요...',
   '3밴드 멀티밴드 글루로 드럼과 멜로디에 탄력을 불어넣고 있어요...',
   '4x 오버샘플링 트루피크 리미터(-1.0 dBTP)로 상업 음압을 맞추고 있어요...',
-  '고음질 마스터 파일을 심혈을 기울여 굽고 있어요! 곧 저장이 시작돼요!',
+  '고음질 풀버전 마스터 파일을 정밀 인코딩·검증하고 있어요...',
 ];
 
 const FULL_MASTER_STEPS_EN = [
@@ -62,7 +62,21 @@ const FULL_MASTER_STEPS_EN = [
   'Tightening sub-120Hz bass & carving vocal pocket clarity...',
   'Applying 3-band multiband glue for commercial punch...',
   'Finishing loudness with 4x oversampled -1.0 dBTP True-Peak limiting...',
-  'Carefully baking your high-res master file—download starts any second!',
+  'Precision-encoding and verifying your full-track master file...',
+];
+
+const FULL_MASTER_LOOP_KO = [
+  '전곡 48kHz 초정밀 DSP 연산 중 · 멈춘 것이 아니니 잠시만 기다려 주세요',
+  '4x 오버샘플링 트루피크(-1.0 dBTP) 클리핑 방지 정밀 검사 중...',
+  '유통사 규격 음압(LUFS) 타겟 및 스테레오 위상 밸런스 검증 중...',
+  '고음질 마스터 파일 패키징 및 다운로드 전송 준비 중...',
+];
+
+const FULL_MASTER_LOOP_EN = [
+  'Running full-track 48kHz DSP across every sample—working normally...',
+  'Verifying 4x oversampled True-Peak (-1.0 dBTP) clip safety...',
+  'Checking commercial LUFS target & stereo phase balance...',
+  'Packaging your high-res master file for download...',
 ];
 
 function fmtTime(sec) {
@@ -103,32 +117,50 @@ export default function MasteringStudio({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [fullLoading, setFullLoading] = useState(false);
   const [previewLoadStep, setPreviewLoadStep] = useState(0);
+  const [previewElapsedSec, setPreviewElapsedSec] = useState(0);
   const [fullLoadStep, setFullLoadStep] = useState(0);
+  const [fullElapsedSec, setFullElapsedSec] = useState(0);
   const [fullError, setFullError] = useState('');
   const [lastDownload, setLastDownload] = useState(null); // { url, name, metrics }
 
   useEffect(() => {
     if (!previewLoading) {
       setPreviewLoadStep(0);
+      setPreviewElapsedSec(0);
       return undefined;
     }
     setPreviewLoadStep(0);
-    const id = setInterval(() => {
+    setPreviewElapsedSec(0);
+    const stepId = setInterval(() => {
       setPreviewLoadStep((s) => Math.min(2, s + 1));
     }, 1200);
-    return () => clearInterval(id);
+    const timerId = setInterval(() => {
+      setPreviewElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => {
+      clearInterval(stepId);
+      clearInterval(timerId);
+    };
   }, [previewLoading]);
 
   useEffect(() => {
     if (!fullLoading) {
       setFullLoadStep(0);
+      setFullElapsedSec(0);
       return undefined;
     }
     setFullLoadStep(0);
-    const id = setInterval(() => {
+    setFullElapsedSec(0);
+    const stepId = setInterval(() => {
       setFullLoadStep((s) => Math.min(4, s + 1));
-    }, 2800);
-    return () => clearInterval(id);
+    }, 3200);
+    const timerId = setInterval(() => {
+      setFullElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => {
+      clearInterval(stepId);
+      clearInterval(timerId);
+    };
   }, [fullLoading]);
 
   const fileInputRef = useRef(null);
@@ -653,6 +685,7 @@ export default function MasteringStudio({
       {/* 로딩 / 에러 */}
       {previewLoading && (() => {
         const steps = isEn ? PREVIEW_LOADING_STEPS_EN : PREVIEW_LOADING_STEPS_KO;
+        const previewPct = Math.min(93, Math.round(25 + 68 * (1 - Math.exp(-previewElapsedSec / 4))));
         return (
           <div className="glass-panel master-loading-box" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px', background: 'rgba(20, 20, 26, 0.78)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -660,23 +693,36 @@ export default function MasteringStudio({
                 <img src="/icon-192.png" alt="KKIRI" />
                 <span className="kkiri-live-dot" />
               </div>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 900, color: '#4ade80', fontSize: '13.5px' }}>
-                  {isEn
-                    ? `KKIRI is dialing your 30s preview (${activeStyleObj.en} · ${activeIntenObj.en})`
-                    : `KKIRI가 하이라이트 사운드를 다듬고 있어요! (${activeStyleObj.ko} · ${activeIntenObj.ko})`}
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ fontWeight: 900, color: '#4ade80', fontSize: '13.5px' }}>
+                    {isEn
+                      ? `KKIRI is dialing your 30s preview (${activeStyleObj.en} · ${activeIntenObj.en})`
+                      : `KKIRI가 하이라이트 사운드를 다듬고 있어요! (${activeStyleObj.ko} · ${activeIntenObj.ko})`}
+                  </div>
+                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#a1a1aa', flexShrink: 0 }}>
+                    {previewPct}% · {fmtTime(previewElapsedSec)}
+                  </span>
                 </div>
-                <div style={{ fontSize: '12px', color: '#e4e4e7', marginTop: '3px', fontWeight: 700 }}>
-                  {steps[previewLoadStep]}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', color: '#e4e4e7', marginTop: '4px', fontWeight: 700 }}>
+                  <span className="deep-coach-live-spinner" aria-hidden="true" />
+                  <span>{steps[previewLoadStep]}</span>
                 </div>
               </div>
             </div>
-            <div className="loading-step-bar" style={{ margin: 0 }}>
+            <div className="loading-step-bar" style={{ margin: 0, maxWidth: 'none' }}>
               <div
                 className="loading-step-fill"
-                style={{ width: `${((previewLoadStep + 1) / steps.length) * 100}%`, transition: 'width 0.45s ease' }}
+                style={{ width: `${previewPct}%`, transition: 'width 0.6s ease' }}
               />
             </div>
+            {previewElapsedSec >= 5 && (
+              <div style={{ fontSize: '11.5px', color: '#bae6fd', lineHeight: 1.45, background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '8px', padding: '7px 10px' }}>
+                {isEn
+                  ? 'Precision 48kHz DSP analysis in progress — first run may take a few extra seconds.'
+                  : '48kHz 정밀 마스터링 연산 중이에요 · 첫 실행 시 몇 초 더 걸릴 수 있으니 잠시만 기다려 주세요!'}
+              </div>
+            )}
           </div>
         );
       })()}
@@ -817,6 +863,10 @@ export default function MasteringStudio({
 
             {fullLoading ? (() => {
               const fullSteps = isEn ? FULL_MASTER_STEPS_EN : FULL_MASTER_STEPS_KO;
+              const loopMsgs = isEn ? FULL_MASTER_LOOP_EN : FULL_MASTER_LOOP_KO;
+              const loopIdx = Math.floor(fullElapsedSec / 3) % loopMsgs.length;
+              const fullPct = Math.min(94, Math.round(14 + 80 * (1 - Math.exp(-fullElapsedSec / 22))));
+              const activeBannerText = fullLoadStep >= fullSteps.length - 1 ? loopMsgs[loopIdx] : fullSteps[fullLoadStep];
               return (
                 <div style={{ padding: '18px 14px', borderRadius: '12px', background: 'rgba(12, 14, 18, 0.85)', border: '1px solid rgba(30,215,96,0.38)', textAlign: 'center' }}>
                   <div className="ai-pulse-orb" style={{ margin: '0 auto 12px', position: 'relative', width: '64px', height: '64px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -824,36 +874,78 @@ export default function MasteringStudio({
                       <img src="/icon-192.png" alt="KKIRI" />
                     </div>
                   </div>
-                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#1ed760', marginBottom: '5px' }}>
-                    {isEn ? 'KKIRI is carefully crafting your full master!' : 'KKIRI가 심혈을 기울여 마스터 파일을 굽고 있어요!'}
+                  <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#1ed760', marginBottom: '6px' }}>
+                    {isEn ? 'KKIRI is precision-mastering your full track!' : 'KKIRI가 전곡을 정밀하게 마스터링하고 있어요!'}
                   </div>
-                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#ffffff', minHeight: '20px', marginBottom: '12px' }}>
-                    {fullSteps[fullLoadStep]}
+                  <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 800, color: '#ffffff', minHeight: '22px', marginBottom: '10px', padding: '5px 12px', borderRadius: '999px', background: 'rgba(30, 215, 96, 0.12)', border: '1px solid rgba(30, 215, 96, 0.28)' }}>
+                    <span className="deep-coach-live-spinner" aria-hidden="true" />
+                    <span>{activeBannerText}</span>
                   </div>
-                  <div className="loading-step-bar" style={{ marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', maxWidth: '380px', margin: '0 auto 5px', fontSize: '11.5px', fontWeight: 800, color: '#a1a1aa' }}>
+                    <span>{isEn ? 'Full-Track 48kHz DSP' : '전곡 48kHz 정밀 DSP 연산'}</span>
+                    <span style={{ color: '#4ade80' }}>
+                      {fullPct}% · {isEn ? `Elapsed ${fmtTime(fullElapsedSec)}` : `경과 ${fmtTime(fullElapsedSec)}`}
+                    </span>
+                  </div>
+                  <div className="loading-step-bar" style={{ margin: '0 auto 12px' }}>
                     <div
                       className="loading-step-fill"
-                      style={{ width: `${((fullLoadStep + 1) / fullSteps.length) * 100}%`, transition: 'width 0.55s ease' }}
+                      style={{ width: `${fullPct}%`, transition: 'width 0.7s ease' }}
                     />
                   </div>
-                  <div className="stepper-checklist" style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    {fullSteps.map((msg, idx) => (
-                      <div
-                        key={idx}
-                        className={`stepper-item ${fullLoadStep === idx ? 'active' : fullLoadStep > idx ? 'done' : ''}`}
-                        style={{
-                          fontSize: '11.5px',
-                          padding: '7px 10px',
-                          borderRadius: '8px',
-                          background: fullLoadStep === idx ? 'rgba(30,215,96,0.14)' : 'rgba(255,255,255,0.03)',
-                          color: fullLoadStep === idx ? '#1ed760' : fullLoadStep > idx ? '#d4d4d8' : '#71717a',
-                          fontWeight: fullLoadStep === idx ? 800 : 600,
-                        }}
-                      >
-                        {fullLoadStep > idx ? '✓ ' : fullLoadStep === idx ? '▶ ' : '• '}
-                        {msg}
-                      </div>
-                    ))}
+                  <div className="stepper-checklist" style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: '5px', margin: '0 auto 12px' }}>
+                    {fullSteps.map((msg, idx) => {
+                      const isActive = fullLoadStep === idx;
+                      const isDone = fullLoadStep > idx;
+                      const stepText = isActive && idx === fullSteps.length - 1 ? loopMsgs[loopIdx] : msg;
+                      return (
+                        <div
+                          key={idx}
+                          className={`stepper-item ${isActive ? 'active' : isDone ? 'done' : ''}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '7px',
+                            fontSize: '11.5px',
+                            padding: '7px 10px',
+                            borderRadius: '8px',
+                            background: isActive ? 'rgba(30,215,96,0.14)' : 'rgba(255,255,255,0.03)',
+                            color: isActive ? '#1ed760' : isDone ? '#d4d4d8' : '#71717a',
+                            fontWeight: isActive ? 800 : 600,
+                          }}
+                        >
+                          {isDone ? (
+                            <span aria-hidden="true">✓</span>
+                          ) : isActive ? (
+                            <span className="deep-coach-live-spinner" style={{ width: '11px', height: '11px', borderWidth: '1.8px' }} aria-hidden="true" />
+                          ) : (
+                            <span aria-hidden="true">•</span>
+                          )}
+                          <span>{stepText}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div
+                    style={{
+                      textAlign: 'left',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      background: 'rgba(56, 189, 248, 0.09)',
+                      border: '1px solid rgba(56, 189, 248, 0.28)',
+                      fontSize: '11.5px',
+                      color: '#bae6fd',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    <strong style={{ color: '#e0f2fe', display: 'block', marginBottom: '2px' }}>
+                      {isEn
+                        ? '⏳ High-precision full-track mastering takes ~20–60s'
+                        : '⏳ 정밀 마스터링을 위해 약 20~60초 정도 소요돼요'}
+                    </strong>
+                    {isEn
+                      ? `Unlike the 30s preview, KKIRI processes every 48kHz sample across the full track with 4x oversampled limiting and ${outputFormat === 'wav' ? 'lossless WAV' : '320kbps MP3'} encoding. It hasn't frozen—please keep this screen open!`
+                      : `30초 미리듣기와 달리 곡 전체를 48kHz·4배 오버샘플링으로 1샘플씩 정밀 연산하고 ${outputFormat === 'wav' ? '무손실 WAV' : '320kbps MP3'}로 인코딩하느라 시간이 걸립니다. 멈춘 것이 아니니 창을 닫지 말고 잠시만 기다려 주세요!`}
                   </div>
                 </div>
               );
