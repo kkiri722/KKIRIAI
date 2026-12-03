@@ -262,6 +262,7 @@ def _compute_mix_separation_proxy(
     is_mono: bool,
     y_harm_22k: np.ndarray | None,
     y_perc_22k: np.ndarray | None,
+    skip_hpss: bool = False,
 ) -> dict[str, Any]:
     """Center-vocal pocket clarity (Mid vs Side) + HPSS punch balance."""
     sr_24k = 24000
@@ -290,19 +291,23 @@ def _compute_mix_separation_proxy(
     else:
         center_vocal_focus_db = None
 
-    if y_harm_22k is None or y_perc_22k is None:
-        y_mono_hl_48 = y_hl[0] if y_hl.shape[0] == 1 else 0.5 * (y_hl[0] + y_hl[1])
-        y_22k = librosa.resample(y_mono_hl_48.astype(np.float32), orig_sr=48000, target_sr=22050)
-        y_harm_22k, y_perc_22k = librosa.effects.hpss(y_22k)
+    if skip_hpss:
+        perc_to_harm_db = 0.0
+        transient_punch_db = 12.0
+    else:
+        if y_harm_22k is None or y_perc_22k is None:
+            y_mono_hl_48 = y_hl[0] if y_hl.shape[0] == 1 else 0.5 * (y_hl[0] + y_hl[1])
+            y_22k = librosa.resample(y_mono_hl_48.astype(np.float32), orig_sr=48000, target_sr=22050)
+            y_harm_22k, y_perc_22k = librosa.effects.hpss(y_22k)
 
-    e_harm = float(np.mean(np.asarray(y_harm_22k, dtype=np.float64) ** 2)) + 1e-12
-    e_perc = float(np.mean(np.asarray(y_perc_22k, dtype=np.float64) ** 2)) + 1e-12
-    perc_to_harm_db = round(float(10.0 * math.log10(e_perc / e_harm)), 2)
+        e_harm = float(np.mean(np.asarray(y_harm_22k, dtype=np.float64) ** 2)) + 1e-12
+        e_perc = float(np.mean(np.asarray(y_perc_22k, dtype=np.float64) ** 2)) + 1e-12
+        perc_to_harm_db = round(float(10.0 * math.log10(e_perc / e_harm)), 2)
 
-    perc_abs = np.abs(np.asarray(y_perc_22k, dtype=np.float32))
-    perc_peak = float(np.percentile(perc_abs, 99.5)) + 1e-12
-    perc_rms = math.sqrt(e_perc)
-    transient_punch_db = round(float(np.clip(20.0 * math.log10(perc_peak / perc_rms), 3.0, 26.0)), 1)
+        perc_abs = np.abs(np.asarray(y_perc_22k, dtype=np.float32))
+        perc_peak = float(np.percentile(perc_abs, 99.5)) + 1e-12
+        perc_rms = math.sqrt(e_perc)
+        transient_punch_db = round(float(np.clip(20.0 * math.log10(perc_peak / perc_rms), 3.0, 26.0)), 1)
 
     if center_vocal_focus_db is not None and center_vocal_focus_db < 1.5:
         vocal_pocket_status = "VOCAL_MASKED_BY_SIDES"
@@ -471,6 +476,7 @@ def extract_studio_pro_metering(
     y_harm_22k: np.ndarray | None = None,
     y_perc_22k: np.ndarray | None = None,
     sr_full: int = 48000,
+    include_hpss_and_structure: bool = True,
 ) -> dict[str, Any]:
     """
     Studio-grade physical metering designed to plug directly into backend/main.py's
@@ -491,7 +497,7 @@ def extract_studio_pro_metering(
     # Shared 24kHz decimated highlight for both sub-120Hz phase check & Mid/Side STFT
     y_24k = signal.resample_poly(y_hl, up=1, down=2, axis=-1)
 
-    if y_scan_11k is None:
+    if include_hpss_and_structure and y_scan_11k is None:
         y_mono = y_2ch[0] if y_2ch.shape[0] == 1 else 0.5 * (y_2ch[0] + y_2ch[1])
         y_scan_11k = librosa.resample(y_mono, orig_sr=48000, target_sr=11025)
 
@@ -504,8 +510,13 @@ def extract_studio_pro_metering(
         is_mono=bool(stereo_phase["is_mono_source"]),
         y_harm_22k=y_harm_22k,
         y_perc_22k=y_perc_22k,
+        skip_hpss=not include_hpss_and_structure,
     )
-    structure_analysis = _compute_structure_analysis(y_scan_11k, total_duration)
+    structure_analysis = (
+        _compute_structure_analysis(y_scan_11k, total_duration)
+        if include_hpss_and_structure and y_scan_11k is not None
+        else None
+    )
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     return {

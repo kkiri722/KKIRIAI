@@ -798,6 +798,7 @@ export default function SingleAnalyzer({
             file,
             highlightOffset: data.highlight_offset ?? null,
             fileName: data.file_name || file.name,
+            masterPreviewId: data.master_preview_id || '',
           });
         }
         const pinnedId = pinnedCompareIdRef.current;
@@ -2576,7 +2577,12 @@ export default function SingleAnalyzer({
                             onClick={() =>
                               onOpenMasterWithTrack(
                                 file instanceof File
-                                  ? { file, highlightOffset: result?.highlight_offset ?? null, fileName: result?.file_name || file.name }
+                                  ? {
+                                      file,
+                                      highlightOffset: result?.highlight_offset ?? null,
+                                      fileName: result?.file_name || file.name,
+                                      masterPreviewId: result?.master_preview_id || '',
+                                    }
                                   : null
                               )
                             }
@@ -2770,7 +2776,12 @@ export default function SingleAnalyzer({
                           onClick={() =>
                             onOpenMasterWithTrack(
                               file instanceof File
-                                ? { file, highlightOffset: result?.highlight_offset ?? null, fileName: result?.file_name || file.name }
+                                ? {
+                                    file,
+                                    highlightOffset: result?.highlight_offset ?? null,
+                                    fileName: result?.file_name || file.name,
+                                    masterPreviewId: result?.master_preview_id || '',
+                                  }
                                 : null
                             )
                           }

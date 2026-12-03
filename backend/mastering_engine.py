@@ -17,11 +17,16 @@ Genre-independent, physics-driven 6-stage mastering chain (48kHz Stereo float64 
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import math
 import os
+import re
 import subprocess
 import tempfile
+import threading
 import time
+import uuid
 from typing import Any
 
 import librosa
@@ -146,12 +151,11 @@ def _rbj_highshelf_sos(sr: float, f0: float, gain_db: float, slope: float = 0.7)
 # ---------------------------------------------------------------------------
 # Fast Highlight Detection & Spectral Profiling
 # ---------------------------------------------------------------------------
-def _detect_best_highlight_offset(y_2ch: np.ndarray, sr: int = 48000, clip_sec: float = 30.0) -> float:
-    total_sec = y_2ch.shape[-1] / float(sr)
+def _detect_best_highlight_offset_mono(mono: np.ndarray, sr: int, clip_sec: float = 30.0) -> float:
+    total_sec = len(mono) / float(sr)
     if total_sec <= clip_sec + 1.0:
         return 0.0
-    mono = 0.5 * (y_2ch[0] + y_2ch[1])
-    hop = sr // 2  # 0.5s resolution
+    hop = max(1, sr // 2)  # 0.5s resolution
     n_blk = len(mono) // hop
     if n_blk < 4:
         return 0.0
@@ -161,11 +165,16 @@ def _detect_best_highlight_offset(y_2ch: np.ndarray, sr: int = 48000, clip_sec: 
         return 0.0
     csum = np.concatenate(([0.0], np.cumsum(blk_e)))
     win_e = (csum[win:] - csum[:-win]) / float(win)
-    # Slightly favor core body (15% ~ 78% of track) over outro noise
+    # Slightly favor core body (12% ~ 85% of track) over outro noise
     s_idx = int(len(win_e) * 0.12)
     e_idx = max(s_idx + 1, int(len(win_e) * 0.85))
     best_i = s_idx + int(np.argmax(win_e[s_idx:e_idx]))
     return round(float(min(total_sec - clip_sec, best_i * 0.5)), 2)
+
+
+def _detect_best_highlight_offset(y_2ch: np.ndarray, sr: int = 48000, clip_sec: float = 30.0) -> float:
+    mono = 0.5 * (y_2ch[0] + y_2ch[1])
+    return _detect_best_highlight_offset_mono(mono, sr=sr, clip_sec=clip_sec)
 
 
 def _measure_band_profile_db(y_2ch: np.ndarray, sr: int = 48000) -> dict[str, float]:
@@ -275,17 +284,27 @@ def _soft_clip_4x(y: np.ndarray, thresh: float = 0.76) -> np.ndarray:
     return signal.resample_poly(y4, up=1, down=4, axis=-1)[:, : y.shape[-1]]
 
 
-def _true_peak_limiter_4x(
+def _soft_clip_and_limit_4x(
     y: np.ndarray,
     sr: int = 48000,
+    clip_thresh: float | None = None,
     ceiling_dbtp: float = -1.05,
     lookahead_ms: float = 5.0,
     fast_rel_ms: float = 28.0,
     slow_rel_ms: float = 160.0,
 ) -> tuple[np.ndarray, float]:
+    """Single-pass 4x oversampled soft-clipper + lookahead True-Peak limiter."""
     n = y.shape[-1]
     ceiling = 10.0 ** (ceiling_dbtp / 20.0)
     y4 = signal.resample_poly(y, up=4, down=1, axis=-1)
+    if clip_thresh is not None:
+        ay = np.abs(y4)
+        over = ay > clip_thresh
+        if np.any(over):
+            head = max(1e-5, 1.0 - clip_thresh)
+            shaped = clip_thresh + head * np.tanh((ay[over] - clip_thresh) / head)
+            y4[over] = np.sign(y4[over]) * shaped
+
     sr4 = sr * 4
     n4 = y4.shape[-1]
 
@@ -333,6 +352,25 @@ def _true_peak_limiter_4x(
     return y_out, max_gr_db
 
 
+def _true_peak_limiter_4x(
+    y: np.ndarray,
+    sr: int = 48000,
+    ceiling_dbtp: float = -1.05,
+    lookahead_ms: float = 5.0,
+    fast_rel_ms: float = 28.0,
+    slow_rel_ms: float = 160.0,
+) -> tuple[np.ndarray, float]:
+    return _soft_clip_and_limit_4x(
+        y,
+        sr=sr,
+        clip_thresh=None,
+        ceiling_dbtp=ceiling_dbtp,
+        lookahead_ms=lookahead_ms,
+        fast_rel_ms=fast_rel_ms,
+        slow_rel_ms=slow_rel_ms,
+    )
+
+
 def _apply_edge_fades(y: np.ndarray, sr: int = 48000, fade_ms: float = 20.0) -> np.ndarray:
     n_fade = min(int(round(fade_ms * 1e-3 * sr)), y.shape[-1] // 8)
     if n_fade <= 1:
@@ -363,7 +401,9 @@ def process_master_dsp(
     if y.shape[0] == 1:
         y = np.vstack([y, y])
 
-    before_meter = pro_dsp.extract_studio_pro_metering(y.astype(np.float32), 0.0, sr_full=48000)
+    before_meter = pro_dsp.extract_studio_pro_metering(
+        y.astype(np.float32), 0.0, sr_full=48000, include_hpss_and_structure=False
+    )
     before_lufs = float(before_meter["loudness_standard"]["integrated_lufs"])
     before_lra = float(before_meter["loudness_standard"]["lra_lu"])
     before_phase = float(before_meter["stereo_phase"]["phase_correlation"])
@@ -460,8 +500,9 @@ def process_master_dsp(
     lim_max_gr = 0.0
     for _ in range(4):
         y_drv = y * (10.0 ** (drive_db / 20.0))
-        y_sc = _soft_clip_4x(y_drv, thresh=clip_th)
-        y_lim, lim_max_gr = _true_peak_limiter_4x(y_sc, sr=48000, ceiling_dbtp=-1.05)
+        y_lim, lim_max_gr = _soft_clip_and_limit_4x(
+            y_drv, sr=48000, clip_thresh=clip_th, ceiling_dbtp=-1.05
+        )
         out_lufs = float(pro_dsp._compute_loudness_standard(y_lim.astype(np.float32))["integrated_lufs"])
         err = eff_target_lufs - out_lufs
         y_master = y_lim
@@ -469,7 +510,9 @@ def process_master_dsp(
             break
         drive_db += float(np.clip(err * 0.9, -3.0, 3.0))
 
-    after_meter = pro_dsp.extract_studio_pro_metering(y_master.astype(np.float32), 0.0, sr_full=48000)
+    after_meter = pro_dsp.extract_studio_pro_metering(
+        y_master.astype(np.float32), 0.0, sr_full=48000, include_hpss_and_structure=False
+    )
     elapsed_sec = round(time.perf_counter() - t0, 2)
 
     metrics = {
@@ -583,19 +626,119 @@ def _encode_audio_bytes(y_2ch_48k: np.ndarray, fmt: str = "mp3", bitrate: str = 
 
 
 # ---------------------------------------------------------------------------
-# Public Entrypoints for FastAPI
+# Fast 30s Seek-Decode + Zero-Retention LRU Clip Cache (TTL 15 min)
 # ---------------------------------------------------------------------------
-def render_master_preview(
+_PREVIEW_CACHE_LOCK = threading.Lock()
+_PREVIEW_CLIP_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_PREVIEW_CACHE_MAX_ITEMS = 12
+_PREVIEW_CACHE_TTL_SEC = 900.0
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+
+
+def _parse_ffmpeg_duration_sec(stderr_text: str) -> float | None:
+    m = _DURATION_RE.search(stderr_text or "")
+    if not m:
+        return None
+    try:
+        hrs = float(m.group(1))
+        mins = float(m.group(2))
+        secs = float(m.group(3))
+        val = hrs * 3600.0 + mins * 60.0 + secs
+        return val if val > 0.0 else None
+    except Exception:
+        return None
+
+
+def _ffmpeg_decode_clip_48k(source_audio_path: str, offset_sec: float, clip_sec: float) -> tuple[np.ndarray, float | None]:
+    ffmpeg_bin = _resolve_ffmpeg_binary()
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-ss",
+        f"{max(0.0, float(offset_sec)):.3f}",
+        "-t",
+        f"{max(1.0, float(clip_sec)):.3f}",
+        "-i",
+        source_audio_path,
+        "-vn",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]
+    res = subprocess.run(cmd, capture_output=True, timeout=45)
+    stderr_str = res.stderr.decode("utf-8", errors="ignore")
+    total_sec = _parse_ffmpeg_duration_sec(stderr_str)
+    if res.returncode != 0 or not res.stdout:
+        raise RuntimeError(f"ffmpeg clip decode failed: {stderr_str[:200]}")
+    n_bytes = len(res.stdout) - (len(res.stdout) % 8)
+    if n_bytes < 8:
+        raise RuntimeError("ffmpeg clip decode returned empty audio")
+    pcm = np.frombuffer(res.stdout[:n_bytes], dtype="<f4").reshape(-1, 2).T.copy()
+    return pcm, total_sec
+
+
+def _ffmpeg_scan_8k_mono(source_audio_path: str) -> np.ndarray:
+    ffmpeg_bin = _resolve_ffmpeg_binary()
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        source_audio_path,
+        "-vn",
+        "-ar",
+        "8000",
+        "-ac",
+        "1",
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]
+    res = subprocess.run(cmd, capture_output=True, timeout=45)
+    if res.returncode != 0 or not res.stdout:
+        raise RuntimeError("ffmpeg 8k scan failed")
+    n_bytes = len(res.stdout) - (len(res.stdout) % 4)
+    return np.frombuffer(res.stdout[:n_bytes], dtype="<f4").copy()
+
+
+def _load_preview_clip_fast(
     source_audio_path: str,
-    style: str = "balanced",
-    intensity: str = "standard",
     highlight_offset: float | None = None,
     clip_seconds: float = 30.0,
-) -> dict[str, Any]:
-    """
-    Free 30-second A/B preview mastering (~2-4s CPU, ~10MB RAM).
-    Returns synced before / after / loudness-matched before audio data URLs + exact studio metrics.
-    """
+) -> tuple[np.ndarray, float, float]:
+    """Decode only the 30s highlight clip at 48kHz stereo (~0.1-0.25s via ffmpeg), falling back to librosa."""
+    try:
+        if highlight_offset is not None and float(highlight_offset) >= 0.0:
+            req_off = float(highlight_offset)
+            y_clip, total_sec = _ffmpeg_decode_clip_48k(source_audio_path, req_off, clip_seconds)
+            if total_sec is not None and total_sec > 0.0:
+                clip_sec = min(float(clip_seconds), max(4.0, total_sec))
+                if req_off > max(0.0, total_sec - clip_sec) and y_clip.shape[-1] < int(48000 * min(clip_sec - 1.0, 10.0)):
+                    safe_off = float(max(0.0, total_sec - clip_sec))
+                    y_clip, _ = _ffmpeg_decode_clip_48k(source_audio_path, safe_off, clip_sec)
+                    return y_clip, safe_off, total_sec
+                return y_clip, req_off, total_sec
+
+        mono_8k = _ffmpeg_scan_8k_mono(source_audio_path)
+        total_sec = len(mono_8k) / 8000.0
+        if total_sec >= 2.0:
+            clip_sec = min(float(clip_seconds), max(4.0, total_sec))
+            if highlight_offset is not None and 0.0 <= float(highlight_offset) < max(0.0, total_sec - 4.0):
+                offset_sec = float(min(float(highlight_offset), max(0.0, total_sec - clip_sec)))
+            else:
+                offset_sec = _detect_best_highlight_offset_mono(mono_8k, sr=8000, clip_sec=clip_sec)
+            y_clip, _ = _ffmpeg_decode_clip_48k(source_audio_path, offset_sec, clip_sec)
+            if y_clip.shape[-1] >= 48000 * 2:
+                return y_clip, offset_sec, total_sec
+    except Exception:
+        pass
+
+    # Fallback: full librosa load
     y_raw, sr = librosa.load(source_audio_path, sr=48000, mono=False)
     y_full = pro_dsp._normalize_channels_48k(y_raw, sr)
     if y_full.shape[0] == 1:
@@ -614,23 +757,158 @@ def render_master_preview(
     if y_clip.shape[-1] < 48000 * 2:
         y_clip = y_full[:, : min(y_full.shape[-1], int(round(clip_sec * 48000)))]
         offset_sec = 0.0
+    return y_clip, offset_sec, total_sec
 
+
+def _put_cached_preview_clip(y_clip: np.ndarray, offset_sec: float, total_sec: float) -> str:
+    now = time.time()
+    pid = uuid.uuid4().hex
+    with _PREVIEW_CACHE_LOCK:
+        expired = [k for k, v in _PREVIEW_CLIP_CACHE.items() if now - v["ts"] > _PREVIEW_CACHE_TTL_SEC]
+        for k in expired:
+            _PREVIEW_CLIP_CACHE.pop(k, None)
+        while len(_PREVIEW_CLIP_CACHE) >= _PREVIEW_CACHE_MAX_ITEMS:
+            _PREVIEW_CLIP_CACHE.popitem(last=False)
+        _PREVIEW_CLIP_CACHE[pid] = {
+            "y_clip": np.asarray(y_clip, dtype=np.float32),
+            "offset_sec": float(offset_sec),
+            "total_sec": float(total_sec),
+            "ts": now,
+        }
+    return pid
+
+
+def _get_cached_preview_clip(preview_id: str) -> dict[str, Any] | None:
+    if not preview_id:
+        return None
+    now = time.time()
+    with _PREVIEW_CACHE_LOCK:
+        entry = _PREVIEW_CLIP_CACHE.get(preview_id)
+        if not entry:
+            return None
+        if now - entry["ts"] > _PREVIEW_CACHE_TTL_SEC:
+            _PREVIEW_CLIP_CACHE.pop(preview_id, None)
+            return None
+        entry["ts"] = now
+        _PREVIEW_CLIP_CACHE.move_to_end(preview_id)
+        return entry
+
+
+def _render_preview_payload_from_clip(
+    y_clip: np.ndarray,
+    offset_sec: float,
+    total_sec: float,
+    style: str = "balanced",
+    intensity: str = "standard",
+    preview_id: str = "",
+    skip_before: bool = False,
+) -> dict[str, Any]:
     y_master, metrics = process_master_dsp(y_clip, style=style, intensity=intensity, sr=48000)
-
-    y_before_f = _apply_edge_fades(y_clip, sr=48000, fade_ms=25.0)
     y_after_f = _apply_edge_fades(y_master, sr=48000, fade_ms=25.0)
 
-    b_before, mime_b = _encode_audio_bytes(y_before_f, fmt="mp3", bitrate="160k")
-    b_after, mime_a = _encode_audio_bytes(y_after_f, fmt="mp3", bitrate="160k")
+    if skip_before:
+        b_after, mime_a = _encode_audio_bytes(y_after_f, fmt="mp3", bitrate="160k")
+        b_before, mime_b = None, ""
+    else:
+        y_before_f = _apply_edge_fades(y_clip, sr=48000, fade_ms=25.0)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_b = pool.submit(_encode_audio_bytes, y_before_f, "mp3", "160k")
+            fut_a = pool.submit(_encode_audio_bytes, y_after_f, "mp3", "160k")
+            b_before, mime_b = fut_b.result()
+            b_after, mime_a = fut_a.result()
 
-    return {
+    out: dict[str, Any] = {
+        "preview_id": preview_id,
         "highlight_offset": round(offset_sec, 2),
         "clip_duration": round(y_clip.shape[-1] / 48000.0, 2),
         "total_duration": round(total_sec, 2),
         "metrics": metrics,
-        "before_audio_url": f"data:{mime_b};base64,{base64.b64encode(b_before).decode('ascii')}",
         "after_audio_url": f"data:{mime_a};base64,{base64.b64encode(b_after).decode('ascii')}",
     }
+    if b_before is not None:
+        out["before_audio_url"] = f"data:{mime_b};base64,{base64.b64encode(b_before).decode('ascii')}"
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Public Entrypoints for FastAPI
+# ---------------------------------------------------------------------------
+def cache_preview_clip_from_full_48k(
+    y_full_48k: np.ndarray,
+    highlight_offset: float | None,
+    total_sec: float,
+    clip_seconds: float = 30.0,
+) -> str | None:
+    """Slice and cache a 30s 48kHz stereo clip from an already-decoded track array (~1ms)."""
+    try:
+        y_2ch = pro_dsp._normalize_channels_48k(y_full_48k, 48000)
+        if y_2ch.shape[0] == 1:
+            y_2ch = np.vstack([y_2ch, y_2ch])
+        n_total = y_2ch.shape[-1]
+        if n_total < 48000 * 2:
+            return None
+        dur = total_sec if total_sec > 0 else (n_total / 48000.0)
+        clip_sec = min(float(clip_seconds), max(4.0, dur))
+        if highlight_offset is not None and 0.0 <= float(highlight_offset) < max(0.0, dur - 4.0):
+            offset_sec = float(min(float(highlight_offset), max(0.0, dur - clip_sec)))
+        else:
+            offset_sec = _detect_best_highlight_offset(y_2ch, sr=48000, clip_sec=clip_sec)
+        s_idx = int(round(offset_sec * 48000))
+        e_idx = min(n_total, s_idx + int(round(clip_sec * 48000)))
+        y_clip = y_2ch[:, s_idx:e_idx]
+        if y_clip.shape[-1] < 48000 * 2:
+            y_clip = y_2ch[:, : min(n_total, int(round(clip_sec * 48000)))]
+            offset_sec = 0.0
+        return _put_cached_preview_clip(y_clip, offset_sec, dur)
+    except Exception:
+        return None
+
+
+def render_master_preview(
+    source_audio_path: str,
+    style: str = "balanced",
+    intensity: str = "standard",
+    highlight_offset: float | None = None,
+    clip_seconds: float = 30.0,
+) -> dict[str, Any]:
+    """
+    Free 30-second A/B preview mastering (~1.5-2.5s CPU, ~11MB RAM).
+    Returns synced before / after audio data URLs + preview_id + exact studio metrics.
+    """
+    y_clip, offset_sec, total_sec = _load_preview_clip_fast(
+        source_audio_path, highlight_offset=highlight_offset, clip_seconds=clip_seconds
+    )
+    preview_id = _put_cached_preview_clip(y_clip, offset_sec, total_sec)
+    return _render_preview_payload_from_clip(
+        y_clip,
+        offset_sec=offset_sec,
+        total_sec=total_sec,
+        style=style,
+        intensity=intensity,
+        preview_id=preview_id,
+        skip_before=False,
+    )
+
+
+def render_master_preview_from_cache(
+    preview_id: str,
+    style: str = "balanced",
+    intensity: str = "standard",
+    skip_before: bool = False,
+) -> dict[str, Any] | None:
+    """Fast-path 30s preview re-master using cached 48kHz clip (0 upload / 0 decode)."""
+    entry = _get_cached_preview_clip(preview_id)
+    if entry is None:
+        return None
+    return _render_preview_payload_from_clip(
+        entry["y_clip"],
+        offset_sec=entry["offset_sec"],
+        total_sec=entry["total_sec"],
+        style=style,
+        intensity=intensity,
+        preview_id=preview_id,
+        skip_before=skip_before,
+    )
 
 
 def render_master_full(

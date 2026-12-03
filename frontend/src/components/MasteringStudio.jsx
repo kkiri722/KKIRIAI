@@ -91,6 +91,7 @@ export default function MasteringStudio({
   incomingTrack = null,
   prewarmedMaster = null,
   onConsumeIncomingTrack = null,
+  onCancelPrewarm = null,
   onOpenAuth = null,
   onSyncShellTokens = null,
   onOpenShop = null,
@@ -170,6 +171,25 @@ export default function MasteringStudio({
   const appliedPrewarmKeyRef = useRef('');
   const manualOverrideRef = useRef(false);
   const lastSeenPrewarmKeyRef = useRef('');
+  const previewClipCacheRef = useRef({ file: null, previewId: '', beforeAudioUrl: '' });
+  const previewResultMapRef = useRef(new Map());
+
+  const seedPreviewCaches = useCallback((targetFile, data) => {
+    if (!(targetFile instanceof File) || !data) return;
+    if (previewClipCacheRef.current.file !== targetFile) {
+      previewResultMapRef.current.clear();
+    }
+    const nextBefore = data.before_audio_url || previewClipCacheRef.current.beforeAudioUrl || '';
+    previewClipCacheRef.current = {
+      file: targetFile,
+      previewId: data.preview_id || previewClipCacheRef.current.previewId || '',
+      beforeAudioUrl: nextBefore,
+    };
+    const merged = nextBefore && !data.before_audio_url ? { ...data, before_audio_url: nextBefore } : data;
+    if (merged.style && merged.intensity) {
+      previewResultMapRef.current.set(`${merged.style}::${merged.intensity}`, merged);
+    }
+  }, []);
 
   useEffect(() => {
     abModeRef.current = abMode;
@@ -202,6 +222,28 @@ export default function MasteringStudio({
       if (abortRef.current) {
         abortRef.current.abort();
       }
+      if (onCancelPrewarm) {
+        onCancelPrewarm();
+      }
+
+      if (previewClipCacheRef.current.file !== targetFile) {
+        previewClipCacheRef.current = { file: targetFile, previewId: '', beforeAudioUrl: '' };
+        previewResultMapRef.current.clear();
+      }
+
+      const comboKey = `${targetStyle}::${targetIntensity}`;
+      const localCached = previewResultMapRef.current.get(comboKey);
+      if (localCached) {
+        stopAllAudio();
+        setPreviewError('');
+        setFullError('');
+        setPreviewData(localCached);
+        setAbMode('after');
+        setPlayDur(Number(localCached.clip_duration || 30));
+        setPreviewLoading(false);
+        return;
+      }
+
       const ctrl = new AbortController();
       abortRef.current = ctrl;
 
@@ -210,27 +252,49 @@ export default function MasteringStudio({
       setPreviewError('');
       setFullError('');
 
-      try {
+      const postPreview = async (useCachedId) => {
         const fd = new FormData();
-        fd.append('file', targetFile);
         fd.append('style', targetStyle);
         fd.append('intensity', targetIntensity);
-        if (targetOffset !== null && targetOffset !== undefined && Number.isFinite(Number(targetOffset))) {
-          fd.append('highlight_offset', String(targetOffset));
+        if (useCachedId && previewClipCacheRef.current.previewId) {
+          fd.append('preview_id', previewClipCacheRef.current.previewId);
+          if (previewClipCacheRef.current.beforeAudioUrl) {
+            fd.append('skip_before', '1');
+          }
+        } else {
+          fd.append('file', targetFile);
+          if (targetOffset !== null && targetOffset !== undefined && Number.isFinite(Number(targetOffset))) {
+            fd.append('highlight_offset', String(targetOffset));
+          }
         }
-
-        const res = await fetch(`${API_BASE_URL}/api/master-preview`, {
+        return fetch(`${API_BASE_URL}/api/master-preview`, {
           method: 'POST',
           body: fd,
           signal: ctrl.signal,
         });
+      };
+
+      try {
+        const canUseClipCache = Boolean(
+          previewClipCacheRef.current.file === targetFile && previewClipCacheRef.current.previewId
+        );
+        let res = await postPreview(canUseClipCache);
+        if (canUseClipCache && res.status === 404) {
+          previewClipCacheRef.current.previewId = '';
+          res = await postPreview(false);
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.detail || (isEn ? 'Mastering preview failed.' : '마스터링 미리듣기 생성에 실패했습니다.'));
         }
-        setPreviewData(data);
+        const merged =
+          !data.before_audio_url && previewClipCacheRef.current.beforeAudioUrl
+            ? { ...data, before_audio_url: previewClipCacheRef.current.beforeAudioUrl }
+            : data;
+        seedPreviewCaches(targetFile, merged);
+        setPreviewData(merged);
         setAbMode('after');
-        setPlayDur(Number(data.clip_duration || 30));
+        setPlayDur(Number(merged.clip_duration || 30));
       } catch (err) {
         if (err?.name === 'AbortError') return;
         setPreviewError(err?.message || (isEn ? 'Failed to generate preview.' : '미리듣기 처리 중 오류가 발생했습니다.'));
@@ -240,7 +304,7 @@ export default function MasteringStudio({
         }
       }
     },
-    [isEn, stopAllAudio]
+    [isEn, onCancelPrewarm, seedPreviewCaches, stopAllAudio]
   );
 
   // Handoff from SingleAnalyzer ("✨ 이 곡 바로 마스터링 들어보기")
@@ -248,6 +312,17 @@ export default function MasteringStudio({
     if (!incomingTrack?.file) return;
     const f = incomingTrack.file;
     const hl = incomingTrack.highlightOffset ?? null;
+    const incomingPid = incomingTrack.masterPreviewId || (prewarmedMaster?.file === f ? prewarmedMaster.masterPreviewId : '') || '';
+    if (incomingPid) {
+      if (previewClipCacheRef.current.file !== f) {
+        previewResultMapRef.current.clear();
+      }
+      previewClipCacheRef.current = {
+        file: f,
+        previewId: incomingPid,
+        beforeAudioUrl: previewClipCacheRef.current.file === f ? previewClipCacheRef.current.beforeAudioUrl : '',
+      };
+    }
     manualOverrideRef.current = false;
     setFile(f);
     setHighlightOffset(hl);
@@ -260,6 +335,7 @@ export default function MasteringStudio({
       setIntensity(prewarmedMaster.intensity || 'standard');
       setPreviewError('');
       setFullError('');
+      seedPreviewCaches(f, prewarmedMaster.previewData);
       setPreviewData(prewarmedMaster.previewData);
       setAbMode('after');
       setPlayDur(Number(prewarmedMaster.previewData.clip_duration || 30));
@@ -303,6 +379,7 @@ export default function MasteringStudio({
       setLastDownload(null);
       setPreviewError('');
       setFullError('');
+      seedPreviewCaches(prewarmedMaster.file, prewarmedMaster.previewData);
       setPreviewData(prewarmedMaster.previewData);
       setAbMode('after');
       setPlayDur(Number(prewarmedMaster.previewData.clip_duration || 30));
@@ -352,6 +429,7 @@ export default function MasteringStudio({
 
   const handleSelectStyle = (nextStyle) => {
     if (nextStyle === style) return;
+    manualOverrideRef.current = true;
     if (prewarmedMaster?.fileKey) {
       appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
     }
@@ -364,6 +442,7 @@ export default function MasteringStudio({
 
   const handleSelectIntensity = (nextInten) => {
     if (nextInten === intensity) return;
+    manualOverrideRef.current = true;
     if (prewarmedMaster?.fileKey) {
       appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
     }
