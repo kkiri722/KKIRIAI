@@ -265,7 +265,7 @@ export default function SingleAnalyzer({
   const [compareTargetId, setCompareTargetId] = useState('auto');
 
   const [genre, setGenre] = useState('auto');
-  const [explicit, setExplicit] = useState(0);
+  const explicit = 0;
   const [loading, setLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState(0);
   const [showSlowNotice, setShowSlowNotice] = useState(false);
@@ -1562,12 +1562,12 @@ export default function SingleAnalyzer({
 
           <div className="lounge-header">
             <h2 className="lounge-title">
-              {isEn ? 'Drop your track into the studio' : '분석할 음원을 스튜디오에 올려주세요'}
+              {isEn ? 'Upload a track to analyze' : '분석할 음원을 올려주세요'}
             </h2>
             <p className="lounge-subtitle">
               {isEn
-                ? 'KKIRI delivers chart hit potential scores and custom mixing prescriptions.'
-                : 'KKIRI가 정밀 분석으로 차트 경쟁력과 사운드 처방전을 짚어드려요.'}
+                ? 'Get instant chart potential scores and mixing prescriptions.'
+                : '차트 경쟁력과 믹싱 처방을 바로 분석합니다.'}
             </p>
           </div>
 
@@ -1690,65 +1690,45 @@ export default function SingleAnalyzer({
             )}
           </div>
 
-          {/* 장르(AI 자동 감지 기본) & 성인 등급 2열 */}
-          <div className="form-2col-row">
-            <div>
-              <label className="control-label">
-                {isEn ? 'Target Release Genre' : '타겟 발매 장르'}
-              </label>
-              <select
-                className="custom-select"
-                value={genre}
-                onChange={(e) => setGenre(e.target.value)}
-              >
-                {activeGenres.map((g) => (
-                  <option key={g.value} value={g.value}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="control-label">
-                {isEn ? 'Explicit Lyrics' : '성인 등급 (Explicit)'}
-              </label>
-              <div
-                className="explicit-toggle"
-                onClick={() => setExplicit(explicit === 1 ? 0 : 1)}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span className="e-badge">E</span>
-                  <span style={{ fontSize: '12.5px' }}>
-                    {isEn ? 'Explicit Content' : '성인 가사 포함'}
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={explicit === 1}
-                  readOnly
-                  style={{ accentColor: '#1ed760', width: '16px', height: '16px' }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Zero-Retention 보안 안내 바 */}
-          <div className="genre-spec-caption">
-            <strong style={{ color: '#1ed760' }}>
-              {isEn ? '🔒 Zero-Retention Security' : '🔒 Zero-Retention 보안'}
-            </strong>
-            <span>·</span>
-            <span>
-              {isEn
-                ? 'Deleted right after analysis · Never used for AI training'
-                : '분석 직후 음원 즉시 파기 · AI 학습 미사용'}
-            </span>
+          {/* 타겟 발매 장르 (AI 자동 감지 기본) */}
+          <div style={{ marginBottom: '12px' }}>
+            <label className="control-label">
+              {isEn ? 'Target Release Genre' : '타겟 발매 장르'}
+            </label>
+            <select
+              className="custom-select"
+              value={genre}
+              onChange={(e) => setGenre(e.target.value)}
+            >
+              {activeGenres.map((g) => (
+                <option key={g.value} value={g.value}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <button className="analyze-btn" onClick={handleAnalyze}>
-            {isEn ? 'Run Dual-Brain AI Analysis' : '듀얼 브레인 AI 포텐셜 분석 시작'}
+            {isEn ? 'Start Track Analysis' : '곡 정밀 분석 시작'}
           </button>
+
+          <div
+            style={{
+              marginTop: '8px',
+              fontSize: '11.5px',
+              color: '#71717a',
+              textAlign: 'center',
+              lineHeight: 1.45,
+            }}
+          >
+            <span style={{ color: '#4ade80', fontWeight: 700 }}>
+              {isEn ? '🔒 Zero-Retention' : '🔒 Zero-Retention'}
+            </span>
+            {' · '}
+            {isEn
+              ? 'Deleted right after analysis · Never used for AI training'
+              : '분석 직후 음원 즉시 파기 · AI 학습 미사용'}
+          </div>
 
           {/* 최근 분석 아카이브 (최신 5곡 + 마이페이지 전체 관리 바로가기) */}
           {history.length > 0 && (
@@ -2503,13 +2483,15 @@ export default function SingleAnalyzer({
                                   );
                                 })()
                               ) : !user ? (
-                                isEn
-                                  ? 'Sign In & Unlock (🐚 3)'
-                                  : '로그인하고 처방 열기 (🐚 3개)'
-                              ) : isEn ? (
-                                `Open Prescriptions (🐚 ${DEEP_COACH_SHELL_COST})`
+                                <>
+                                  <span>{isEn ? 'Sign In & Open Deep Coach' : '로그인하고 Deep Coach 열기'}</span>
+                                  <span className="btn-shell-badge">🐚 {DEEP_COACH_SHELL_COST}</span>
+                                </>
                               ) : (
-                                `정밀 처방 열기 (🐚 ${DEEP_COACH_SHELL_COST}개)`
+                                <>
+                                  <span>{isEn ? 'Open Deep Coach' : 'Deep Coach 열기'}</span>
+                                  <span className="btn-shell-badge">🐚 {DEEP_COACH_SHELL_COST}</span>
+                                </>
                               )}
                             </button>
                             {!(file instanceof File) && user && (

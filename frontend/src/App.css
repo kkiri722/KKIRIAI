@@ -57,6 +57,7 @@ body {
   align-items: center;
   gap: 10px;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .mascot-thumb {
@@ -74,6 +75,13 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
+  white-space: nowrap;
+}
+
+.brand-subtitle {
+  font-size: 11.5px;
+  color: #a1a1aa;
+  white-space: nowrap;
 }
 
 .pro-active-pill {
@@ -328,6 +336,30 @@ body {
   font-weight: 850;
   cursor: pointer;
   margin-bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.btn-shell-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 850;
+  line-height: 1.25;
+  background: rgba(9, 9, 11, 0.16);
+  border: 1px solid rgba(9, 9, 11, 0.16);
+  color: inherit;
+  flex-shrink: 0;
+}
+
+.btn-shell-badge.muted {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 .analyze-btn:disabled {
   opacity: 0.45;
@@ -4079,6 +4111,10 @@ body {
   font-weight: 900;
   cursor: pointer;
   box-shadow: 0 6px 20px rgba(30, 215, 96, 0.3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 .master-full-cta-btn:disabled {
@@ -4266,5 +4302,37 @@ body {
   }
   .cover-summary-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .studio-header {
+    gap: 8px;
+  }
+  .brand-box {
+    gap: 8px;
+  }
+  .studio-header .kkiri-holo-avatar {
+    width: 42px;
+    height: 42px;
+  }
+  .brand-title {
+    font-size: 16px;
+  }
+  .brand-subtitle {
+    font-size: 10.5px;
+  }
+  .header-right-group {
+    gap: 4px !important;
+  }
+  .header-auth-btn {
+    padding: 5px 9px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .header-logout-btn {
+    padding: 4px 8px;
+    font-size: 10.5px;
+    white-space: nowrap;
   }
 }

@@ -609,7 +609,7 @@ export default function TitleSelector({
 
   const [files, setFiles] = useState([]);
   const [genre, setGenre] = useState('auto');
-  const [explicit, setExplicit] = useState(0);
+  const explicit = 0;
   const [dragActive, setDragActive] = useState(false);
 
   const [analyzing, setAnalyzing] = useState(false);
@@ -1386,13 +1386,13 @@ export default function TitleSelector({
       <div className="lounge-header">
         <h2 className="lounge-title">
           {isEn
-            ? 'Drop candidate tracks to pick your title'
-            : '타이틀 후보곡을 스튜디오에 올려주세요'}
+            ? 'Upload title candidates'
+            : '타이틀 후보곡을 올려주세요'}
         </h2>
         <p className="lounge-subtitle">
           {isEn
-            ? 'Compare 2 to 10 demos at once to find your strongest lead single.'
-            : '2~10곡을 한 번에 비교해 가장 경쟁력 있는 타이틀곡을 선정해 드려요.'}
+            ? 'Compare 2 to 10 demos to find your strongest lead single.'
+            : '2~10곡을 비교해 가장 경쟁력 있는 타이틀곡을 골라드려요.'}
         </p>
       </div>
 
@@ -1529,69 +1529,18 @@ export default function TitleSelector({
         </div>
       )}
 
-      {/* 타겟 장르 & 성인 등급 */}
-      <div className="form-2col-row">
-        <div>
-          <label className="control-label">
-            {isEn ? 'Target Release Genre' : '타겟 발매 장르'}
-          </label>
-          <select className="custom-select" value={genre} onChange={(e) => setGenre(e.target.value)}>
-            {activeGenres.map((g) => (
-              <option key={g.value} value={g.value}>
-                {g.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="control-label">{isEn ? 'Explicit Lyrics' : '성인 등급 (Explicit)'}</label>
-          <div className="explicit-toggle" onClick={() => setExplicit(explicit ? 0 : 1)}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 700 }}>
-              <span className="e-badge">E</span> {isEn ? 'Explicit Content' : '성인 가사 포함'}
-            </span>
-            <input type="checkbox" checked={explicit === 1} readOnly />
-          </div>
-        </div>
-      </div>
-
-      {/* 조개 보유 안내 바 */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '8px',
-          flexWrap: 'wrap',
-          fontSize: '11.5px',
-          padding: '8px 12px',
-          borderRadius: '10px',
-          background: 'rgba(255,255,255,0.04)',
-          border: '1px solid rgba(255,255,255,0.08)',
-          marginBottom: '10px',
-        }}
-      >
-        {user ? (
-          <>
-            <span style={{ color: '#e4e4e7' }}>
-              {isEn ? (
-                <>
-                  🐚 Balance: <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#1ed760' : '#fbbf24' }}>{shellTokens}</strong> / Cost: <strong style={{ color: '#e9d5ff' }}>{ALBUM_SHELL_COST}</strong>
-                </>
-              ) : (
-                <>
-                  🐚 보유 조개 <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#1ed760' : '#fbbf24' }}>{shellTokens}개</strong> / 1회 <strong style={{ color: '#e9d5ff' }}>{ALBUM_SHELL_COST}개</strong> 사용
-                </>
-              )}
-            </span>
-            <span style={{ color: '#a1a1aa', fontSize: '11px' }}>{isEn ? '+1 daily check-in' : '매일 출석 시 +1개'}</span>
-          </>
-        ) : (
-          <span style={{ color: '#fbbf24' }}>
-            {isEn
-              ? `Sign in required · Day 1: +2 Welcome + 1 Daily Check-in = 🐚 ${ALBUM_SHELL_COST} ready`
-              : `로그인 후 이용 가능 · 첫날 웰컴 2개 + 출석 1개 = 🐚 ${ALBUM_SHELL_COST}개 바로 적립`}
-          </span>
-        )}
+      {/* 타겟 발매 장르 */}
+      <div style={{ marginBottom: '12px' }}>
+        <label className="control-label">
+          {isEn ? 'Target Release Genre' : '타겟 발매 장르'}
+        </label>
+        <select className="custom-select" value={genre} onChange={(e) => setGenre(e.target.value)}>
+          {activeGenres.map((g) => (
+            <option key={g.value} value={g.value}>
+              {g.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* 실행 버튼 */}
@@ -1608,18 +1557,55 @@ export default function TitleSelector({
           fontSize: '15px',
           fontWeight: 900,
           cursor: 'pointer',
-          marginBottom: shellError ? '8px' : '14px',
+          marginBottom: '8px',
           boxShadow: (!user || Number(shellTokens) < ALBUM_SHELL_COST) ? 'none' : '0 8px 25px rgba(30, 215, 96, 0.25)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '8px',
         }}
       >
-        {!user
-          ? (isEn ? `Sign In to Screen Album Tracks (🐚 ${ALBUM_SHELL_COST})` : `로그인 후 타이틀곡 AI 비교 심사 시작 (🐚 조개 ${ALBUM_SHELL_COST}개)`)
-          : Number(shellTokens) < ALBUM_SHELL_COST
-            ? (isEn ? `Low 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST}) · Check in daily` : `🐚 조개 부족 (${shellTokens}/${ALBUM_SHELL_COST}개) · 출석으로 모으기`)
-            : (isEn
-                ? `Run AI Title Screening${files.length > 0 ? ` (${files.length} Tracks)` : ''} · 🐚 ${ALBUM_SHELL_COST}`
-                : `후보 ${files.length > 0 ? `${files.length}곡` : ''} 타이틀곡 AI 비교 심사 시작 (🐚 조개 ${ALBUM_SHELL_COST}개)`)}
+        {!user ? (
+          <>
+            <span>{isEn ? 'Sign In & Screen Titles' : '로그인하고 타이틀곡 분석'}</span>
+            <span className="btn-shell-badge muted">🐚 {ALBUM_SHELL_COST}</span>
+          </>
+        ) : Number(shellTokens) < ALBUM_SHELL_COST ? (
+          <>
+            <span>{isEn ? `Low Shells · ${shellTokens} left` : `조개 충전 필요 · 보유 ${shellTokens}`}</span>
+            <span className="btn-shell-badge muted">🐚 {ALBUM_SHELL_COST}</span>
+          </>
+        ) : (
+          <>
+            <span>
+              {isEn
+                ? `Start Title Screening${files.length > 0 ? ` (${files.length})` : ''}`
+                : `${files.length > 0 ? `${files.length}곡 ` : ''}타이틀곡 분석 시작`}
+            </span>
+            <span className="btn-shell-badge">🐚 {ALBUM_SHELL_COST}</span>
+          </>
+        )}
       </button>
+
+      <div style={{ fontSize: '11.5px', color: '#71717a', textAlign: 'center', marginBottom: shellError ? '8px' : '12px', lineHeight: 1.45 }}>
+        {user ? (
+          isEn ? (
+            <>
+              🐚 Balance: <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#4ade80' : '#fbbf24' }}>{shellTokens}</strong> · Cost <strong style={{ color: '#c4b5fd' }}>{ALBUM_SHELL_COST}</strong> (+1 daily check-in)
+            </>
+          ) : (
+            <>
+              🐚 보유 조개 <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#4ade80' : '#fbbf24' }}>{shellTokens}개</strong> · 1회 <strong style={{ color: '#c4b5fd' }}>{ALBUM_SHELL_COST}개</strong> 사용 (매일 출석 시 +1개)
+            </>
+          )
+        ) : (
+          <span style={{ color: '#a1a1aa' }}>
+            {isEn
+              ? `Sign in required · Day 1: +2 Welcome + 1 Daily Check-in = 🐚 ${ALBUM_SHELL_COST} free`
+              : `로그인 후 이용 가능 · 첫날 웰컴 2개 + 출석 1개 = 🐚 ${ALBUM_SHELL_COST}개 적립`}
+          </span>
+        )}
+      </div>
       {shellError && (
         <div style={{ fontSize: '12px', color: '#f87171', marginBottom: '12px' }}>
           {shellError}
@@ -1649,8 +1635,8 @@ export default function TitleSelector({
           }}
         >
           {isEn
-            ? 'Preview Title Picker Report with 5-Track Mini-Album Sample'
-            : '5곡 미니앨범 샘플로 타이틀곡 선정 리포트 바로 체험하기'}
+            ? 'Try 5-Track Sample Album'
+            : '5곡 샘플로 바로 체험하기'}
         </button>
       </div>
 

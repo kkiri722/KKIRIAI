@@ -561,7 +561,7 @@ export default function RhymeChecker({ lang = 'ko' }) {
           <div className="lounge-header" style={{ textAlign: 'left', marginBottom: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <h2 className="lounge-title" style={{ margin: 0 }}>
-                {isEn ? 'Drop your demo lyrics into the studio' : '데모 가사를 스튜디오에 넣어주세요'}
+                {isEn ? 'Enter your demo lyrics' : '데모 가사를 입력해 주세요'}
               </h2>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 {result && (
@@ -845,8 +845,8 @@ export default function RhymeChecker({ lang = 'ko' }) {
             style={{ marginTop: '14px', marginBottom: 0 }}
           >
             {loading
-              ? (isEn ? 'Finding Rhyme Flow & Word Ideas...' : '데모 가사 운율 & 추천 단어 찾는 중...')
-              : (isEn ? 'Get Rhyme Upgrades & Word Ideas' : '더 찰진 라임 & 추천 단어 받기')}
+              ? (isEn ? 'Analyzing Rhymes...' : '라임 분석 중...')
+              : (isEn ? 'Get Rhyme & Word Ideas' : '라임 · 단어 추천받기')}
           </button>
 
           {error && (
