@@ -5,13 +5,13 @@ import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '.
 import ShellConfirmModal from './ShellConfirmModal';
 import { localizeVocalMatchEn, localizeFeedbackItemEn } from '../utils/localizeCoachingEn';
 
-const ALBUM_SHELL_COST = 3;
+const ALBUM_SHELL_COST = 5;
 
 const FUN_LOADING_MESSAGES = [
   'KKIRI가 앨범 타이틀을 신중하게 선정하고 있습니다...',
   '이번 앨범의 대박곡을 고르고 있습니다...',
   'KKIRI가 헤드폰을 고쳐 쓰고 후렴구 킬링파트를 찾는 중...',
-  '최신 차트 데이터와 흥행 공식을 대조하고 있습니다...',
+  '대규모 차트 데이터와 흥행 공식을 대조하고 있습니다...',
   '릴스·틱톡에서 터질 15초 숏폼 구간을 탐색하고 있습니다...',
   '보컬 존재감과 베이스 타격감이 가장 좋은 곡을 가려내는 중...',
   '과연 이번 앨범의 1위 메인 타이틀은 어느 곡이 차지할까요?',
@@ -21,7 +21,7 @@ const FUN_LOADING_MESSAGES_EN = [
   'KKIRI AI Sound Producer is screening candidates for your lead single...',
   'Weighing commercial hit potential across every demo...',
   'Checking chorus lift and 15-second viral hooks...',
-  'Benchmarking audio specs against commercial chart trends...',
+  'Benchmarking audio specs against chart hit data...',
   'Scanning groove & short-form replay magnetism...',
   'Auditioning vocal presence and low-end punch...',
   'Crowning the #1 focus track for your release...',
@@ -32,25 +32,25 @@ const STRATEGY_MODES = [
     id: 'balanced',
     label: '종합 밸런스적 관점 추천',
     badge: '대중성 · 바이럴 · 음질 균형 정석 픽',
-    desc: '장르 히트 점수(42%) + 글로벌 경쟁력(23%) + 15초 바이럴 훅(20%) + 딥러닝 음질(15%)을 균형 있게 합산해 실패 확률이 가장 낮은 정석 타이틀곡을 선정합니다.',
+    desc: '장르 히트 점수, 글로벌 경쟁력, 숏폼 바이럴 훅, 딥러닝 음질을 균형 있게 합산해 실패 확률이 가장 낮은 정석 타이틀곡을 선정합니다.',
   },
   {
     id: 'viral',
     label: '숏폼 바이럴 관점 추천',
     badge: '릴스 · 틱톡 · 쇼츠 챌린지 타율 우선',
-    desc: '15초 바이럴 훅 점수(40%) + 리듬 그루브(30%) + 후렴구 에너지 폭발력(15%)에 가중치를 집중해 숏폼 챌린지와 알고리즘 유입에 가장 유리한 곡을 뽑습니다.',
+    desc: '숏폼 킬링파트 훅과 리듬 그루브, 후렴구 에너지 폭발력에 가중치를 집중해 릴스·틱톡 알고리즘 유입에 가장 유리한 곡을 뽑습니다.',
   },
   {
     id: 'global',
     label: '글로벌 차트 관점 추천',
     badge: '스포티파이 · 해외 스트리밍 시장 타겟',
-    desc: '글로벌 팝 기준 경쟁력(50%) + 딥러닝 사운드 질감(25%) + 최신 트렌드 부합도(15%)를 중심으로 해외 스트리밍 시장에서 통할 타이틀을 선정합니다.',
+    desc: '글로벌 팝 기준 경쟁력과 사운드 질감, 최신 트렌드 부합도를 중심으로 해외 스트리밍 시장에서 통할 타이틀을 선정합니다.',
   },
   {
     id: 'ready',
     label: '사운드 완성도 관점 추천',
     badge: '마스터링 음질 · 즉시 발매 안정성 우선',
-    desc: '청각 딥러닝 음질(38%) + 사운드 닥터 무결점 비중(32%) + 상업 음압 안정성(15%)을 최우선으로 평가해 추가 수정 비용 없이 바로 발매 가능한 곡을 고릅니다.',
+    desc: '오디오 완성도와 사운드 닥터 진단 무결점, 상업 음압 안정성을 최우선으로 평가해 추가 수정 부담 없이 바로 발매 가능한 곡을 고릅니다.',
   },
 ];
 
@@ -59,25 +59,25 @@ const STRATEGY_MODES_EN = [
     id: 'balanced',
     label: 'Balanced Commercial Pick',
     badge: 'Mainstream · Viral · Mix Balance',
-    desc: 'Combines Genre Hit (42%), Global Appeal (23%), 15s Viral Hook (20%), and Audio Quality (15%) for the strongest overall lead single.',
+    desc: 'Balances Genre Hit appeal, Global competitiveness, short-form Viral Hook, and Audio Fidelity for the strongest overall lead single.',
   },
   {
     id: 'viral',
     label: 'Short-Form Viral Pick',
     badge: 'Reels · TikTok · Shorts Priority',
-    desc: 'Focuses on 15s Viral Hook (40%), Groove Pocket (30%), and Chorus Lift (15%) to crown the best short-form challenge track.',
+    desc: 'Focuses on short-form Viral Hook, Groove Pocket, and Chorus Lift to crown the best short-form challenge track.',
   },
   {
     id: 'global',
     label: 'Global Chart Pick',
     badge: 'Spotify & Worldwide Streaming Fit',
-    desc: 'Weights Global Pop Competitiveness (50%), Sonic Texture (25%), and Chart Trend Calibration (15%) for cross-border growth.',
+    desc: 'Prioritizes Global Pop Competitiveness, Sonic Texture, and Chart Trend alignment for cross-border streaming growth.',
   },
   {
     id: 'ready',
     label: 'Release-Ready Mix Pick',
     badge: 'Mastering Polish & Distribution Ready',
-    desc: 'Prioritizes Audio Fidelity (38%), Clean Mix Diagnostics (32%), and Commercial Loudness Stability (15%) for immediate rollout.',
+    desc: 'Prioritizes Audio Fidelity, Clean Mix Diagnostics, and Commercial Loudness Stability for immediate release readiness.',
   },
 ];
 
@@ -368,7 +368,7 @@ function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
     } else if (mode === 'ready') {
       reasons.push({
         tag: '#1 Mastering Readiness',
-        title: `Audio Score ${winner.dlScore} · Sound Doctor ${winner.goodCount}/${winner.totalFb} Checks Passed`,
+        title: `Audio Fidelity ${winner.dlScore} · Sound Doctor ${winner.goodCount}/${winner.totalFb} Checks Passed`,
         desc: `Sits ${Number(dlDiff) >= 0 ? `+${dlDiff}` : dlDiff} pts ahead of the album average with commercial loudness (${winner.loudness}dB), carrying minimal mix revision risk.`,
       });
     } else {
@@ -601,6 +601,7 @@ export default function TitleSelector({
   onConsumeShells,
   onSyncShellTokens = null,
   onOpenAuth,
+  onOpenShop = null,
 }) {
   const isEn = lang === 'en';
   const funMessages = isEn ? FUN_LOADING_MESSAGES_EN : FUN_LOADING_MESSAGES;
@@ -686,8 +687,8 @@ export default function TitleSelector({
     if (!user) {
       setShellError(
         isEn
-          ? `Sign in to run Album Multi-Track Screening (${ALBUM_SHELL_COST} 🐚 Shells per run · You get +2 Welcome + 1 Daily = 3 Shells on Day 1!).`
-          : `앨범 다중 분석은 로그인 후 이용할 수 있어요. (가입 첫날 웰컴 2개 + 출석 1개 = 바로 ${ALBUM_SHELL_COST}개 적립!)`
+          ? `Sign in to run Album Multi-Track Screening (${ALBUM_SHELL_COST} 🐚 Shells per run · 4 Welcome + 6 on 1st track analysis = 10 total!).`
+          : `앨범 다중 분석은 로그인 후 이용할 수 있어요. (웰컴 4개 + 첫 1곡 분석 시 +6개 = 총 10개 선물!)`
       );
       onOpenAuth?.();
       return;
@@ -695,9 +696,13 @@ export default function TitleSelector({
     if (Number(shellTokens) < ALBUM_SHELL_COST) {
       setShellError(
         isEn
-          ? `Not enough 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST} · Earn +1 daily on check-in)`
-          : `🐚 조개가 부족해요! (현재 ${shellTokens}개 / 필요 ${ALBUM_SHELL_COST}개 · 매일 출석 시 +1개 적립)`
+          ? `Not enough 🐚 Shells (${shellTokens}/${ALBUM_SHELL_COST} · Analyze 1 track daily for +1 Shell)`
+          : `🐚 조개가 부족해요! (현재 ${shellTokens}개 / 필요 ${ALBUM_SHELL_COST}개 · 매일 1곡 분석 시 +1개 선물)`
       );
+      onOpenShop?.({
+        requiredShells: ALBUM_SHELL_COST,
+        featureName: isEn ? 'Multi-Track Title Picker' : '타이틀곡 선정',
+      });
       return;
     }
     setShellError('');
@@ -1589,18 +1594,18 @@ export default function TitleSelector({
         {user ? (
           isEn ? (
             <>
-              🐚 Balance: <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#4ade80' : '#fbbf24' }}>{shellTokens}</strong> · Cost <strong style={{ color: '#c4b5fd' }}>{ALBUM_SHELL_COST}</strong> (+1 daily check-in)
+              🐚 Balance: <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#4ade80' : '#fbbf24' }}>{shellTokens}</strong> · Cost <strong style={{ color: '#c4b5fd' }}>{ALBUM_SHELL_COST}</strong> (+1 per daily track analysis)
             </>
           ) : (
             <>
-              🐚 보유 조개 <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#4ade80' : '#fbbf24' }}>{shellTokens}개</strong> · 1회 <strong style={{ color: '#c4b5fd' }}>{ALBUM_SHELL_COST}개</strong> 사용 (매일 출석 시 +1개)
+              🐚 보유 조개 <strong style={{ color: Number(shellTokens) >= ALBUM_SHELL_COST ? '#4ade80' : '#fbbf24' }}>{shellTokens}개</strong> · 1회 <strong style={{ color: '#c4b5fd' }}>{ALBUM_SHELL_COST}개</strong> 사용 (매일 1곡 분석 시 +1개)
             </>
           )
         ) : (
           <span style={{ color: '#a1a1aa' }}>
             {isEn
-              ? `Sign in required · Day 1: +2 Welcome + 1 Daily Check-in = 🐚 ${ALBUM_SHELL_COST} free`
-              : `로그인 후 이용 가능 · 첫날 웰컴 2개 + 출석 1개 = 🐚 ${ALBUM_SHELL_COST}개 적립`}
+              ? `Sign in required · 4 Welcome + 6 on 1st track analysis (10 total)`
+              : `로그인 후 이용 가능 · 웰컴 4개 + 첫 1곡 분석 시 +6개`}
           </span>
         )}
       </div>
@@ -1645,6 +1650,7 @@ export default function TitleSelector({
         cost={ALBUM_SHELL_COST}
         currentBalance={Number(shellTokens ?? 0)}
         lang={lang}
+        onOpenShop={onOpenShop}
         title={isEn ? `🐚 ${ALBUM_SHELL_COST} Shells required` : `🐚 조개 ${ALBUM_SHELL_COST}개가 필요해요!`}
         message={
           isEn

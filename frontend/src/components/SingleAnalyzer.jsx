@@ -23,6 +23,22 @@ import {
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
 
+function getOrCreateKkiriDeviceId() {
+  try {
+    let devId = localStorage.getItem('kkiri_device_id');
+    if (!devId) {
+      devId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem('kkiri_device_id', devId);
+    }
+    return devId;
+  } catch {
+    return '';
+  }
+}
+
 const COACH_DAW_OPTIONS = [
   { id: 'universal', ko: '쉽게 보기 (기본)', en: 'Easy Guide', hint: 'Parametric EQ / Compressor / Limiter' },
   { id: 'logic', ko: 'Logic Pro', en: 'Logic Pro', hint: 'Channel EQ · Compressor · Adaptive Limiter' },
@@ -80,15 +96,15 @@ export const getKeyName = (keyCode, mode) => {
 
 const STEPPER_STEPS = [
   '🌊 곡의 45초 하이라이트 & 15초 바이럴 구간 정밀 추출 중...',
-  '🧠 7만 곡 이상을 학습한 AI가 흥행 공식 분석 중...',
+  '🧠 대규모 차트 데이터를 학습한 AI가 흥행 공식 분석 중...',
   '🎧 청각 딥러닝 AI가 보컬·사운드 질감 모니터링 중...',
   '📈 최신 음악 인기 차트 트렌드 & 가장 근접한 히트곡 1:1 대조 중...',
 ];
 
 const STEPPER_STEPS_EN = [
   'Extracting 45s highlight & 15s viral hook...',
-  'Analyzing commercial hit formula across 73,975 chart tracks...',
-  '48kHz Deep Learning monitoring vocal clarity & mix texture...',
+  'Analyzing commercial hit formula across large-scale chart data...',
+  'Deep audio AI monitoring vocal clarity & mix texture...',
   'Benchmarking against latest global chart trends & reference hits...',
 ];
 
@@ -242,6 +258,8 @@ export default function SingleAnalyzer({
   shellTokens = 0,
   onOpenAuth = null,
   onSyncShellTokens = null,
+  onAnalysisShellReward = null,
+  onOpenShop = null,
   onSaveHistory = null,
   onUpdateHistory = null,
   onOpenMyPageTracks = null,
@@ -552,6 +570,10 @@ export default function SingleAnalyzer({
             ? `Not enough Shells (Current: 🐚 ${shellTokens}, Required: 🐚 ${DEEP_COACH_SHELL_COST}).`
             : `보유 조개가 부족합니다. (현재 🐚 ${shellTokens}개 / 필요 🐚 ${DEEP_COACH_SHELL_COST}개)`
         );
+        onOpenShop?.({
+          requiredShells: DEEP_COACH_SHELL_COST,
+          featureName: 'Deep Coach',
+        });
         return;
       }
       setDeepCoachConfirmOpen(true);
@@ -672,6 +694,10 @@ export default function SingleAnalyzer({
           ? `Not enough Shells (Current: 🐚 ${shellTokens}, Required: 🐚 ${DEEP_COACH_SHELL_COST}).`
           : `보유 조개가 부족합니다. (현재 🐚 ${shellTokens}개 / 필요 🐚 ${DEEP_COACH_SHELL_COST}개)`
       );
+      onOpenShop?.({
+        requiredShells: DEEP_COACH_SHELL_COST,
+        featureName: 'Deep Coach',
+      });
       return;
     }
     setDeepCoachConfirmOpen(true);
@@ -865,10 +891,27 @@ export default function SingleAnalyzer({
     formData.append('genre', genre);
     formData.append('explicit', explicit);
 
-    const fetchPromise = fetch(`${API_BASE_URL}/api/predict`, {
+    const headers = {};
+    const deviceId = getOrCreateKkiriDeviceId();
+    if (deviceId) {
+      headers['X-KKIRI-Device'] = deviceId;
+    }
+    if (supabase && user) {
+      try {
+        const { data: sessData } = await supabase.auth.getSession();
+        const accessToken = sessData?.session?.access_token;
+        if (accessToken) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
+      } catch { /* ignore auth lookup errors */ }
+    }
+    const fetchOptions = {
       method: 'POST',
       body: formData,
-    })
+      headers,
+    };
+
+    const fetchPromise = fetch(`${API_BASE_URL}/api/predict`, fetchOptions)
       .then(async (res) => {
         if (res.status === 413) {
           return {
@@ -876,6 +919,17 @@ export default function SingleAnalyzer({
             detail: isEn
               ? '⚠️ Audio file is too large (max 25MB). Convert to MP3 and try again!'
               : '⚠️ 음원 파일 용량이 너무 큽니다(최대 25MB). MP3 포맷으로 가볍게 변환 후 다시 시도해 주세요!',
+          };
+        }
+        if (res.status === 503) {
+          const errData = await res.json().catch(() => ({}));
+          return {
+            status: 'error',
+            detail:
+              errData?.detail ||
+              (isEn
+                ? '⚠️ Analysis servers are briefly busy right now. Please try again in 10 seconds!'
+                : '⚠️ 지금 사운드 분석 요청이 몰려 있어요. 10초 뒤 다시 시도해 주세요!'),
           };
         }
         if (!res.ok) {
@@ -891,7 +945,18 @@ export default function SingleAnalyzer({
         return res.json();
       })
       .then((data) => {
-        if (data?.status === 'success') setCachedPrediction(cacheKey, data);
+        if (data?.status === 'success') {
+          setCachedPrediction(cacheKey, data);
+          const dailyReward = data?.daily_analysis_reward;
+          if (dailyReward && typeof dailyReward === 'object') {
+            if (dailyReward.tokens !== undefined && dailyReward.tokens !== null) {
+              onSyncShellTokens?.(dailyReward.tokens);
+            }
+            if (dailyReward.awarded) {
+              onAnalysisShellReward?.(dailyReward);
+            }
+          }
+        }
         return data;
       });
 
@@ -1304,7 +1369,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#a1a1aa';
       ctx.font = `700 16.5px ${FONT}`;
       ctx.fillText(
-        isEn ? 'HIT SCORE (55% Comp + 45% Sound)' : 'HIT SCORE (작곡 55% + 사운드 45%)',
+        isEn ? 'HIT SCORE (Composition + Sound)' : 'HIT SCORE (작곡·편곡 + 사운드)',
         80,
         scoreY + 32
       );
@@ -1314,7 +1379,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#d4d4d8';
       ctx.font = `700 14.5px ${FONT}`;
       ctx.fillText(
-        isEn ? `Composition Spec (55%): ${leftML} pts` : `작곡·편곡 점수 (55%): ${leftML}점`,
+        isEn ? `Composition Spec: ${leftML} pts` : `작곡·편곡 점수: ${leftML}점`,
         80,
         scoreY + 120
       );
@@ -1324,7 +1389,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#a1a1aa';
       ctx.font = `700 16.5px ${FONT}`;
       ctx.fillText(
-        isEn ? 'Sound Quality (45% · 48kHz Deep Scan)' : '사운드 완성도 (45% · 48kHz 청음)',
+        isEn ? 'Sound Quality (Deep Audio Scan)' : '사운드 완성도 (청각 정밀 스캔)',
         rx + 24,
         scoreY + 32
       );
@@ -3075,6 +3140,7 @@ export default function SingleAnalyzer({
                   cost={DEEP_COACH_SHELL_COST}
                   currentBalance={shellTokens}
                   lang={lang}
+                  onOpenShop={onOpenShop}
                   title={isEn ? 'Unlock Deep Coach DAW Prescriptions?' : 'Deep Coach 초 단위 · DAW 정밀 처방을 열까요?'}
                   message={
                     isEn

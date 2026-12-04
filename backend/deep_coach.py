@@ -912,15 +912,32 @@ class SupabaseShellGuard:
         if not bearer_token or bearer_token.count(".") != 2:
             raise HTTPException(status_code=401, detail="로그인이 필요한 기능입니다.")
 
-        rows = self._supabase_request(
-            "/rest/v1/user_wallets?select=user_id,tokens&limit=1",
-            bearer_token=bearer_token,
-            method="GET",
-        )
+        try:
+            rows = self._supabase_request(
+                "/rest/v1/user_wallets?select=user_id,tokens,billing_blocked&limit=1",
+                bearer_token=bearer_token,
+                method="GET",
+            )
+        except HTTPException as exc:
+            # Backward compatibility before billing_blocked column migration runs
+            if exc.status_code != 401:
+                raise
+            rows = self._supabase_request(
+                "/rest/v1/user_wallets?select=user_id,tokens&limit=1",
+                bearer_token=bearer_token,
+                method="GET",
+            )
+
         if not isinstance(rows, list) or len(rows) == 0:
             raise HTTPException(status_code=401, detail="유효한 사용자 지갑을 찾을 수 없습니다.")
 
         wallet = rows[0]
+        if bool(wallet.get("billing_blocked", False)):
+            raise HTTPException(
+                status_code=403,
+                detail="부정 환불 이력으로 서비스 이용이 제한된 계정입니다. 1:1 고객센터에 문의해 주세요.",
+            )
+
         tokens = int(wallet.get("tokens") or 0)
         if tokens < required_shells:
             raise HTTPException(
@@ -929,13 +946,41 @@ class SupabaseShellGuard:
             )
         return {"user_id": str(wallet["user_id"]), "tokens": tokens}
 
-    def consume_user_shells(self, bearer_token: str, cost: int = 3) -> dict[str, Any]:
-        res = self._supabase_request(
-            "/rest/v1/rpc/consume_shells",
-            bearer_token=bearer_token,
-            method="POST",
-            payload={"p_cost": int(cost)},
-        )
+    def consume_user_shells(
+        self,
+        bearer_token: str,
+        cost: int = 3,
+        feature: str = "studio_feature",
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "p_cost": int(cost),
+            "p_feature": str(feature or "studio_feature")[:64],
+            "p_meta": meta,
+        }
+        try:
+            res = self._supabase_request(
+                "/rest/v1/rpc/consume_shells",
+                bearer_token=bearer_token,
+                method="POST",
+                payload=payload,
+            )
+        except HTTPException as exc:
+            # Fallback to legacy 1-arg RPC signature before SQL migration runs
+            if exc.status_code not in (400, 401, 502):
+                raise
+            res = self._supabase_request(
+                "/rest/v1/rpc/consume_shells",
+                bearer_token=bearer_token,
+                method="POST",
+                payload={"p_cost": int(cost)},
+            )
+
+        if isinstance(res, dict) and res.get("blocked"):
+            raise HTTPException(
+                status_code=403,
+                detail=str(res.get("message") or "부정 환불 이력으로 서비스 이용이 제한된 계정입니다."),
+            )
         if not isinstance(res, dict) or not res.get("ok"):
             tokens = int(res.get("tokens", 0)) if isinstance(res, dict) else 0
             raise HTTPException(
@@ -943,3 +988,47 @@ class SupabaseShellGuard:
                 detail=f"조개 차감 실패 (보유: {tokens}개)",
             )
         return res
+
+    def reward_daily_analysis_shell(
+        self,
+        bearer_token: str,
+        device_hash: str | None = None,
+        ip_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Best-effort launch (+6) or daily (+1) shell gift after single track analysis."""
+        clean = (bearer_token or "").strip()
+        if not clean or clean.count(".") != 2:
+            return None
+        payload = {
+            "p_device_hash": device_hash or None,
+            "p_ip_hash": ip_hash or None,
+        }
+        try:
+            try:
+                res = self._supabase_request(
+                    "/rest/v1/rpc/reward_daily_analysis_shell",
+                    bearer_token=clean,
+                    method="POST",
+                    payload=payload,
+                )
+            except HTTPException as exc:
+                # Fallback to legacy 0-arg RPC signature before SQL migration runs
+                if exc.status_code not in (400, 404):
+                    raise
+                res = self._supabase_request(
+                    "/rest/v1/rpc/reward_daily_analysis_shell",
+                    bearer_token=clean,
+                    method="POST",
+                    payload={},
+                )
+            if isinstance(res, dict) and "tokens" in res:
+                awarded = bool(res.get("awarded", False))
+                return {
+                    "awarded": awarded,
+                    "tokens": int(res.get("tokens") or 0),
+                    "shells_added": int(res.get("shells_added") or (1 if awarded else 0)),
+                    "launch_bonus_awarded": bool(res.get("launch_bonus_awarded", False)),
+                }
+        except Exception as exc:
+            print(f"[daily_analysis_reward] skipped: {exc}")
+        return None

@@ -1337,6 +1337,66 @@ body {
   cursor: pointer;
 }
 
+.header-shell-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+  border-radius: 999px;
+  background: rgba(30, 215, 96, 0.11);
+  border: 1px solid rgba(30, 215, 96, 0.42);
+  color: #e4e4e7;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.header-shell-pill:hover {
+  background: rgba(30, 215, 96, 0.18);
+  border-color: rgba(30, 215, 96, 0.72);
+}
+
+.header-shell-count {
+  color: #1ed760;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.header-shell-charge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1ed760, #16a34a);
+  color: #04130a;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.header-mypage-icon-btn {
+  width: 31px;
+  height: 31px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e4e4e7;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.header-mypage-icon-btn:hover {
+  background: rgba(30, 215, 96, 0.15);
+  border-color: rgba(30, 215, 96, 0.5);
+  color: #1ed760;
+}
+
 /* =====================================================================
    KKIRI 마스코트 클로즈업 네온 블렌딩 아바타 (/icon-192.png)
    ===================================================================== */

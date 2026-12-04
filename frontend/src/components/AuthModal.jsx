@@ -282,6 +282,18 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
               ? '✨ 가입하고 바로 시작하기'
               : '🔑 스튜디오 로그인'}
           </button>
+
+          <p style={{ fontSize: '11px', color: '#a1a1aa', textAlign: 'center', lineHeight: 1.5, margin: '6px 0 0' }}>
+            계속 진행하면{' '}
+            <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#1ed760', textDecoration: 'underline' }}>
+              이용약관·환불규정
+            </a>
+            {' '}및{' '}
+            <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#1ed760', textDecoration: 'underline' }}>
+              개인정보처리방침
+            </a>
+            에 동의하는 것으로 간주됩니다.
+          </p>
         </form>
       </div>
     </div>

@@ -4,7 +4,8 @@ import ShellConfirmModal from './ShellConfirmModal';
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
-const MASTER_FULL_SHELL_COST = 5;
+const MASTER_MP3_SHELL_COST = 3;
+const MASTER_WAV_SHELL_COST = 5;
 
 const STYLE_OPTIONS = [
   {
@@ -95,6 +96,7 @@ export default function MasteringStudio({
   onOpenCoverWithTrack = null,
   onOpenAuth = null,
   onSyncShellTokens = null,
+  onOpenShop = null,
 }) {
   const isEn = lang === 'en';
 
@@ -104,6 +106,7 @@ export default function MasteringStudio({
   const [style, setStyle] = useState('balanced');
   const [intensity, setIntensity] = useState('standard');
   const [outputFormat, setOutputFormat] = useState('mp3');
+  const activeMasterCost = outputFormat === 'wav' ? MASTER_WAV_SHELL_COST : MASTER_MP3_SHELL_COST;
 
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
@@ -551,12 +554,18 @@ export default function MasteringStudio({
       if (onOpenAuth) onOpenAuth();
       return;
     }
-    if (Number(shellTokens ?? 0) < MASTER_FULL_SHELL_COST) {
+    if (Number(shellTokens ?? 0) < activeMasterCost) {
       setFullError(
         isEn
-          ? `You need ${MASTER_FULL_SHELL_COST} 🐚 Shells to export the full master (Current balance: ${shellTokens}). Check in daily for free Shells!`
-          : `풀버전 마스터 받기에는 🐚 조개 ${MASTER_FULL_SHELL_COST}개가 필요합니다. (현재 보유: ${shellTokens}개 · 매일 출석으로 무료 적립)`
+          ? `You need ${activeMasterCost} 🐚 Shells to export ${outputFormat.toUpperCase()} master (Current balance: ${shellTokens}). Analyze 1 track daily for +1 Shell!`
+          : `${outputFormat.toUpperCase()} 풀버전 마스터에는 🐚 조개 ${activeMasterCost}개가 필요합니다. (현재 보유: ${shellTokens}개 · 매일 1곡 분석 시 +1개 선물)`
       );
+      onOpenShop?.({
+        requiredShells: activeMasterCost,
+        featureName: isEn
+          ? `Full-Track AI Mastering (${outputFormat.toUpperCase()})`
+          : `AI 마스터링 ${outputFormat.toUpperCase()} 저장`,
+      });
       return;
     }
     setFullError('');
@@ -938,7 +947,7 @@ export default function MasteringStudio({
             </div>
           )}
 
-          {/* 풀버전 마스터링 유료 다운로드 영역 (🐚 5개) */}
+          {/* 풀버전 마스터링 유료 다운로드 영역 (MP3 🐚 3개 · WAV 🐚 5개) */}
           <div className="master-download-box">
             <div className="master-download-head">
               <div>
@@ -947,8 +956,8 @@ export default function MasteringStudio({
                 </div>
                 <div className="master-download-sub">
                   {isEn
-                    ? 'Release-safe (-1.0 dBTP) finishing · Shells are deducted only after export succeeds.'
-                    : '유통사 기준(-1.0 dBTP)으로 안전하게 마무리합니다 · 완성 후 조개 5개 차감'}
+                    ? `Release-safe (-1.0 dBTP) finishing · Deducted only after export succeeds (MP3 🐚 ${MASTER_MP3_SHELL_COST} / WAV 🐚 ${MASTER_WAV_SHELL_COST})`
+                    : `유통사 기준(-1.0 dBTP)으로 안전하게 마무리합니다 · 완성 후 MP3 ${MASTER_MP3_SHELL_COST}개 / WAV ${MASTER_WAV_SHELL_COST}개 차감`}
                 </div>
               </div>
               <div className="master-format-toggle">
@@ -958,7 +967,7 @@ export default function MasteringStudio({
                   onClick={() => setOutputFormat('mp3')}
                   disabled={fullLoading}
                 >
-                  {isEn ? 'MP3 (320k)' : 'MP3 (320k)'}
+                  {isEn ? `MP3 320k · 🐚 ${MASTER_MP3_SHELL_COST}` : `MP3 320k · 🐚 ${MASTER_MP3_SHELL_COST}`}
                 </button>
                 <button
                   type="button"
@@ -966,7 +975,7 @@ export default function MasteringStudio({
                   onClick={() => setOutputFormat('wav')}
                   disabled={fullLoading}
                 >
-                  {isEn ? 'WAV (Lossless)' : 'WAV (고음질)'}
+                  {isEn ? `WAV Lossless · 🐚 ${MASTER_WAV_SHELL_COST}` : `WAV 무손실 · 🐚 ${MASTER_WAV_SHELL_COST}`}
                 </button>
               </div>
             </div>
@@ -1068,7 +1077,7 @@ export default function MasteringStudio({
                 {!user ? (
                   <>
                     <span>{isEn ? 'Sign In & Save Full Track' : '로그인하고 풀버전 저장'}</span>
-                    <span className="btn-shell-badge">🐚 {MASTER_FULL_SHELL_COST}</span>
+                    <span className="btn-shell-badge">🐚 {activeMasterCost}</span>
                   </>
                 ) : (
                   <>
@@ -1077,7 +1086,7 @@ export default function MasteringStudio({
                         ? `Save Full ${outputFormat.toUpperCase()} Master`
                         : `풀버전 ${outputFormat.toUpperCase()} 저장`}
                     </span>
-                    <span className="btn-shell-badge">🐚 {MASTER_FULL_SHELL_COST}</span>
+                    <span className="btn-shell-badge">🐚 {activeMasterCost}</span>
                   </>
                 )}
               </button>
@@ -1121,16 +1130,17 @@ export default function MasteringStudio({
         isOpen={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         onConfirm={executeFullMaster}
-        cost={MASTER_FULL_SHELL_COST}
+        cost={activeMasterCost}
         currentBalance={shellTokens}
         lang={lang}
+        onOpenShop={onOpenShop}
         title={isEn ? 'Create Full-Track Master?' : '이 설정으로 풀버전 마스터를 만들까요?'}
         message={
           isEn
-            ? `Style: ${activeStyleObj.en} · Intensity: ${activeIntenObj.en} (${activeIntenObj.lufs}) · Format: ${outputFormat.toUpperCase()}\n(5 Shells are deducted only after the file finishes cleanly.)`
-            : `설정: ${activeStyleObj.ko} · 강도: ${activeIntenObj.ko} (${activeIntenObj.lufs}) · 포맷: ${outputFormat.toUpperCase()}\n(완성 파일이 정상 생성된 후에만 조개 5개가 차감됩니다.)`
+            ? `Style: ${activeStyleObj.en} · Intensity: ${activeIntenObj.en} (${activeIntenObj.lufs}) · Format: ${outputFormat.toUpperCase()}\n(${activeMasterCost} Shells are deducted only after the file finishes cleanly.)`
+            : `설정: ${activeStyleObj.ko} · 강도: ${activeIntenObj.ko} (${activeIntenObj.lufs}) · 포맷: ${outputFormat.toUpperCase()}\n(완성 파일이 정상 생성된 후에만 조개 ${activeMasterCost}개가 차감됩니다.)`
         }
-        confirmLabel={isEn ? `Create Master (🐚 ${MASTER_FULL_SHELL_COST})` : `마스터 파일 만들기 (🐚 ${MASTER_FULL_SHELL_COST}개)`}
+        confirmLabel={isEn ? `Create Master (🐚 ${activeMasterCost})` : `마스터 파일 만들기 (🐚 ${activeMasterCost}개)`}
       />
     </div>
   );

@@ -6,8 +6,10 @@ const MasteringStudio = lazy(() => import('./components/MasteringStudio'));
 const AlbumCoverStudio = lazy(() => import('./components/AlbumCoverStudio'));
 const AuthModal = lazy(() => import('./components/AuthModal'));
 const WhatsNewModal = lazy(() => import('./components/WhatsNewModal'));
+const ShellShopModal = lazy(() => import('./components/ShellShopModal'));
 import { supabase } from './supabaseClient';
 import { getInitialLang, setStoredLang } from './utils/i18n';
+import { recoverUnconsumedPlayPurchases } from './utils/playBilling';
 import {
   HISTORY_STORAGE_KEY,
   MAX_HISTORY_ITEMS,
@@ -51,7 +53,7 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q5',
     q: 'Q5. 🐚 조개 토큰은 어떻게 모으고 어디에 사용하나요?',
-    a: '로그인 첫날 웰컴 보너스 2개 + 일일 출석 1개(총 3개)가 지급되며, 이후 매일 접속할 때마다 출석 보상으로 🐚 조개 1개가 자동 적립됩니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 평생 무료이며, 1곡 실전 청음 Deep Coach(🐚 3개)·타이틀곡 선정(🐚 3개)·AI 마스터링 풀버전 저장(🐚 5개)·AI 앨범 커버 3종(🐚 10개)에 조개가 사용됩니다.',
+    a: '정식 런칭 기념으로 가입 시 웰컴 조개 4개 + 첫 1곡 분석 완료 시 +6개(총 10개)를 선물해 드리며, 이후 매일 1곡 분석할 때마다 🐚 조개 1개가 적립됩니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 언제나 자유롭게 이용 가능하며, 1곡 실전 청음 Deep Coach(🐚 3개)·AI 마스터링 MP3 저장(🐚 3개)·AI 마스터링 WAV 저장(🐚 5개)·타이틀곡 선정(🐚 5개)·AI 앨범 커버 3종(🐚 10개)에 조개가 사용됩니다.',
   },
 ];
 
@@ -64,7 +66,7 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q2',
     q: 'Q2. How is the Overall Hit Score calculated?',
-    a: 'Stripping out marketing or fame bias, Single Track Analysis blends composition & arrangement strength with studio sound polish (loudness, balance, and vocal clarity). Multi-Track Title Picker places greater weight on mainstream commercial appeal, and tracks with strong songwriting potential that just need mix polish receive a special "💎 Rough Diamond" highlight.',
+    a: 'Stripping out fame or marketing bias, your score combines songwriting & arrangement competitiveness with studio-grade sound polish (loudness, balance, and vocal clarity). Multi-Track Title Picker places greater weight on commercial hit potential, while tracks with strong songwriting that only need mix polish are highlighted with a "💎 Rough Diamond" badge.',
   },
   {
     id: 'q3',
@@ -74,12 +76,12 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q4',
     q: 'Q4. Will my score improve if I revise the mix and re-upload the same song?',
-    a: 'Yes! Once you refine vocal balance, low-end mud, and master loudness (LUFS/dB) following the AI Sound Doctor prescriptions and re-upload, both your Mixing & Sound Quality score and Overall Hit Score will reflect the upgrade.',
+    a: 'Yes! Once you refine vocal balance, low-end mud, and master loudness following the AI Sound Doctor prescriptions and re-upload, both your Mixing & Sound Quality score and Overall Hit Score will reflect the upgrade.',
   },
   {
     id: 'q5',
     q: 'Q5. How do I earn and spend 🐚 Shell Tokens?',
-    a: 'Sign in to receive +2 Welcome Shells + 1 Daily Check-in (3 Shells on Day 1), plus +1 Shell every day you check in. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are free forever, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), Multi-Track Title Picker (3 🐚), Full-Track AI Mastering Export (5 🐚), and AI Cover 3-Concept Studio (10 🐚).',
+    a: 'To celebrate our official launch, new members get 4 Welcome Shells + 6 bonus Shells on their first Single Track analysis (10 total), plus +1 gift Shell every day thereafter. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are always open, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), AI Mastering MP3 Export (3 🐚), AI Mastering WAV Export (5 🐚), Multi-Track Title Picker (5 🐚), and AI Cover 3-Concept Studio (10 🐚).',
   },
 ];
 
@@ -89,8 +91,8 @@ const GUIDE_STEPS_KO = [
     tab: 'single',
     title: 'STEP 1 · 1곡 정밀 분석 & 사운드 닥터 / Deep Coach',
     bullets: [
-      '음원을 업로드하면 듀얼 브레인 점수와 스튜디오 미터링(음압·피크·위상), 하이라이트·15초 숏폼 킬링파트를 무료로 분석합니다.',
-      "결과 화면의 무료 'AI 사운드 닥터'가 핵심 개선 포인트를 1줄씩 짚어주며, 직접 청음 코멘트와 내 DAW 맞춤 사운드 처방은 'Deep Coach (🐚 3개)'에서 받아보세요.",
+      '음원을 업로드하면 듀얼 브레인 히트 점수와 프로 스튜디오 음향 계측, 하이라이트·숏폼 킬링파트를 무료로 분석합니다.',
+      "결과 화면의 무료 'AI 사운드 닥터'가 핵심 개선 포인트를 1줄씩 짚어주며, 실측 기반 믹싱·마스터링 정밀 파라미터 처방과 하이라이트 정밀 청음 코멘트는 'Deep Coach (🐚 3개)'에서 받아보세요.",
       '우측 상단 [리포트 카드 저장 (PNG)] 버튼으로 인스타 스토리용 인증 카드를 소장할 수 있습니다.',
     ],
   },
@@ -99,8 +101,8 @@ const GUIDE_STEPS_KO = [
     tab: 'master',
     title: 'STEP 2 · AI 마스터링 (KKIRI MASTER)',
     bullets: [
-      '밸런스·펀치·선명 3가지 질감과 3단계 음압 강도를 고르고 하이라이트 30초 Before/After A/B 비교를 무료로 마음껏 들어보세요.',
-      '귀로 직접 듣고 마음에 들 때만 풀버전 고음질 MP3(320k) 또는 무손실 WAV를 다운로드(🐚 5개)할 수 있습니다.',
+      '밸런스·펀치·선명 3가지 질감과 3단계 음압 강도를 고르고 하이라이트 30초 Before/After A/B 비교를 먼저 들어보세요.',
+      '귀로 직접 듣고 마음에 들 때만 풀버전 MP3 320k(🐚 3개) 또는 무손실 WAV 48kHz(🐚 5개)를 다운로드할 수 있습니다.',
     ],
   },
   {
@@ -135,8 +137,8 @@ const GUIDE_STEPS_EN = [
     tab: 'single',
     title: 'STEP 1 · Single Track Analysis, Sound Doctor & Deep Coach',
     bullets: [
-      'Upload a track for free Dual-Brain scoring, Studio Metering (loudness, peak, phase), and highlight / 15s short-form hook tracking.',
-      'Get free 1-line improvement takeaways from AI Sound Doctor, or unlock Deep Coach (3 🐚) for ear audition notes and easy DAW mix fixes.',
+      'Upload a track for free Dual-Brain Hit scoring, Pro Studio audio metering, highlight & short-form hook tracking.',
+      'Get free 1-line improvement takeaways from AI Sound Doctor, or unlock Deep Coach (3 🐚) for highlight ear audition, timestamp notes, and studio-calibrated mix/mastering parameter prescriptions.',
       'Export a shareable studio card via [Save Report Card (PNG)].',
     ],
   },
@@ -145,8 +147,8 @@ const GUIDE_STEPS_EN = [
     tab: 'master',
     title: 'STEP 2 · KKIRI MASTER (AI Mastering)',
     bullets: [
-      'Audition 30-second Before / After A/B masters for free across Balanced, Punch, and Bright characters with 3 loudness intensities.',
-      'Export full-track 320kbps MP3 or lossless WAV (5 🐚) only when your ears love the result.',
+      'Audition 30-second Before / After A/B masters across Balanced, Punch, and Bright characters with 3 loudness intensities.',
+      'Export full-track 320kbps MP3 (3 🐚) or 48kHz lossless WAV (5 🐚) only when your ears love the result.',
     ],
   },
   {
@@ -181,6 +183,8 @@ export default function App() {
   const [wallet, setWallet] = useState(null);
   const [shellToast, setShellToast] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [shellShopOpen, setShellShopOpen] = useState(false);
+  const [shellShopHint, setShellShopHint] = useState(null);
   const [activeStudioTab, _setActiveStudioTab] = useState('single');
   const [visitedTabs, setVisitedTabs] = useState({ single: true });
   const setActiveStudioTab = (nextTab) => {
@@ -599,8 +603,19 @@ export default function App() {
     setMyPageView('home');
   };
 
+  const openShellShop = (hint = null) => {
+    setShellShopHint(hint);
+    setShellShopOpen(true);
+  };
+
+  const closeShellShop = () => {
+    setShellShopOpen(false);
+    setShellShopHint(null);
+  };
+
   // 모바일 뒤로가기 통합 가드 (1개의 히스토리 가드 엔트리로 계층 복귀 및 종료 팝업 제어)
   const navStateRef = useRef({
+    shellShopOpen,
     myPageOpen,
     myPageView,
     authModalOpen,
@@ -614,6 +629,7 @@ export default function App() {
 
   useEffect(() => {
     navStateRef.current = {
+      shellShopOpen,
       myPageOpen,
       myPageView,
       authModalOpen,
@@ -622,7 +638,7 @@ export default function App() {
       activeStudioTab,
       singleViewStep,
     };
-  }, [myPageOpen, myPageView, authModalOpen, whatsNewOpen, exitModalOpen, activeStudioTab, singleViewStep]);
+  }, [shellShopOpen, myPageOpen, myPageView, authModalOpen, whatsNewOpen, exitModalOpen, activeStudioTab, singleViewStep]);
 
   const armHistoryGuard = () => {
     if (guardArmedRef.current || allowExitRef.current) return;
@@ -649,6 +665,12 @@ export default function App() {
       if (s.exitModalOpen) {
         allowExitRef.current = true;
         setExitModalOpen(false);
+        return;
+      }
+      if (s.shellShopOpen) {
+        setShellShopOpen(false);
+        setShellShopHint(null);
+        armHistoryGuard();
         return;
       }
       if (s.myPageOpen && s.myPageView !== 'home') {
@@ -719,7 +741,28 @@ export default function App() {
         currentUser.email?.split('@')[0] ||
         'Producer';
 
-      const { data: rpcRes, error: rpcErr } = await supabase.rpc('claim_daily_shell_reward', {
+      const recoverPendingPurchases = async () => {
+        try {
+          const { data: sessData } = await supabase.auth.getSession();
+          const accessToken = sessData?.session?.access_token;
+          if (!accessToken) return;
+          const rec = await recoverUnconsumedPlayPurchases({ apiBaseUrl: API_BASE_URL, accessToken });
+          if (rec.recoveredCount > 0 && rec.latestTokens !== null) {
+            setWallet((prev) => ({
+              ...(prev || { user_id: currentUser.id, display_name: fallbackName }),
+              tokens: rec.latestTokens,
+            }));
+            setShellToast(
+              langRef.current === 'en'
+                ? `🐚 Restored +${rec.totalShellsAdded} Shells from pending Play purchase! (Balance: ${rec.latestTokens})`
+                : `🐚 미지급 결제 복구 완료! 조개 +${rec.totalShellsAdded}개가 지급됐어요. (보유 ${rec.latestTokens}개)`
+            );
+            setTimeout(() => setShellToast(''), 5000);
+          }
+        } catch { /* silent Play recovery */ }
+      };
+
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('sync_studio_wallet', {
         p_email: String(currentUser.email || ''),
         p_display_name: String(fallbackName),
         p_provider: String(currentUser.app_metadata?.provider || 'email'),
@@ -728,23 +771,20 @@ export default function App() {
       if (!rpcErr && rpcRes) {
         const nextTokens = Number(rpcRes.tokens ?? 0);
         setWallet({ user_id: currentUser.id, display_name: fallbackName, tokens: nextTokens });
-        if (rpcRes.awarded) {
+        if (rpcRes.welcome_bonus) {
           setShellToast(
-            rpcRes.welcome_bonus
-              ? (langRef.current === 'en'
-                  ? `🐚 Welcome! +2 Welcome + 1 Check-in = ${nextTokens} Shells credited.`
-                  : `🐚 첫 방문 환영해요! 웰컴 2개 + 출석 1개 = 총 ${nextTokens}개 적립됐어요.`)
-              : (langRef.current === 'en'
-                  ? `🐚 Check-in complete! +1 Shell credited. (Balance: ${nextTokens})`
-                  : `🐚 출석 완료! 오늘의 조개 +1개가 적립됐어요. (보유 ${nextTokens}개)`)
+            langRef.current === 'en'
+              ? `🐚 Welcome! You received 4 Welcome Shells — analyze your 1st track now for +6 more (10 total)!`
+              : `🐚 환영해요! 웰컴 조개 4개 지급 완료 — 첫 1곡 분석 시 +6개(총 10개)가 추가 적립돼요!`
           );
-          setTimeout(() => setShellToast(''), 5000);
+          setTimeout(() => setShellToast(''), 5500);
         }
+        await recoverPendingPurchases();
         return;
       }
 
       if (rpcErr) {
-        console.warn('claim_daily_shell_reward RPC 조회 전환:', rpcErr.message || rpcErr);
+        console.warn('sync_studio_wallet RPC 조회 전환:', rpcErr.message || rpcErr);
       }
 
       // RLS 정책상 클라이언트 직접 쓰기는 금지되어 있으므로 읽기 전용 조회만 수행
@@ -757,6 +797,7 @@ export default function App() {
       if (walletData) {
         setWallet(walletData);
       }
+      await recoverPendingPurchases();
     } catch (err) {
       syncedUserIdRef.current = null;
       console.warn('프로필/조개 토큰 동기화 예외:', err);
@@ -867,6 +908,28 @@ export default function App() {
     setWallet((prev) => ({ ...(prev || {}), tokens: Number(nextTokens) }));
   };
 
+  const handleAnalysisShellReward = (reward) => {
+    if (!reward) return;
+    const nextTokens = Number(reward.tokens ?? 0);
+    if (reward.tokens !== undefined && reward.tokens !== null) {
+      setWallet((prev) => ({ ...(prev || {}), tokens: nextTokens }));
+    }
+    if (reward.awarded) {
+      const added = Number(reward.shells_added || 1);
+      const isLaunchBonus = Boolean(reward.launch_bonus_awarded) || added > 1;
+      setShellToast(
+        isLaunchBonus
+          ? (langRef.current === 'en'
+              ? `🎉 Launch Bonus! +${added} 🐚 Shells gifted for your first track analysis! (Balance: ${nextTokens})`
+              : `🎉 정식 런칭 선물! 첫 곡 분석 보너스 🐚 조개 +${added}개가 적립됐어요! (보유 ${nextTokens}개)`)
+          : (langRef.current === 'en'
+              ? `🐚 Daily track analyzed! KKIRI gifted you +1 Shell! (Balance: ${nextTokens})`
+              : `🐚 오늘의 첫 곡 분석 완료! 끼리가 조개 +1개를 선물해줬어요! (보유 ${nextTokens}개)`)
+      );
+      setTimeout(() => setShellToast(''), 6000);
+    }
+  };
+
   const faqItems = isEn ? FAQ_ITEMS_EN : FAQ_ITEMS_KO;
   const guideSteps = isEn ? GUIDE_STEPS_EN : GUIDE_STEPS_KO;
 
@@ -885,7 +948,7 @@ export default function App() {
           <div className="kkiri-splash-title">KKIRI AI</div>
           <div className="kkiri-splash-sub">
             {isEn
-              ? 'KKIRI is warming up the 48kHz audio studio...'
+              ? 'KKIRI is warming up the AI audio studio...'
               : 'KKIRI가 스튜디오 사운드 장비를 예열하고 있어요...'}
           </div>
           <div className="kkiri-splash-eq-row" aria-hidden="true">
@@ -935,11 +998,24 @@ export default function App() {
             <>
               <button
                 type="button"
-                className="header-auth-btn"
-                onClick={openMyPage}
-                title={isEn ? "Studio Pass · What's New · Support" : '내 스튜디오 패스 · 새소식 · 고객센터'}
+                className="header-shell-pill"
+                onClick={() => openShellShop()}
+                title={isEn ? 'Top up Shells' : '조개 충전하기'}
               >
-                {isEn ? `Studio Pass · 🐚 ${wallet?.tokens ?? 0}` : `마이페이지 · 🐚 ${wallet?.tokens ?? 0}`}
+                <span className="header-shell-count">🐚 {wallet?.tokens ?? 0}</span>
+                <span className="header-shell-charge">{isEn ? '+ Top Up' : '+ 충전'}</span>
+              </button>
+              <button
+                type="button"
+                className="header-mypage-icon-btn"
+                onClick={openMyPage}
+                aria-label={isEn ? 'My Page · Support' : '마이페이지 · 고객지원'}
+                title={isEn ? 'Studio Pass · Support' : '마이페이지 · 고객지원'}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
               </button>
               <button type="button" className="header-logout-btn" onClick={handleLogout}>
                 {isEn ? 'Sign Out' : '로그아웃'}
@@ -949,17 +1025,22 @@ export default function App() {
             <>
               <button
                 type="button"
-                className="header-logout-btn"
-                onClick={openMyPage}
-              >
-                {isEn ? "Support · What's New" : '고객지원 · 새소식'}
-              </button>
-              <button
-                type="button"
                 className="header-auth-btn"
                 onClick={() => setAuthModalOpen(true)}
               >
                 {isEn ? 'Sign In / Join' : '로그인 / 가입'}
+              </button>
+              <button
+                type="button"
+                className="header-mypage-icon-btn"
+                onClick={openMyPage}
+                aria-label={isEn ? 'My Page · Support' : '마이페이지 · 고객지원'}
+                title={isEn ? "Support · What's New" : '마이페이지 · 고객지원'}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
               </button>
             </>
           )}
@@ -1148,6 +1229,8 @@ export default function App() {
           shellTokens={Number(wallet?.tokens ?? 0)}
           onOpenAuth={() => setAuthModalOpen(true)}
           onSyncShellTokens={handleSyncShellTokens}
+          onAnalysisShellReward={handleAnalysisShellReward}
+          onOpenShop={openShellShop}
           onSaveHistory={handleSaveHistory}
           onUpdateHistory={handleUpdateHistory}
           onOpenMyPageTracks={openMyPageTracks}
@@ -1175,6 +1258,7 @@ export default function App() {
               onOpenCoverWithTrack={handleOpenCoverWithTrack}
               onOpenAuth={() => setAuthModalOpen(true)}
               onSyncShellTokens={handleSyncShellTokens}
+              onOpenShop={openShellShop}
             />
           </Suspense>
         )}
@@ -1198,6 +1282,7 @@ export default function App() {
               onOpenAuth={() => setAuthModalOpen(true)}
               onConsumeShells={handleConsumeShells}
               onSyncShellTokens={handleSyncShellTokens}
+              onOpenShop={openShellShop}
             />
           </Suspense>
         )}
@@ -1216,6 +1301,7 @@ export default function App() {
               onOpenAuth={() => setAuthModalOpen(true)}
               onConsumeShells={handleConsumeShells}
               onSyncShellTokens={handleSyncShellTokens}
+              onOpenShop={openShellShop}
             />
           </Suspense>
         )}
@@ -1239,6 +1325,23 @@ export default function App() {
           suspendAutoOpen={splashState !== 'done'}
           lang={lang}
         />
+
+        {shellShopOpen && (
+          <ShellShopModal
+            isOpen={shellShopOpen}
+            onClose={closeShellShop}
+            user={user}
+            shellTokens={Number(wallet?.tokens ?? 0)}
+            lang={lang}
+            apiBaseUrl={API_BASE_URL}
+            contextHint={shellShopHint}
+            onOpenAuth={() => {
+              closeShellShop();
+              setAuthModalOpen(true);
+            }}
+            onSyncShellTokens={handleSyncShellTokens}
+          />
+        )}
       </Suspense>
 
       {myPageOpen && (
@@ -1290,8 +1393,8 @@ export default function App() {
                         </div>
                         <div style={{ fontSize: '11.5px', color: '#d4d4d8', marginTop: '3px' }}>
                           {isEn
-                            ? 'Auto-earn +1 🐚 Shell Token daily on your first studio check-in'
-                            : '매일 첫 로그인 시 일일 출석 보상 🐚 조개 +1개 자동 적립'}
+                            ? 'Analyze 1 track daily and KKIRI gifts you +1 🐚 Shell'
+                            : '매일 1곡 분석을 완료하면 끼리가 🐚 조개 +1개를 선물해줘요'}
                         </div>
                       </div>
                       <div
@@ -1311,7 +1414,7 @@ export default function App() {
                   ) : (
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                       <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700 }}>
-                        {isEn ? 'Sign in to earn free 🐚 Shell Tokens daily' : '로그인하고 매일 무료 🐚 조개 토큰 적립받기'}
+                        {isEn ? 'Sign in for 4 Welcome Shells + 6 on 1st analysis (10 total)' : '로그인하면 웰컴 🐚 4개 + 첫 곡 분석 +6개 (총 10개)'}
                       </div>
                       <button
                         type="button"
@@ -1399,8 +1502,8 @@ export default function App() {
                       </div>
                       <div className="mypage-hub-sub">
                         {isEn
-                          ? 'Demo privacy · 55:45 / 75:25 score · Upload fixes · 🐚 Shells'
-                          : '미발매 보안 · 55:45 / 75:25 점수 기준 · 업로드 오류 · 🐚 조개 안내'}
+                          ? 'Demo privacy · Scoring criteria · Upload fixes · 🐚 Shells'
+                          : '미발매 보안 · 점수 산정 기준 · 업로드 오류 · 🐚 조개 안내'}
                       </div>
                     </button>
 
@@ -1467,14 +1570,14 @@ export default function App() {
                     <div className="eng-spec-content">
                       {isEn ? (
                         <>
-                          <p>• <strong>Dual-Brain Scoring:</strong> Chart Hit ML Modeling + Studio Audio Metering &amp; Deep Audio Quality</p>
-                          <p>• <strong>KKIRI MASTER DSP:</strong> Multi-stage adaptive mastering (low-end control, tonal EQ polish, dynamic glue &amp; True-Peak limiting)</p>
+                          <p>• <strong>Dual-Brain Scoring:</strong> Large-scale chart structure modeling combined with studio-grade acoustic metering &amp; neural audio evaluation</p>
+                          <p>• <strong>KKIRI MASTER DSP:</strong> Multi-stage adaptive mastering engine (low-end mono tightening, dynamic EQ, multi-band glue, and true-peak safe limiting)</p>
                           <p>• <strong>Zero-Retention Security:</strong> Uploaded tracks and rendered masters are permanently deleted immediately after processing</p>
                         </>
                       ) : (
                         <>
-                          <p>• <strong>듀얼 브레인 채점:</strong> 차트 구조 경쟁력 분석 + 스튜디오 표준 음향 계측 &amp; 딥러닝 사운드 품질 평가</p>
-                          <p>• <strong>KKIRI MASTER DSP:</strong> 다단계 적응형 마스터링(저역 제어 · 밸런스 보정 · 다이내믹 글루 &amp; 트루피크 클리핑 방지)</p>
+                          <p>• <strong>듀얼 브레인 채점:</strong> 대규모 차트 데이터 기반 흥행 구조 분석 + 스튜디오 표준 음향 계측 및 오디오 AI 결합</p>
+                          <p>• <strong>KKIRI MASTER DSP:</strong> 멀티스테이지 적응형 마스터링 엔진 (저역 모노 정돈 · 다이내믹 EQ · 멀티밴드 컴프레션 · 트루피크 세이프 리미터)</p>
                           <p>• <strong>Zero-Retention 보안:</strong> 업로드 음원과 렌더링 파일은 처리 직후 서버에서 영구 삭제됩니다</p>
                         </>
                       )}
@@ -1482,8 +1585,10 @@ export default function App() {
                   )}
                 </div>
 
-                <div style={{ paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', justifyContent: 'center', gap: '14px', fontSize: '11px', color: '#71717a' }}>
+                <div style={{ paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11px', color: '#71717a' }}>
                   <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Privacy Policy' : '개인정보처리방침'}</a>
+                  <span>·</span>
+                  <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Terms & Refunds' : '이용약관·환불규정'}</a>
                   <span>·</span>
                   <a href="/delete-account.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Account & Data Deletion' : '계정 및 데이터 삭제 안내'}</a>
                 </div>

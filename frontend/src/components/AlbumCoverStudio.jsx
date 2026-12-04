@@ -186,6 +186,7 @@ export default function AlbumCoverStudio({
   onConsumeShells,
   onSyncShellTokens = null,
   onOpenAuth,
+  onOpenShop = null,
 }) {
   const isEn = lang === 'en';
   const activeArtStyles = isEn ? ART_STYLES_EN : ART_STYLES;
@@ -366,6 +367,10 @@ export default function AlbumCoverStudio({
           ? `Insufficient 🐚 Shells (${shellTokens}/${COVER_SHELL_COST} · Earn +1 daily on check-in)`
           : `🐚 조개가 부족합니다! (현재 ${shellTokens}개 / 필요 ${COVER_SHELL_COST}개 · 매일 출석 시 +1개 적립)`
       );
+      onOpenShop?.({
+        requiredShells: COVER_SHELL_COST,
+        featureName: isEn ? 'AI Cover Art Studio' : 'AI 앨범 커버 3종 생성',
+      });
       return;
     }
     setError('');
@@ -1199,6 +1204,7 @@ export default function AlbumCoverStudio({
         cost={COVER_SHELL_COST}
         currentBalance={Number(shellTokens ?? 0)}
         lang={lang}
+        onOpenShop={onOpenShop}
         title={isEn ? `🐚 ${COVER_SHELL_COST} Shells required` : `🐚 조개 ${COVER_SHELL_COST}개가 필요해요!`}
         message={
           isEn
