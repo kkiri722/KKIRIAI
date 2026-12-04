@@ -38,44 +38,44 @@ const INTENSITY_OPTIONS = [
 ];
 
 const PREVIEW_LOADING_STEPS_KO = [
-  '하이라이트 30초 구간의 음압과 저역 밸런스를 살피고 있어요...',
+  '하이라이트 구간의 음압과 저역 밸런스를 살피고 있어요...',
   '먹먹한 대역을 걷어내고 보컬·악기 선명도를 다듬고 있어요...',
-  '클리핑 없는 -1.0 dBTP 마스터링 사운드로 완성하고 있어요!',
+  '클리핑 없는 상업 표준 마스터링 사운드로 완성하고 있어요!',
 ];
 
 const PREVIEW_LOADING_STEPS_EN = [
-  'Scanning 30s highlight loudness and low-end balance...',
+  'Scanning highlight loudness and low-end balance...',
   'Cleaning mud and polishing vocal & instrument clarity...',
-  'Locking in a clip-safe -1.0 dBTP master preview!',
+  'Locking in a clip-safe studio master preview!',
 ];
 
 const FULL_MASTER_STEPS_KO = [
-  'KKIRI 스튜디오 48kHz 콘솔에 원음 트랙을 불러오고 있어요...',
-  '120Hz 이하 저역을 단단하게 모으고 보컬 포켓 EQ를 잡는 중이에요...',
-  '3밴드 멀티밴드 글루로 드럼과 멜로디에 탄력을 불어넣고 있어요...',
-  '4x 오버샘플링 트루피크 리미터(-1.0 dBTP)로 상업 음압을 맞추고 있어요...',
+  'KKIRI AI 마스터링 콘솔에 원음 트랙을 불러오고 있어요...',
+  '저역대를 단단하게 모으고 보컬 포켓 밸런스를 잡는 중이에요...',
+  '멀티밴드 다이내믹스로 드럼과 멜로디에 탄력을 불어넣고 있어요...',
+  '트루피크 리미터로 클리핑 없이 상업 음압을 맞추고 있어요...',
   '고음질 풀버전 마스터 파일을 정밀 인코딩·검증하고 있어요...',
 ];
 
 const FULL_MASTER_STEPS_EN = [
-  'Loading your full track onto the 48kHz KKIRI Mastering Console...',
-  'Tightening sub-120Hz bass & carving vocal pocket clarity...',
-  'Applying 3-band multiband glue for commercial punch...',
-  'Finishing loudness with 4x oversampled -1.0 dBTP True-Peak limiting...',
+  'Loading your full track onto the KKIRI Mastering Console...',
+  'Tightening low-end punch & carving vocal pocket clarity...',
+  'Applying multiband dynamics for commercial glue...',
+  'Finishing loudness with clip-safe True-Peak limiting...',
   'Precision-encoding and verifying your full-track master file...',
 ];
 
 const FULL_MASTER_LOOP_KO = [
-  '전곡 48kHz 초정밀 DSP 연산 중 · 멈춘 것이 아니니 잠시만 기다려 주세요',
-  '4x 오버샘플링 트루피크(-1.0 dBTP) 클리핑 방지 정밀 검사 중...',
-  '유통사 규격 음압(LUFS) 타겟 및 스테레오 위상 밸런스 검증 중...',
+  '전곡 정밀 마스터링 연산 중 · 멈춘 것이 아니니 잠시만 기다려 주세요',
+  '트루피크 클리핑 방지 정밀 검사 중...',
+  '유통사 규격 음압 및 스테레오 위상 밸런스 검증 중...',
   '고음질 마스터 파일 패키징 및 다운로드 전송 준비 중...',
 ];
 
 const FULL_MASTER_LOOP_EN = [
-  'Running full-track 48kHz DSP across every sample—working normally...',
-  'Verifying 4x oversampled True-Peak (-1.0 dBTP) clip safety...',
-  'Checking commercial LUFS target & stereo phase balance...',
+  'Running full-track mastering DSP—working normally...',
+  'Verifying True-Peak clip safety across the entire track...',
+  'Checking commercial loudness target & stereo phase balance...',
   'Packaging your high-res master file for download...',
 ];
 
@@ -832,8 +832,8 @@ export default function MasteringStudio({
             {previewElapsedSec >= 5 && (
               <div style={{ fontSize: '11.5px', color: '#bae6fd', lineHeight: 1.45, background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', borderRadius: '8px', padding: '7px 10px' }}>
                 {isEn
-                  ? 'Precision 48kHz DSP analysis in progress — first run may take a few extra seconds.'
-                  : '48kHz 정밀 마스터링 연산 중이에요 · 첫 실행 시 몇 초 더 걸릴 수 있으니 잠시만 기다려 주세요!'}
+                  ? 'Precision mastering analysis in progress — first run may take a few extra seconds.'
+                  : '정밀 마스터링 연산 중이에요 · 첫 실행 시 몇 초 더 걸릴 수 있으니 잠시만 기다려 주세요!'}
               </div>
             )}
           </div>
@@ -993,7 +993,7 @@ export default function MasteringStudio({
                     <span>{activeBannerText}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', maxWidth: '380px', margin: '0 auto 5px', fontSize: '11.5px', fontWeight: 800, color: '#a1a1aa' }}>
-                    <span>{isEn ? 'Full-Track 48kHz DSP' : '전곡 48kHz 정밀 DSP 연산'}</span>
+                    <span>{isEn ? 'Full-Track Studio DSP' : '전곡 정밀 마스터링 연산'}</span>
                     <span style={{ color: '#4ade80' }}>
                       {fullPct}% · {isEn ? `Elapsed ${fmtTime(fullElapsedSec)}` : `경과 ${fmtTime(fullElapsedSec)}`}
                     </span>
@@ -1055,8 +1055,8 @@ export default function MasteringStudio({
                         : '⏳ 정밀 마스터링을 위해 약 20~60초 정도 소요돼요'}
                     </strong>
                     {isEn
-                      ? `Unlike the 30s preview, KKIRI processes every 48kHz sample across the full track with 4x oversampled limiting and ${outputFormat === 'wav' ? 'lossless WAV' : '320kbps MP3'} encoding. It hasn't frozen—please keep this screen open!`
-                      : `30초 미리듣기와 달리 곡 전체를 48kHz·4배 오버샘플링으로 1샘플씩 정밀 연산하고 ${outputFormat === 'wav' ? '무손실 WAV' : '320kbps MP3'}로 인코딩하느라 시간이 걸립니다. 멈춘 것이 아니니 창을 닫지 말고 잠시만 기다려 주세요!`}
+                      ? `Unlike the 30s preview, KKIRI processes every sample across the full track with True-Peak safe limiting and ${outputFormat === 'wav' ? 'lossless WAV' : '320kbps MP3'} encoding. It hasn't frozen—please keep this screen open!`
+                      : `30초 미리듣기와 달리 곡 전체를 정밀 연산하고 ${outputFormat === 'wav' ? '무손실 WAV' : '320kbps MP3'}로 인코딩하느라 시간이 걸립니다. 멈춘 것이 아니니 창을 닫지 말고 잠시만 기다려 주세요!`}
                   </div>
                 </div>
               );

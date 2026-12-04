@@ -2170,6 +2170,7 @@ class GooglePlayVerifyRequest(BaseModel):
     purchase_token: str
     price_amount_micros: int | None = None
     currency_code: str | None = None
+    terms_version: str | None = None
 
 
 @app.get("/api/billing/catalog")
@@ -2189,6 +2190,7 @@ async def verify_google_play_purchase_endpoint(
         purchase_token=payload.purchase_token,
         price_amount_micros=payload.price_amount_micros,
         currency_code=payload.currency_code,
+        terms_version=payload.terms_version,
     )
 
 
@@ -2228,7 +2230,12 @@ async def verify_title_shells(authorization: str | None = Header(default=None)):
 async def consume_title_shells(authorization: str | None = Header(default=None)):
     bearer = _extract_bearer_token(authorization)
     _DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=_TITLE_SHELL_COST)
-    deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_TITLE_SHELL_COST)
+    deduct = _DEEP_COACH_GUARD.consume_user_shells(
+        bearer,
+        cost=_TITLE_SHELL_COST,
+        feature="title_picker",
+        meta={"cost": _TITLE_SHELL_COST},
+    )
     return {
         "status": "success",
         "shells_spent": _TITLE_SHELL_COST,
@@ -2342,7 +2349,12 @@ async def deep_coach_endpoint(
             lang=lang,
         )
 
-        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_DEEP_COACH_SHELL_COST)
+        deduct = _DEEP_COACH_GUARD.consume_user_shells(
+            bearer,
+            cost=_DEEP_COACH_SHELL_COST,
+            feature="deep_coach",
+            meta={"daw": daw_id, "lang": lang},
+        )
         return {
             "status": "success",
             "file_name": file.filename,
@@ -2533,7 +2545,12 @@ async def master_full_endpoint(
                 fmt_norm,
             )
 
-        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=master_cost)
+        deduct = _DEEP_COACH_GUARD.consume_user_shells(
+            bearer,
+            cost=master_cost,
+            feature=f"master_{fmt_norm}",
+            meta={"style": style_norm, "intensity": inten_norm, "format": fmt_norm},
+        )
         tokens_rem = deduct.get("tokens")
 
         import base64 as _m_b64
@@ -3118,11 +3135,30 @@ def generate_cover(
         with _TPE(max_workers=3) as ex:
             covers = list(ex.map(_make, variants))
 
-        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_COVER_SHELL_COST)
+        all_mock = all(c["source"] == "mock" for c in covers)
+        if provider and all_mock:
+            raise HTTPException(
+                status_code=503,
+                detail="AI 앨범 커버 생성 서버 연결이 일시적으로 지연되고 있습니다. 잠시 후 다시 시도해 주세요. (조개는 차감되지 않았습니다.)",
+            )
+
+        if all_mock:
+            shells_spent = 0
+            tokens_remaining = wallet.get("tokens")
+        else:
+            deduct = _DEEP_COACH_GUARD.consume_user_shells(
+                bearer,
+                cost=_COVER_SHELL_COST,
+                feature="cover_studio",
+                meta={"genre": genre, "market": market, "art_style": art_style},
+            )
+            shells_spent = _COVER_SHELL_COST
+            tokens_remaining = deduct.get("tokens")
+
         trend_info = _get_genre_trend(genre, market)
         return {
             "status": "success",
-            "mode": "mock" if all(c["source"] == "mock" for c in covers) else (provider or "mock"),
+            "mode": "mock" if all_mock else (provider or "mock"),
             "genre": genre,
             "market": market,
             "art_style": art_style,
@@ -3132,8 +3168,8 @@ def generate_cover(
             "trend_sample_count": trend_info.get("n", 0),
             "total_db_count": _COVER_TRENDS.get("meta", {}).get("total_rows", 15824),
             "covers": covers,
-            "shells_spent": _COVER_SHELL_COST,
-            "tokens_remaining": deduct.get("tokens"),
+            "shells_spent": shells_spent,
+            "tokens_remaining": tokens_remaining,
         }
     finally:
         _DEEP_COACH_GUARD.release_user_inflight(cover_lock_key)

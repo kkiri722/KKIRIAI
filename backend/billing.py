@@ -481,6 +481,7 @@ def verify_and_credit_google_play_purchase(
     purchase_token: str,
     price_amount_micros: int | None = None,
     currency_code: str | None = None,
+    terms_version: str | None = None,
 ) -> dict[str, Any]:
     """Full server-side checkout verification and idempotent shell credit pipeline."""
     user = verify_supabase_user(bearer_token)
@@ -493,6 +494,14 @@ def verify_and_credit_google_play_purchase(
     authoritative_shells = int(SHELL_PRODUCTS[clean_pid]["shells"])
 
     receipt = verify_google_play_receipt(clean_pid, clean_token)
+    raw_receipt = dict(receipt.get("raw") or {})
+    clean_terms = (terms_version or "").strip()
+    if clean_terms:
+        raw_receipt["_client_consent"] = {
+            "terms_version": clean_terms[:64],
+            "accepted_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+
     credit_res = credit_shells_atomic(
         user_id=user["user_id"],
         product_id=clean_pid,
@@ -501,7 +510,7 @@ def verify_and_credit_google_play_purchase(
         shells=authoritative_shells,
         price_amount_micros=price_amount_micros,
         currency_code=currency_code,
-        raw_receipt=receipt.get("raw"),
+        raw_receipt=raw_receipt,
         provider="google_play",
     )
 

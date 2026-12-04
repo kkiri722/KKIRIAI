@@ -81,15 +81,15 @@ export const getKeyName = (keyCode, mode) => {
 
 const STEPPER_STEPS = [
   '🌊 곡의 45초 하이라이트 & 15초 바이럴 구간 정밀 추출 중...',
-  '🧠 7만 곡 이상을 학습한 AI가 흥행 공식 분석 중...',
+  '🧠 대규모 차트 데이터를 학습한 AI가 흥행 공식 분석 중...',
   '🎧 청각 딥러닝 AI가 보컬·사운드 질감 모니터링 중...',
   '📈 최신 음악 인기 차트 트렌드 & 가장 근접한 히트곡 1:1 대조 중...',
 ];
 
 const STEPPER_STEPS_EN = [
   'Extracting 45s highlight & 15s viral hook...',
-  'Analyzing commercial hit formula across 73,975 chart tracks...',
-  '48kHz Deep Learning monitoring vocal clarity & mix texture...',
+  'Analyzing commercial hit formula across large-scale chart data...',
+  'Deep audio AI monitoring vocal clarity & mix texture...',
   'Benchmarking against latest global chart trends & reference hits...',
 ];
 
@@ -1187,7 +1187,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#a1a1aa';
       ctx.font = `700 17px ${FONT}`;
       ctx.fillText(
-        isEn ? 'HIT SCORE (55% Comp + 45% Sound)' : 'HIT SCORE (작곡 55% + 사운드 45%)',
+        isEn ? 'HIT SCORE (Composition + Sound)' : 'HIT SCORE (작곡·편곡 + 사운드)',
         80,
         274
       );
@@ -1197,7 +1197,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#d4d4d8';
       ctx.font = `700 15px ${FONT}`;
       ctx.fillText(
-        isEn ? `Composition Spec (55%): ${leftML} pts` : `작곡·편곡 점수 (55%): ${leftML}점`,
+        isEn ? `Composition Spec: ${leftML} pts` : `작곡·편곡 점수: ${leftML}점`,
         80,
         368
       );
@@ -1207,7 +1207,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#a1a1aa';
       ctx.font = `700 17px ${FONT}`;
       ctx.fillText(
-        isEn ? 'Sound Quality (45% · 48kHz Deep Scan)' : '사운드 완성도 (45% · 48kHz 청음)',
+        isEn ? 'Sound Quality (Deep Audio Scan)' : '사운드 완성도 (청각 정밀 스캔)',
         rx + 24,
         274
       );
@@ -1217,7 +1217,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#d8b4fe';
       ctx.font = `700 15px ${FONT}`;
       ctx.fillText(
-        isEn ? 'CLAP 48kHz Audio Neural Analysis' : 'CLAP 48kHz 청각 딥러닝 정밀 분석',
+        isEn ? 'Audio Neural Fidelity Analysis' : '청각 딥러닝 정밀 분석',
         rx + 24,
         368
       );
@@ -1371,8 +1371,8 @@ export default function SingleAnalyzer({
       ctx.font = `600 14.5px ${FONT}`;
       ctx.fillText(
         isEn
-          ? '* Commercial fit measured purely via 48kHz audio DNA & chart specs—zero hype bias'
-          : '※ 외부 마케팅·팬덤 변수를 배제한 순수 오디오 스펙·48kHz 딥러닝 기반 상업 시장 부합도',
+          ? '* Commercial fit measured purely via audio DNA & chart specs—zero hype bias'
+          : '※ 외부 마케팅·팬덤 변수를 배제한 순수 오디오 스펙·딥러닝 기반 상업 시장 부합도',
         218,
         1262
       );
@@ -1477,8 +1477,8 @@ export default function SingleAnalyzer({
           <h3 className="loading-dynamic-title">{activeSteps[loadingStep]}</h3>
           <p className="loading-sub-desc">
             {isEn
-              ? 'Left Brain (73,975-track Chart ML Engine) & Right Brain (LAION-CLAP 48kHz Audio AI) are scanning your highlight.'
-              : '좌뇌(73,975곡 차트 스펙 엔진)와 우뇌(LAION-CLAP 48kHz 청각 신경망)가 하이라이트 구간을 정밀 분석 중입니다'}
+              ? 'Dual-Brain Engines (Chart Structure AI & Deep Audio AI) are scanning your highlight.'
+              : '좌뇌(차트 스펙 분석 엔진)와 우뇌(청각 딥러닝 엔진)가 하이라이트 구간을 정밀 분석 중입니다'}
           </p>
           <div className="loading-step-bar">
             <div
@@ -1519,7 +1519,7 @@ export default function SingleAnalyzer({
               </strong>
               <br />
               {isEn
-                ? 'KKIRI is waking up the 48kHz audio engine — '
+                ? 'KKIRI is waking up the AI audio engine — '
                 : 'KKIRI가 음악을 정밀하게 분석하는 중이니까요 '}
               <span style={{ color: '#94a3b8' }}>
                 {isEn
@@ -1712,8 +1712,8 @@ export default function SingleAnalyzer({
                 </div>
                 <div className="dropzone-sub-text">
                   {isEn
-                    ? '48kHz Lossless Waveform Scan · 18 Audio DNA Specs'
-                    : '48kHz 무손실 파형 스캔 · 18개 오디오 DNA 자동 추출'}
+                    ? 'Studio Waveform Scan · Full Audio DNA Extraction'
+                    : '고해상도 파형 스캔 · 오디오 DNA 자동 추출'}
                 </div>
               </>
             )}
@@ -2094,7 +2094,7 @@ export default function SingleAnalyzer({
               <div className="brain-score-card blue">
                 <div className="brain-card-head">
                   <span style={{ color: '#38bdf8', fontWeight: 800 }}>
-                    {isEn ? 'Composition (55%)' : '작곡·편곡 (55%)'}
+                    {isEn ? 'Composition & Arrangement' : '작곡·편곡'}
                   </span>
                   <strong style={{ color: '#fff', fontSize: '13.5px' }}>
                     {isEn ? `${leftScore} pts` : `${leftScore}점`}
@@ -2117,7 +2117,7 @@ export default function SingleAnalyzer({
               <div className="brain-score-card purple">
                 <div className="brain-card-head">
                   <span style={{ color: '#c084fc', fontWeight: 800 }}>
-                    {isEn ? 'Sound Quality (45%)' : '사운드 완성도 (45%)'}
+                    {isEn ? 'Sound Quality' : '사운드 완성도'}
                   </span>
                   <strong style={{ color: '#fff', fontSize: '13.5px' }}>
                     {isEn ? `${rightScore} pts` : `${rightScore}점`}
@@ -2780,8 +2780,8 @@ export default function SingleAnalyzer({
                   title={isEn ? 'Unlock Deep Coach DAW Prescriptions?' : 'Deep Coach 초 단위 · DAW 정밀 처방을 열까요?'}
                   message={
                     isEn
-                      ? 'Combines studio LUFS/Phase measurements with 36s highlight analysis to generate exact timestamped mix notes and DAW knob settings.\n(Shells are deducted only after the report succeeds.)'
-                      : '실측 스튜디오 수치와 하이라이트 36초 구간 분석을 결합해 초 단위 타임코드 노트와 DAW 실전 노브 세팅표를 생성합니다.\n(리포트 생성이 정상 완료된 후에만 조개 3개가 차감됩니다.)'
+                      ? 'Combines studio audio measurements with highlight ear auditioning to generate timestamped mix notes and DAW knob settings.\n(Shells are deducted only after the report succeeds.)'
+                      : '실측 스튜디오 수치와 하이라이트 정밀 청음을 결합해 초 단위 타임코드 노트와 DAW 실전 노브 세팅표를 생성합니다.\n(리포트 생성이 정상 완료된 후에만 조개 3개가 차감됩니다.)'
                   }
                   confirmLabel={isEn ? `Unlock Prescriptions (🐚 ${DEEP_COACH_SHELL_COST})` : `정밀 처방 열기 (🐚 ${DEEP_COACH_SHELL_COST}개)`}
                 />
@@ -2826,7 +2826,7 @@ export default function SingleAnalyzer({
           {meter && ls && tp && sp && mx && (
             <div className="studio-meter-board">
               <div className="studio-meter-board-title">
-                {isEn ? 'STUDIO MASTERING METER (ITU-R BS.1770 / 4× TRUE PEAK)' : 'STUDIO MASTERING METER · 스튜디오 표준 계측'}
+                {isEn ? 'STUDIO MASTERING METER' : 'STUDIO MASTERING METER · 스튜디오 표준 계측'}
               </div>
               <div className="studio-meter-grid">
                 <div className="studio-meter-card">
@@ -2845,7 +2845,7 @@ export default function SingleAnalyzer({
                 <div className="studio-meter-card">
                   <div className="studio-meter-label">
                     <span className="studio-meter-dot" style={{ background: tpColor }} />
-                    {isEn ? 'TRUE PEAK (4× ISP)' : '트루 피크 (4× ISP)'}
+                    {isEn ? 'TRUE PEAK' : '트루 피크'}
                   </div>
                   <div className="studio-meter-val" style={{ color: tpColor }}>
                     {tp.true_peak_dbtp > 0 ? `+${tp.true_peak_dbtp}` : tp.true_peak_dbtp} dBTP

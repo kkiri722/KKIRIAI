@@ -235,6 +235,58 @@ class BillingTests(unittest.TestCase):
         self.assertIsNone(res_err)
         self.assertIsNone(guard.reward_daily_analysis_shell(""))
 
+    def test_terms_consent_attached_to_raw_receipt(self):
+        with (
+            patch.object(billing, "verify_supabase_user", return_value={"user_id": "user-uuid-1", "email": "p@kkiri.ai"}),
+            patch.object(
+                billing,
+                "verify_google_play_receipt",
+                return_value={
+                    "order_id": "GPA.CONSENT-1",
+                    "purchase_state": 0,
+                    "consumption_state": 0,
+                    "acknowledgement_state": 0,
+                    "raw": {"purchaseState": 0},
+                },
+            ),
+            patch.object(
+                billing,
+                "credit_shells_atomic",
+                return_value={"ok": True, "already_credited": False, "shells_added": 10, "tokens_remaining": 13},
+            ) as mock_credit,
+            patch.object(billing, "consume_google_play_receipt", return_value=True),
+        ):
+            billing.verify_and_credit_google_play_purchase(
+                bearer_token="a.b.c",
+                product_id="kkiri_shells_10",
+                purchase_token="play-tok-consent",
+                terms_version="2026-12-04",
+            )
+
+        raw_arg = mock_credit.call_args.kwargs["raw_receipt"]
+        self.assertEqual(raw_arg["_client_consent"]["terms_version"], "2026-12-04")
+        self.assertTrue(raw_arg["_client_consent"]["accepted_at_utc"].endswith("Z"))
+
+    def test_guard_blocks_refund_abuser_and_logs_feature(self):
+        guard = SupabaseShellGuard()
+        with patch.object(
+            guard,
+            "_supabase_request",
+            return_value=[{"user_id": "u-bad", "tokens": 20, "billing_blocked": True}],
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                guard.verify_user_and_balance("a.b.c", required_shells=3)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        with patch.object(
+            guard,
+            "_supabase_request",
+            return_value={"ok": False, "blocked": True, "tokens": 20, "message": "제한 계정"},
+        ):
+            with self.assertRaises(HTTPException) as ctx_consume:
+                guard.consume_user_shells("a.b.c", cost=3, feature="deep_coach", meta={"daw": "ableton"})
+        self.assertEqual(ctx_consume.exception.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

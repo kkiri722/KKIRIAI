@@ -135,6 +135,7 @@ export default function ShellShopModal({
         lang,
         priceAmountMicros: pack.priceAmountMicros ?? null,
         currencyCode: pack.currencyCode ?? null,
+        termsVersion: '2026-12-04',
       });
 
       if (res?.canceled) {
@@ -692,7 +693,13 @@ export default function ShellShopModal({
                       color: row.status === 'completed' ? '#1ed760' : '#f87171',
                     }}
                   >
-                    {row.status}
+                    {row.status === 'completed'
+                      ? (isEn ? 'Completed' : '결제 완료')
+                      : row.status === 'refunded'
+                        ? (isEn ? 'Refunded' : '환불 회수')
+                        : row.status === 'revoked'
+                          ? (isEn ? 'Revoked' : '취소 회수')
+                          : row.status}
                   </span>
                 </div>
               ))

@@ -33,22 +33,22 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q1',
     q: 'Q1. 업로드한 내 미발매 음원이 외부에 유출되거나 AI 학습에 쓰이지 않나요?',
-    a: '절대 안심하세요! 기본 1곡 분석은 외부 LLM 전송 없이 서버 메모리에서 스펙 추출 직후 영구 삭제됩니다. 선택 기능인 정밀 청음 Deep Coach 실행 시에도 36초 하이라이트 구간만 비학습(Zero-Retention) 유료 API로 청음한 뒤 임시 오디오를 즉시 삭제합니다.',
+    a: '절대 안심하세요! 업로드하신 음원은 분석 및 마스터링 처리 직후 서버에서 즉시 영구 삭제(Zero-Retention)되며, 어떠한 경우에도 외부에 공개되거나 AI 모델 학습에 활용되지 않습니다.',
   },
   {
     id: 'q2',
-    q: 'Q2. 종합 점수는 어떤 기준으로 계산되나요? (단일곡 55:45 · 타이틀곡 75:25)',
-    a: "아티스트 인지도나 마케팅 거품을 배제하고, 단일곡 정밀 분석은 작곡·편곡 구조 경쟁력 55%(좌뇌 CatBoost · 73,975곡 차트 기준)와 스튜디오 Pro 미터링(LUFS·True Peak·M/S 위상·보컬 포켓) + LAION-CLAP 48kHz 사운드 완성도 45%(우뇌 Engine B v2)를 결합해 산출합니다. 다중 비교 '타이틀곡 선정'은 상업성 우선 기준인 75 : 25를 적용하며, 작곡 점수가 75점 이상인데 믹싱만 아쉬운 곡은 '💎 다이아몬드 원석' 게이트로 보호됩니다.",
+    q: 'Q2. 종합 점수는 어떤 기준으로 계산되나요?',
+    a: "아티스트 인지도나 마케팅 거품을 배제하고, 곡의 작곡·편곡 구조 경쟁력과 스튜디오 음향 완성도(음압·밸런스·보컬 선명도)를 입체적으로 결합해 산출합니다. 다중 비교 '타이틀곡 선정'은 대중성과 상업적 잠재력에 더욱 무게를 두며, 작곡 잠재력이 뛰어나지만 믹싱만 아쉬운 곡은 '💎 다이아몬드 원석' 배지로 놓치지 않게 표시해 드립니다.",
   },
   {
     id: 'q3',
     q: 'Q3. 음악 파일을 올렸는데 분석이 안 되거나 비음악 안내가 떠요.',
-    a: '쾌적한 분석을 위해 25MB 이하의 .mp3, .wav, .m4a, .flac 파일을 지원합니다. 고용량 WAV 파일은 MP3(320kbps)로 변환해 올려주시고, 악기 반주나 멜로디가 없는 통화 녹음·단순 음성 메모는 AI가 자동으로 필터링합니다. (AI 서버가 절전 상태에서 깨어나는 첫 분석에는 10~20초가 걸릴 수 있습니다.)',
+    a: '쾌적한 분석을 위해 25MB 이하의 .mp3, .wav, .m4a, .flac 파일을 지원합니다. 고용량 WAV 파일은 MP3(320kbps)로 변환해 올려주시고, 악기 반주나 멜로디가 없는 통화 녹음·단순 음성 메모는 AI가 자동으로 필터링합니다. (서버가 절전 상태에서 깨어나는 첫 분석에는 10~20초가 걸릴 수 있습니다.)',
   },
   {
     id: 'q4',
     q: 'Q4. 같은 곡인데 믹싱을 수정해서 다시 올리면 점수가 바뀌나요?',
-    a: "네! 보컬 밸런스, 저역(Bass) 뭉침, 음압(LUFS/dB)을 사운드 처방전에 맞춰 다듬은 뒤 재업로드하시면 '믹싱·사운드 완성도' 점수와 종합 점수가 실제로 상승하는 것을 확인하실 수 있습니다.",
+    a: "네! 사운드 처방전에 맞춰 보컬 밸런스, 저역대 정리, 전체 음압을 다듬은 뒤 재업로드하시면 '믹싱·사운드 완성도' 점수와 종합 점수가 실제로 반영·상승하는 것을 확인하실 수 있습니다.",
   },
   {
     id: 'q5',
@@ -61,12 +61,12 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q1',
     q: 'Q1. Could my unreleased demo leak or be used to train AI models?',
-    a: 'Never. Standard Single Track analysis runs in-memory with zero external LLM transfer and deletes your file immediately. When you optionally trigger Deep Coach, only a 36s highlight clip is audited via a non-training paid API and temporary audio is deleted right away.',
+    a: 'Never. Uploaded audio is permanently deleted from our servers immediately after analysis or mastering (Zero-Retention) and is never shared externally or used to train AI models.',
   },
   {
     id: 'q2',
-    q: 'Q2. How is the Overall Hit Score calculated? (Single 55:45 · Title Picker 75:25)',
-    a: 'Stripping out marketing or fame bias, Single Track Analysis combines Composition & Arrangement Structure (55%, Left-Brain CatBoost across 73,975 chart hits) with Studio Pro Metering (LUFS, True Peak, M/S Phase, Vocal Pocket) + 48kHz LAION-CLAP Sound Quality (45%, Right-Brain Engine B v2). Multi-Track Title Picker keeps a commercial-first 75 : 25 split, and tracks with 75+ composition scores that only need mix polish receive special "💎 Rough Diamond" protection.',
+    q: 'Q2. How is the Overall Hit Score calculated?',
+    a: 'Stripping out fame or marketing bias, your score combines songwriting & arrangement competitiveness with studio-grade sound polish (loudness, balance, and vocal clarity). Multi-Track Title Picker places greater weight on commercial hit potential, while tracks with strong songwriting that only need mix polish are highlighted with a "💎 Rough Diamond" badge.',
   },
   {
     id: 'q3',
@@ -76,7 +76,7 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q4',
     q: 'Q4. Will my score improve if I revise the mix and re-upload the same song?',
-    a: 'Yes! Once you refine vocal balance, low-end mud, and master loudness (LUFS/dB) following the AI Sound Doctor prescriptions and re-upload, both your Mixing & Sound Quality score and Overall Hit Score will reflect the upgrade.',
+    a: 'Yes! Once you refine vocal balance, low-end mud, and master loudness following the AI Sound Doctor prescriptions and re-upload, both your Mixing & Sound Quality score and Overall Hit Score will reflect the upgrade.',
   },
   {
     id: 'q5',
@@ -91,8 +91,8 @@ const GUIDE_STEPS_KO = [
     tab: 'single',
     title: 'STEP 1 · 1곡 정밀 분석 & 사운드 닥터 / Deep Coach',
     bullets: [
-      '음원을 업로드하면 55:45 듀얼 브레인 점수와 프로 스튜디오 미터링(LUFS·True Peak·M/S 위상), 45초 하이라이트·15초 숏폼 킬링파트를 무료로 분석합니다.',
-      "결과 화면의 무료 'AI 사운드 닥터'가 핵심 개선 포인트를 1줄씩 짚어주며, 실측 기반 믹싱·마스터링 정밀 파라미터 처방과 36초 직접 청음 코멘트는 'Deep Coach (🐚 3개)'에서 받아보세요.",
+      '음원을 업로드하면 듀얼 브레인 히트 점수와 프로 스튜디오 음향 계측, 하이라이트·숏폼 킬링파트를 무료로 분석합니다.',
+      "결과 화면의 무료 'AI 사운드 닥터'가 핵심 개선 포인트를 1줄씩 짚어주며, 실측 기반 믹싱·마스터링 정밀 파라미터 처방과 하이라이트 정밀 청음 코멘트는 'Deep Coach (🐚 3개)'에서 받아보세요.",
       '우측 상단 [리포트 카드 저장 (PNG)] 버튼으로 인스타 스토리용 인증 카드를 소장할 수 있습니다.',
     ],
   },
@@ -137,8 +137,8 @@ const GUIDE_STEPS_EN = [
     tab: 'single',
     title: 'STEP 1 · Single Track Analysis, Sound Doctor & Deep Coach',
     bullets: [
-      'Upload a track for free 55:45 Dual-Brain scoring, Pro Studio Metering (LUFS, True Peak, M/S Phase), 45s highlight & 15s short-form hook tracking.',
-      'Get free 1-line improvement takeaways from AI Sound Doctor, or unlock Deep Coach (3 🐚) for 36s ear audition, timestamp notes, and studio-calibrated mix/mastering parameter prescriptions.',
+      'Upload a track for free Dual-Brain Hit scoring, Pro Studio audio metering, highlight & short-form hook tracking.',
+      'Get free 1-line improvement takeaways from AI Sound Doctor, or unlock Deep Coach (3 🐚) for highlight ear audition, timestamp notes, and studio-calibrated mix/mastering parameter prescriptions.',
       'Export a shareable studio card via [Save Report Card (PNG)].',
     ],
   },
@@ -929,7 +929,7 @@ export default function App() {
           <div className="kkiri-splash-title">KKIRI AI</div>
           <div className="kkiri-splash-sub">
             {isEn
-              ? 'KKIRI is warming up the 48kHz audio studio...'
+              ? 'KKIRI is warming up the AI audio studio...'
               : 'KKIRI가 스튜디오 사운드 장비를 예열하고 있어요...'}
           </div>
           <div className="kkiri-splash-eq-row" aria-hidden="true">
@@ -1424,8 +1424,8 @@ export default function App() {
                       </div>
                       <div className="mypage-hub-sub">
                         {isEn
-                          ? 'Demo privacy · 55:45 / 75:25 score · Upload fixes · 🐚 Shells'
-                          : '미발매 보안 · 55:45 / 75:25 점수 기준 · 업로드 오류 · 🐚 조개 안내'}
+                          ? 'Demo privacy · Scoring criteria · Upload fixes · 🐚 Shells'
+                          : '미발매 보안 · 점수 산정 기준 · 업로드 오류 · 🐚 조개 안내'}
                       </div>
                     </button>
 
@@ -1492,14 +1492,14 @@ export default function App() {
                     <div className="eng-spec-content">
                       {isEn ? (
                         <>
-                          <p>• <strong>Dual-Brain Scoring:</strong> 73,975 chart tracks (CatBoost) + 48kHz ITU-R BS.1770 LUFS / 4x True Peak / M-S Phase / LAION-CLAP (Single 55:45 · Title Picker 75:25)</p>
-                          <p>• <strong>KKIRI MASTER DSP:</strong> 6-stage 48kHz adaptive mastering (M/S 115Hz mono bass, safe-clamped EQ, LR4 3-band glue, 4x oversampled soft-clipper &amp; -1.0 dBTP limiter)</p>
+                          <p>• <strong>Dual-Brain Scoring:</strong> Large-scale chart structure modeling combined with studio-grade acoustic metering &amp; neural audio evaluation</p>
+                          <p>• <strong>KKIRI MASTER DSP:</strong> Multi-stage adaptive mastering engine (low-end mono tightening, dynamic EQ, multi-band glue, and true-peak safe limiting)</p>
                           <p>• <strong>Zero-Retention Security:</strong> Uploaded tracks and rendered masters are permanently deleted immediately after processing</p>
                         </>
                       ) : (
                         <>
-                          <p>• <strong>듀얼 브레인 채점:</strong> 73,975곡 차트 학습(CatBoost) + 48kHz ITU-R BS.1770 LUFS · 4x True Peak · M/S 위상 · LAION-CLAP 결합 (단일곡 55:45 · 타이틀곡 75:25)</p>
-                          <p>• <strong>KKIRI MASTER DSP:</strong> 6단계 48kHz 적응형 마스터링(115Hz 저역 모노화 · 안전 클램핑 EQ · 3밴드 LR4 글루 · 4x 오버샘플링 소프트클리퍼 &amp; -1.0 dBTP 리미터)</p>
+                          <p>• <strong>듀얼 브레인 채점:</strong> 대규모 차트 데이터 기반 흥행 구조 분석 + 스튜디오 표준 음향 계측 및 오디오 AI 결합</p>
+                          <p>• <strong>KKIRI MASTER DSP:</strong> 멀티스테이지 적응형 마스터링 엔진 (저역 모노 정돈 · 다이내믹 EQ · 멀티밴드 컴프레션 · 트루피크 세이프 리미터)</p>
                           <p>• <strong>Zero-Retention 보안:</strong> 업로드 음원과 렌더링 파일은 처리 직후 서버에서 영구 삭제됩니다</p>
                         </>
                       )}

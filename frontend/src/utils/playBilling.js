@@ -172,6 +172,7 @@ export async function purchaseShellPack({
   lang = 'ko',
   priceAmountMicros = null,
   currencyCode = null,
+  termsVersion = null,
 }) {
   const isEn = lang === 'en';
   if (!accessToken) {
@@ -240,6 +241,7 @@ export async function purchaseShellPack({
         purchase_token: purchaseToken,
         price_amount_micros: priceAmountMicros,
         currency_code: currencyCode,
+        terms_version: termsVersion,
       }),
     });
     const data = await resp.json().catch(() => ({}));

@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS public.shell_purchases (
   currency_code TEXT,
   status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed', 'refunded', 'revoked')),
   raw_receipt JSONB,
+  terms_version TEXT,
+  terms_accepted_at TIMESTAMPTZ,
   revoked_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -25,6 +27,8 @@ CREATE TABLE IF NOT EXISTS public.shell_purchases (
 -- 기존 테이블 업그레이드 호환
 ALTER TABLE public.shell_purchases ALTER COLUMN user_id DROP NOT NULL;
 ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS unrecovered_shells INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS terms_version TEXT;
+ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
 ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
 
 ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS billing_blocked BOOLEAN NOT NULL DEFAULT FALSE;
@@ -62,6 +66,12 @@ DECLARE
   v_tokens INTEGER := 0;
   v_blocked BOOLEAN := FALSE;
   v_clean_token TEXT := BTRIM(COALESCE(p_purchase_token, ''));
+  v_terms_ver TEXT := NULLIF(BTRIM(COALESCE(p_raw_receipt -> '_client_consent' ->> 'terms_version', '')), '');
+  v_terms_ts TIMESTAMPTZ := CASE
+    WHEN NULLIF(BTRIM(COALESCE(p_raw_receipt -> '_client_consent' ->> 'terms_version', '')), '') IS NOT NULL
+    THEN NOW()
+    ELSE NULL
+  END;
 BEGIN
   IF p_user_id IS NULL THEN
     RAISE EXCEPTION 'p_user_id is required';
@@ -105,7 +115,9 @@ BEGIN
     price_amount_micros,
     currency_code,
     status,
-    raw_receipt
+    raw_receipt,
+    terms_version,
+    terms_accepted_at
   )
   VALUES (
     p_user_id,
@@ -117,7 +129,9 @@ BEGIN
     p_price_amount_micros,
     NULLIF(BTRIM(COALESCE(p_currency_code, '')), ''),
     'completed',
-    p_raw_receipt
+    p_raw_receipt,
+    v_terms_ver,
+    v_terms_ts
   )
   ON CONFLICT (purchase_token) DO NOTHING
   RETURNING id INTO v_purchase_id;
@@ -336,3 +350,88 @@ $$;
 
 REVOKE ALL ON FUNCTION public.reward_daily_analysis_shell() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.reward_daily_analysis_shell() TO authenticated;
+
+-- 7) 조개 사용(차감) 불변 원장 테이블 (환불/분쟁 시 사용 시점·기능 증빙용)
+CREATE TABLE IF NOT EXISTS public.shell_usage_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  feature_code TEXT NOT NULL,
+  shells_spent INTEGER NOT NULL CHECK (shells_spent > 0),
+  balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
+  metadata JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_shell_usage_logs_user_created
+  ON public.shell_usage_logs (user_id, created_at DESC);
+
+ALTER TABLE public.shell_usage_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "usage_logs_select_own" ON public.shell_usage_logs;
+CREATE POLICY "usage_logs_select_own"
+  ON public.shell_usage_logs FOR SELECT
+  USING (auth.uid() = user_id);
+
+-- 8) 조개 차감 RPC (부정 환불 차단 계정 체크 + 사용 원장 자동 기록)
+DROP FUNCTION IF EXISTS public.consume_shells(INTEGER);
+DROP FUNCTION IF EXISTS public.consume_shells(INTEGER, TEXT, JSONB);
+CREATE OR REPLACE FUNCTION public.consume_shells(
+  p_cost INTEGER DEFAULT 3,
+  p_feature TEXT DEFAULT 'studio_feature',
+  p_meta JSONB DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_tokens INTEGER := 0;
+  v_blocked BOOLEAN := FALSE;
+  v_feature TEXT := COALESCE(NULLIF(BTRIM(p_feature), ''), 'studio_feature');
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated';
+  END IF;
+  IF p_cost IS NULL OR p_cost <= 0 THEN
+    RAISE EXCEPTION 'Invalid cost';
+  END IF;
+
+  SELECT COALESCE(tokens, 0), COALESCE(billing_blocked, FALSE)
+  INTO v_tokens, v_blocked
+  FROM public.user_wallets
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', FALSE, 'tokens', 0, 'message', '지갑 정보를 찾을 수 없습니다.');
+  END IF;
+
+  IF v_blocked THEN
+    RETURN jsonb_build_object(
+      'ok', FALSE,
+      'blocked', TRUE,
+      'tokens', v_tokens,
+      'message', '부정 환불 이력으로 서비스 이용이 제한된 계정입니다. 1:1 고객센터에 문의해 주세요.'
+    );
+  END IF;
+
+  IF v_tokens < p_cost THEN
+    RETURN jsonb_build_object('ok', FALSE, 'tokens', v_tokens, 'message', '조개가 부족합니다.');
+  END IF;
+
+  UPDATE public.user_wallets
+  SET tokens = v_tokens - p_cost
+  WHERE user_id = v_uid
+  RETURNING tokens INTO v_tokens;
+
+  INSERT INTO public.shell_usage_logs (user_id, feature_code, shells_spent, balance_after, metadata)
+  VALUES (v_uid, v_feature, p_cost, v_tokens, p_meta);
+
+  RETURN jsonb_build_object('ok', TRUE, 'tokens', v_tokens);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.consume_shells(INTEGER, TEXT, JSONB) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.consume_shells(INTEGER, TEXT, JSONB) TO authenticated;

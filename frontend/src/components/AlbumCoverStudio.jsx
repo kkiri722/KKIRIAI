@@ -41,7 +41,7 @@ const DEFAULT_GENRE_SIGNATURE = {
 };
 
 const COVER_LOADING_STEPS = [
-  '73,975곡 음원 스펙 & 15,824곡 차트 커버 빅데이터에서 시그니처 컬러를 추출하고 있어요...',
+  '차트 음원 스펙 & 앨범 커버 빅데이터에서 시그니처 컬러를 추출하고 있어요...',
   'KKIRI가 당신의 음악 DNA에 딱 맞는 전용 물감을 팔레트에 짜서 섞고 있어요!',
   '캔버스 위에 붓터치로 물감을 묻혀가며 3가지 앨범 자켓 시안을 정성껏 그리고 있어요...',
   '조명과 색감 디테일을 다듬고 타이포그래피 각인을 선명하게 마무리하고 있어요!',
@@ -49,7 +49,7 @@ const COVER_LOADING_STEPS = [
 ];
 
 const COVER_LOADING_STEPS_EN = [
-  'Extracting signature chart palettes from 73,975 audio specs & 15,824 chart covers...',
+  'Extracting signature chart palettes from chart audio & cover big data...',
   'Mixing custom pigments tuned specifically to your track’s sonic DNA...',
   'Drafting 3 tailored album artwork concepts on studio canvas...',
   'Refining lighting contrast and crisp release typography...',
