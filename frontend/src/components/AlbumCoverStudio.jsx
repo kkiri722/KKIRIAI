@@ -982,10 +982,8 @@ export default function AlbumCoverStudio({
         <div className="glass-panel cover-step-card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {loading && (
             <div style={{ padding: '18px 14px', borderRadius: '12px', background: 'rgba(15, 15, 22, 0.75)', border: '1px solid rgba(30,215,96,0.35)', textAlign: 'center' }}>
-              <div className="ai-pulse-orb" style={{ margin: '0 auto 12px', position: 'relative', width: '68px', height: '68px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <div className="kkiri-holo-avatar lg">
-                  <img src="/icon-192.png" alt="KKIRI" />
-                </div>
+              <div className="kkiri-loading-stage" style={{ width: '84px', height: '84px', marginBottom: '10px' }}>
+                <img src="/kkiri-loading.webp" alt="KKIRI" />
               </div>
 
               <div style={{ fontSize: '15px', fontWeight: 900, color: '#1ed760', marginBottom: '6px' }}>

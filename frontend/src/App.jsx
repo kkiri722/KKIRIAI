@@ -365,6 +365,12 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [splashState]);
 
+  useEffect(() => {
+    if (splashState !== 'done') return;
+    const img = new Image();
+    img.src = '/kkiri-loading.webp';
+  }, [splashState]);
+
   const persistHistoryLocal = (list, latestData = null) => {
     try {
       localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(list));

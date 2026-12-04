@@ -1148,14 +1148,14 @@ export default function SingleAnalyzer({
 
       // 4. 듀얼 스코어 카드 2분할
       const cardW = (W - 136) / 2;
-      const leftML = result.dual_brain?.left_brain_ml?.score ?? hitProbPercent;
-      const rightDL = result.dual_brain?.right_brain_dl?.score ?? 72;
+      const leftML = result.dual_scores?.engine_a_score ?? result.engine_a_score ?? result.dual_brain?.left_brain_ml?.score ?? hitProbPercent;
+      const rightDL = result.dual_scores?.engine_b_score ?? result.engine_b_score ?? result.dual_brain?.right_brain_dl?.score ?? 72;
 
       roundRect(56, 240, cardW, 146, 20, 'rgba(30, 215, 96, 0.10)', 'rgba(30, 215, 96, 0.45)', 2);
       ctx.fillStyle = '#a1a1aa';
       ctx.font = `700 17px ${FONT}`;
       ctx.fillText(
-        isEn ? 'Genre Hit Score (55% Eng A + 45% Eng B)' : '장르 내 히트 스코어 (작곡 55% + 사운드 45%)',
+        isEn ? 'HIT SCORE (55% Comp + 45% Sound)' : 'HIT SCORE (작곡 55% + 사운드 45%)',
         80,
         274
       );
@@ -1165,7 +1165,7 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#d4d4d8';
       ctx.font = `700 15px ${FONT}`;
       ctx.fillText(
-        isEn ? `CatBoost Spec Score: ${leftML} pts` : `CatBoost 스펙 점수: ${leftML}점`,
+        isEn ? `Composition Spec (55%): ${leftML} pts` : `작곡·편곡 점수 (55%): ${leftML}점`,
         80,
         368
       );
@@ -1175,17 +1175,17 @@ export default function SingleAnalyzer({
       ctx.fillStyle = '#a1a1aa';
       ctx.font = `700 17px ${FONT}`;
       ctx.fillText(
-        isEn ? 'Global Percentile · 48kHz Deep Scan' : '글로벌 전체 백분위 · 48kHz 청음',
+        isEn ? 'Sound Quality (45% · 48kHz Deep Scan)' : '사운드 완성도 (45% · 48kHz 청음)',
         rx + 24,
         274
       );
       ctx.fillStyle = '#c084fc';
       ctx.font = `900 56px ${FONT}`;
-      ctx.fillText(isEn ? `${globalScorePercent} pts` : `${globalScorePercent}점`, rx + 24, 340);
+      ctx.fillText(isEn ? `${rightDL} pts` : `${rightDL}점`, rx + 24, 340);
       ctx.fillStyle = '#d8b4fe';
       ctx.font = `700 15px ${FONT}`;
       ctx.fillText(
-        isEn ? `CLAP 48kHz Audio AI: ${rightDL} pts` : `CLAP 48kHz 청각 딥러닝: ${rightDL}점`,
+        isEn ? 'CLAP 48kHz Audio Neural Analysis' : 'CLAP 48kHz 청각 딥러닝 정밀 분석',
         rx + 24,
         368
       );
@@ -1406,7 +1406,6 @@ export default function SingleAnalyzer({
   };
 
   const hitProbPercent = getScoreValue(result);
-  const globalScorePercent = result?.dual_scores?.global_score ?? hitProbPercent;
   const detectedGenreStr = (result?.detected_genre || result?.genre || 'k-pop').toUpperCase();
   const genreConf = result?.genre_confidence || 92;
   const tierTheme = result ? getTierTheme(result.prediction_tier) : null;
@@ -1440,10 +1439,8 @@ export default function SingleAnalyzer({
     return (
       <div className="app-stage-container">
         <div className="glass-panel loading-studio-card">
-          <div className="ai-pulse-orb">
-            <div className="kkiri-holo-avatar lg">
-              <img src="/icon-192.png" alt="KKIRI" />
-            </div>
+          <div className="kkiri-loading-stage">
+            <img src="/kkiri-loading.webp" alt="KKIRI" />
           </div>
           <h3 className="loading-dynamic-title">{activeSteps[loadingStep]}</h3>
           <p className="loading-sub-desc">
@@ -2038,15 +2035,12 @@ export default function SingleAnalyzer({
             </div>
           </div>
 
-          <div className="verdict-score-cluster" title={isEn ? 'Genre Hit Score' : '장르 내 히트 스코어'}>
+          <div className="verdict-score-cluster" title={isEn ? 'Hit Score' : '히트 스코어'}>
             <span className="verdict-score-eyebrow">HIT SCORE</span>
             <div className="verdict-score-value-row">
               <span className="verdict-score-num">{hitProbPercent}</span>
               <span className="verdict-score-unit">{isEn ? '/100' : '점'}</span>
             </div>
-            <span className="verdict-score-global">
-              {isEn ? `Global ${globalScorePercent}` : `글로벌 ${globalScorePercent}점`}
-            </span>
           </div>
         </div>
 
@@ -2083,8 +2077,8 @@ export default function SingleAnalyzer({
                         ? `${tempoVal} BPM · 1st Hook ${formatTime(Math.round(firstChorusSec))} · Groove ${grooveVal}%`
                         : `${tempoVal} BPM · 첫 후렴 ${formatTime(Math.round(firstChorusSec))} · 그루브 ${grooveVal}%`)
                     : (isEn
-                        ? `${tempoVal} BPM · Groove ${grooveVal}% · Global ${globalScorePercent}`
-                        : `${tempoVal} BPM · 그루브 ${grooveVal}% · 글로벌 ${globalScorePercent}점`)}
+                        ? `${tempoVal} BPM · Groove ${grooveVal}% · Energy ${energyVal}%`
+                        : `${tempoVal} BPM · 그루브 ${grooveVal}% · 에너지 ${energyVal}%`)}
                 </div>
               </div>
 
