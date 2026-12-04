@@ -11,7 +11,7 @@ const FUN_LOADING_MESSAGES = [
   'KKIRI가 앨범 타이틀을 신중하게 선정하고 있습니다...',
   '이번 앨범의 대박곡을 고르고 있습니다...',
   'KKIRI가 헤드폰을 고쳐 쓰고 후렴구 킬링파트를 찾는 중...',
-  '7만 곡 이상의 차트 데이터와 흥행 공식을 대조하고 있습니다...',
+  '최신 차트 데이터와 흥행 공식을 대조하고 있습니다...',
   '릴스·틱톡에서 터질 15초 숏폼 구간을 탐색하고 있습니다...',
   '보컬 존재감과 베이스 타격감이 가장 좋은 곡을 가려내는 중...',
   '과연 이번 앨범의 1위 메인 타이틀은 어느 곡이 차지할까요?',
@@ -21,7 +21,7 @@ const FUN_LOADING_MESSAGES_EN = [
   'KKIRI AI Sound Producer is screening candidates for your lead single...',
   'Weighing commercial hit potential across every demo...',
   'Checking chorus lift and 15-second viral hooks...',
-  'Benchmarking audio specs against 73,975 chart tracks...',
+  'Benchmarking audio specs against commercial chart trends...',
   'Scanning groove & short-form replay magnetism...',
   'Auditioning vocal presence and low-end punch...',
   'Crowning the #1 focus track for your release...',
@@ -44,7 +44,7 @@ const STRATEGY_MODES = [
     id: 'global',
     label: '글로벌 차트 관점 추천',
     badge: '스포티파이 · 해외 스트리밍 시장 타겟',
-    desc: '글로벌 팝 기준 경쟁력(50%) + 48kHz 딥러닝 사운드 질감(25%) + 최신 트렌드 부합도(15%)를 중심으로 해외 스트리밍 시장에서 통할 타이틀을 선정합니다.',
+    desc: '글로벌 팝 기준 경쟁력(50%) + 딥러닝 사운드 질감(25%) + 최신 트렌드 부합도(15%)를 중심으로 해외 스트리밍 시장에서 통할 타이틀을 선정합니다.',
   },
   {
     id: 'ready',
@@ -59,7 +59,7 @@ const STRATEGY_MODES_EN = [
     id: 'balanced',
     label: 'Balanced Commercial Pick',
     badge: 'Mainstream · Viral · Mix Balance',
-    desc: 'Combines Genre Hit (42%), Global Appeal (23%), 15s Viral Hook (20%), and 48kHz Audio Quality (15%) for the strongest overall lead single.',
+    desc: 'Combines Genre Hit (42%), Global Appeal (23%), 15s Viral Hook (20%), and Audio Quality (15%) for the strongest overall lead single.',
   },
   {
     id: 'viral',
@@ -71,13 +71,13 @@ const STRATEGY_MODES_EN = [
     id: 'global',
     label: 'Global Chart Pick',
     badge: 'Spotify & Worldwide Streaming Fit',
-    desc: 'Weights Global Pop Competitiveness (50%), 48kHz Sonic Texture (25%), and Chart Trend Calibration (15%) for cross-border growth.',
+    desc: 'Weights Global Pop Competitiveness (50%), Sonic Texture (25%), and Chart Trend Calibration (15%) for cross-border growth.',
   },
   {
     id: 'ready',
     label: 'Release-Ready Mix Pick',
     badge: 'Mastering Polish & Distribution Ready',
-    desc: 'Prioritizes 48kHz Audio Fidelity (38%), Clean Mix Diagnostics (32%), and Commercial LUFS Stability (15%) for immediate rollout.',
+    desc: 'Prioritizes Audio Fidelity (38%), Clean Mix Diagnostics (32%), and Commercial Loudness Stability (15%) for immediate rollout.',
   },
 ];
 
@@ -368,14 +368,14 @@ function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
     } else if (mode === 'ready') {
       reasons.push({
         tag: '#1 Mastering Readiness',
-        title: `48kHz Audio Score ${winner.dlScore} · Sound Doctor ${winner.goodCount}/${winner.totalFb} Checks Passed`,
+        title: `Audio Score ${winner.dlScore} · Sound Doctor ${winner.goodCount}/${winner.totalFb} Checks Passed`,
         desc: `Sits ${Number(dlDiff) >= 0 ? `+${dlDiff}` : dlDiff} pts ahead of the album average with commercial loudness (${winner.loudness}dB), carrying minimal mix revision risk.`,
       });
     } else {
       reasons.push({
         tag: '#1 Overall Commercial Lead',
         title: `Genre Hit ${winner.genreScore} · Global ${winner.globalScore} (${Number(genreDiff) >= 0 ? `+${genreDiff}` : genreDiff} vs. avg)`,
-        desc: `Across all ${allEvaluated.length} candidates, this track achieves the highest combined score from 73,975 chart models and 48kHz deep audio evaluation.`,
+        desc: `Across all ${allEvaluated.length} candidates, this track achieves the highest combined score across chart hit modeling and deep audio evaluation.`,
       });
     }
 
@@ -403,7 +403,7 @@ function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
 
     reasons.push({
       tag: 'Mix & Loudness Balance',
-      title: `Loudness ${winner.loudness}dB · 48kHz Neural Fidelity ${winner.dlScore}`,
+      title: `Loudness ${winner.loudness}dB · Neural Audio Fidelity ${winner.dlScore}`,
       desc: 'Vocal presence and spectral balance hold up cleanly against commercial playlist rotations without losing punch.',
     });
 
@@ -440,14 +440,14 @@ function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
   } else if (mode === 'ready') {
     reasons.push({
       tag: '상업 마스터링 완성도 1위',
-      title: `48kHz 딥러닝 음질 ${winner.dlScore}점 · 사운드 닥터 ${winner.goodCount}/${winner.totalFb} 항목 합격`,
+      title: `딥러닝 음질 ${winner.dlScore}점 · 사운드 닥터 ${winner.goodCount}/${winner.totalFb} 항목 합격`,
       desc: `후보곡 평균 음질보다 ${dlDiff >= 0 ? `+${dlDiff}` : dlDiff}점 높고 평균 음압(${winner.loudness}dB)이 상업 발매 기준에 가장 근접해, 추가 믹싱·마스터링 리스크가 가장 적습니다.`,
     });
   } else {
     reasons.push({
       tag: '차트 흥행 지수 압도적 우위',
       title: `장르 히트 ${winner.genreScore}점 · 글로벌 ${winner.globalScore}점 (평균 대비 ${genreDiff >= 0 ? `+${genreDiff}` : genreDiff}점)`,
-      desc: `이번 앨범 후보 ${allEvaluated.length}곡 중 좌뇌(7만 곡 차트 데이터)와 우뇌(48kHz 오디오 딥러닝) 통합 점수가 가장 높아, 타이틀곡으로 내세웠을 때 대중성 타율이 가장 확실합니다.`,
+      desc: `이번 앨범 후보 ${allEvaluated.length}곡 중 차트 구조 분석과 오디오 딥러닝 통합 점수가 가장 높아, 타이틀곡으로 내세웠을 때 대중성 타율이 가장 확실합니다.`,
     });
   }
 
@@ -476,7 +476,7 @@ function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
   // 4. 엔지니어링 & 음압 경쟁력
   reasons.push({
     tag: '사운드 밸런스 & 음압',
-    title: `평균 음압 ${winner.loudness}dB · 48kHz 청각 신경망 ${winner.dlScore}점`,
+    title: `평균 음압 ${winner.loudness}dB · 청각 신경망 ${winner.dlScore}점`,
     desc: `${winner.raw.dual_brain?.right_brain_dl?.comment || '보컬 존재감과 주파수 밸런스가 안정적이어서 플레이리스트 연속 재생 시 다른 상업 곡들에 밀리지 않는 존재감을 발휘합니다.'}`,
   });
 
@@ -906,7 +906,7 @@ export default function TitleSelector({
               </strong>
               <br />
               {isEn
-                ? 'KKIRI is waking up the 48kHz audio engine — '
+                ? 'KKIRI is waking up the AI audio engine — '
                 : 'KKIRI가 음악을 정밀하게 분석하는 중이니까요 '}
               <span style={{ color: '#94a3b8' }}>
                 {isEn ? '(Next tracks process much faster!)' : '(다음 곡부터는 훨씬 빨라집니다!)'}
@@ -991,8 +991,8 @@ export default function TitleSelector({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
           <span className="lounge-step-tag" style={{ margin: 0 }}>
             {isEn
-              ? `TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED (75:25 Commercial-First)`
-              : `TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료 (75:25 상업성 우선)`}
+              ? `TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED`
+              : `TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료`}
           </span>
           <button
             type="button"
@@ -1296,7 +1296,7 @@ export default function TitleSelector({
                       <div>
                         • <strong>{isEn ? 'Right-Brain Deep Scan:' : '우뇌 딥러닝 총평:'}</strong>{' '}
                         {isEn
-                          ? `48kHz audio fidelity ${t.dlScore} · ${t.goodCount}/${t.totalFb} commercial mix targets aligned.`
+                          ? `Audio fidelity ${t.dlScore} · ${t.goodCount}/${t.totalFb} commercial mix targets aligned.`
                           : t.raw.dual_brain?.right_brain_dl?.comment}
                       </div>
                       {t.raw.similar_tracks?.[0] && (

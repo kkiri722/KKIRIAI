@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -401,75 +402,83 @@ def _build_coaching_prompt(
 
     if lang == "en":
         lang_rule = (
-            "LANGUAGE REQUIREMENT: Write 100% of all JSON string values in natural, sharp, "
-            "professional US A&R and Mastering Engineer English. NEVER use any Korean/Hangul characters."
+            "LANGUAGE & TONE REQUIREMENT: Write 100% of all JSON string values in warm, clear, "
+            "approachable US producer English for indie / self-producing musicians (NOT intimidating lab jargon). "
+            "NEVER use Korean characters. NEVER leak raw JSON snake_case key names like `low_mud_pct` or `true_peak_dbtp`. "
+            "Explain *why* something matters to the listener's ear, and keep knob instructions to the 2–3 essential controls."
         )
     else:
         lang_rule = (
-            "LANGUAGE REQUIREMENT: Write 100% of all JSON string values in natural, sharp, "
-            "practical Korean studio A&R + Mastering Engineer tone (한국어 실무 프로듀서 말투)."
+            "LANGUAGE & TONE REQUIREMENT (매우 중요 — 비전문가·인디 뮤지션도 단번에 이해할 수 있게 작성):\n"
+            "- 모든 문장은 친절하고 실용적인 한국어 음악 프로듀서 말투(`~해요`, `~됩니다`)로 작성하세요.\n"
+            "- 전문 음향 엔지니어만 아는 어려운 영어 용어·콩글리시·JSON 변수명을 절대 그대로 쓰지 마세요.\n"
+            "  * `target_element` (처방 제목): 반드시 쉬운 한국어로 작성 (예: '전체 소리 찢어짐(클리핑) 방지', '보컬을 가리는 저음 먹먹함 정리', '귀를 찌르는 고음·치찰음 다듬기'). 'Master Bus True Peak & ISP headroom Control' 같은 영어 제목 절대 금지!\n"
+            "  * `measured_fact` (실측 수치 배지): `low_mud_pct`, `harsh_peak_hz`, `sibilance_peak_hz`, `integrated_lufs`, `true_peak_dbtp` 같은 영어 변수명(snake_case) 복사 절대 금지! 반드시 읽기 쉬운 한국어로 번역 (예: '최대 피크 +0.22 dBTP (소리 찢어짐 주의)', '215Hz 저음 뭉침 (저역 비중 20.4%)', '2.5kHz 날카로운 고음 · 6kHz 치찰음').\n"
+            "  * `why_and_effect`: 청취자가 귀로 느끼는 문제점과 고쳤을 때 좋아지는 점을 쉬운 한국어 1문장으로 설명 (`clean headroom`, `dynamic EQ`, `널멀라이제이션` 같은 불필요한 영어/오타 표현 금지 → '여유 공간', '다이나믹 EQ', '음량 자동 맞춤'으로 표현).\n"
+            "  * `plugin_and_knob` & `daw_plugins`: 초보자도 바로 따라 할 수 있게 **플러그인 이름 + 핵심 수치 2~3개 + 쉬운 행동 설명**만 간결하게 적으세요. (예: 'Channel EQ 열기 → 215Hz를 -2.5dB 낮추기 (폭 Q 2.2 · 먹먹한 저음 정리)'). Attack/Release/Lookahead/Bandwidth 같은 세부 노브를 5~6개씩 나열해 부담을 주지 마세요.\n"
+            "  * 단위(`Hz`, `dB`, `LUFS`, `dBTP`)와 실제 DAW 플러그인 이름(`Channel EQ`, `EQ Eight` 등)만 영문 표기를 유지하세요."
         )
 
     json_contract = (
         "OUTPUT JSON SCHEMA (return ONLY a single valid JSON object matching these exact keys):\n"
         "{\n"
-        '  "headline": "1-sentence sharp A&R + Mixing verdict focusing on the single biggest commercial bottleneck or polish opportunity",\n'
+        '  "headline": "1-sentence clear, encouraging verdict on the song\'s biggest strength and the #1 fix that will make it sound pro",\n'
         '  "ear_audit": {\n'
-        '    "vocal_tone_and_diction": "concrete audible vocal tone, breath, tuning, diction (or if is_instrumental is true or no vocals are heard, audit lead melody clarity & 1.2-4.2kHz center pocket headroom), ALWAYS ending with one direct fix (`→ 처방: ...` in Korean / `→ Fix: ...` in English)",\n'
-        '    "arrangement_and_groove": "rhythm pocket, drum/bass interplay, layering, dynamic contrast, ALWAYS ending with one direct fix (`→ 처방: ...` in Korean / `→ Fix: ...` in English)",\n'
-        '    "hook_memorability": "melodic hook catchiness and short-form replay appeal, ALWAYS ending with one direct fix (`→ 처방: ...` in Korean / `→ Fix: ...` in English)"\n'
+        '    "vocal_tone_and_diction": "what the vocal sounds like to a listener (or if is_instrumental is true or no vocals are heard, how the lead melody & center space feel), ending with one easy-to-follow tip (`→ 이렇게 해보세요: ...` in Korean / `→ Fix: ...` in English)",\n'
+        '    "arrangement_and_groove": "how the drums, bass, and groove feel together, ending with one direct tip (`→ 이렇게 해보세요: ...` in Korean / `→ Fix: ...` in English)",\n'
+        '    "hook_memorability": "how memorable the chorus/hook is for listeners and short-form clips, ending with one direct tip (`→ 이렇게 해보세요: ...` in Korean / `→ Fix: ...` in English)"\n'
         "  },\n"
         '  "timecode_notes": [\n'
         '    {\n'
         '      "clip_sec": 0,\n'
         '      "tag": "KILLING_PART | MIX_BOTTLENECK | ARRANGEMENT_TIP",\n'
-        '      "comment": "concrete audible issue or standout moment at that exact second (NO generic narration)",\n'
-        '      "action_fix": "exact DAW edit to apply right at this timestamp (e.g., sidechain/dynamic EQ Hz & dB, transition mute/riser, automation, or exact 15s cut framing)"\n'
+        '      "comment": "plain-language description of what stands out or feels slightly off at that exact second",\n'
+        '      "action_fix": "simple, actionable edit to apply at this moment (only key Hz/dB or arrangement cue, easy to follow)"\n'
         '    }\n'
         "  ],\n"
         '  "daw_prescriptions": [\n'
         '    {\n'
-        '      "target_element": "element name",\n'
-        '      "measured_fact": "exact number quoted from studio_metering/spectral_profile",\n'
-        '      "why_and_effect": "1 crisp sentence: [Root Cause] → [Audible Improvement After Fix]",\n'
-        '      "plugin_and_knob": "step-by-step universal studio chain & numeric knob values (Hz, Q, dB, Threshold, Ratio, Attack/Release ms, Ceiling dBTP)",\n'
+        '      "target_element": "plain-language problem title (MUST be plain Korean when lang=ko, NEVER English-only)",\n'
+        '      "measured_fact": "human-readable measured stat from studio_metering/spectral_profile (NO raw snake_case keys)",\n'
+        '      "why_and_effect": "1 friendly, plain-language sentence: [What sounds off now] → [How much cleaner/punchier it sounds after]",\n'
+        '      "plugin_and_knob": "beginner-friendly step: [Processor] → [2–3 key knob numbers: e.g. Hz & dB, or Limiter Ceiling dBTP] + [what it does in plain words]",\n'
         '      "daw_plugins": {\n'
-        '        "logic": "exact Logic Pro stock plugin chain (Channel EQ, Compressor, Multipressor, ChromaVerb, Direction Mixer, Adaptive Limiter) with identical numeric values",\n'
-        '        "ableton": "exact Ableton Live stock plugin chain (EQ Eight, Glue Compressor, Multiband Dynamics, Utility, Limiter) with identical numeric values",\n'
-        '        "fl": "exact FL Studio stock plugin chain (Fruity Parametric EQ 2, Fruity Limiter, Maximus, Fruity Reeverb 2) with identical numeric values",\n'
-        '        "cubase": "exact Cubase stock plugin chain (Frequency 2, VintageCompressor, MultibandCompressor, REVerence, Maximizer) with identical numeric values",\n'
-        '        "free": "exact Free Plugin chain (TDR Nova, OTT, LoudMax, Valhalla Supermassive, Youlean Loudness Meter) with identical numeric values"\n'
+        '        "logic": "easy Logic Pro plugin step (Channel EQ, Compressor, Multipressor, ChromaVerb, Adaptive Limiter) with 2–3 essential numbers",\n'
+        '        "ableton": "easy Ableton Live plugin step (EQ Eight, Glue Compressor, Multiband Dynamics, Utility, Limiter) with 2–3 essential numbers",\n'
+        '        "fl": "easy FL Studio plugin step (Fruity Parametric EQ 2, Fruity Limiter, Maximus, Fruity Reeverb 2) with 2–3 essential numbers",\n'
+        '        "cubase": "easy Cubase plugin step (Frequency 2, VintageCompressor, MultibandCompressor, REVerence, Maximizer) with 2–3 essential numbers",\n'
+        '        "free": "easy Free Plugin step (TDR Nova, OTT, LoudMax, Valhalla Supermassive, Youlean Loudness Meter) with 2–3 essential numbers"\n'
         '      }\n'
         '    }\n'
         "  ],\n"
         '  "release_action": {\n'
-        '    "mastering_target": "LUFS/dBTP target & streaming normalization advice",\n'
-        '    "shortform_cut_strategy": "concrete Reels/TikTok/Shorts 15s cut & promotion tip"\n'
+        '    "mastering_target": "easy-to-understand loudness/peak goal for Spotify/YouTube/Melon release",\n'
+        '    "shortform_cut_strategy": "concrete Reels/TikTok/Shorts 15s highlight cut & visual/hook tip"\n'
         "  }\n"
         "}\n"
         "Constraints: `timecode_notes` MUST have 2 or 3 items (`clip_sec` integer 0..clip_dur, `tag` strictly one of KILLING_PART, MIX_BOTTLENECK, ARRANGEMENT_TIP). "
-        "`daw_prescriptions` MUST have exactly 3 items ordered strictly from Priority 1 (most urgent sonic bottleneck) -> Priority 2 -> Priority 3.\n\n"
+        "`daw_prescriptions` MUST have exactly 3 items ordered strictly from Priority 1 (most urgent sonic fix) -> Priority 2 -> Priority 3.\n\n"
     )
 
     rx_rule = (
-        "4. For `daw_prescriptions`, order strictly by urgency (Priority 1 = biggest sonic bottleneck -> Priority 2 -> Priority 3). "
-        "In `plugin_and_knob`, give universal studio processor steps with concrete numeric knob values (Hz, Q, dB, Threshold, Ratio, Attack/Release ms, Ceiling dBTP). "
-        "In `daw_plugins`, translate the EXACT same numeric settings into real stock/free plugin chains for all 5 keys (`logic`, `ableton`, `fl`, `cubase`, `free`).\n"
+        "4. For `daw_prescriptions`, order strictly by urgency (Priority 1 = biggest fix -> Priority 2 -> Priority 3). "
+        "In `plugin_and_knob`, give a beginner-friendly studio step with ONLY the 2–3 essential numeric settings (Hz, dB, Q, or Ceiling dBTP) plus a short plain-language explanation—avoid overwhelming micro-knobs. "
+        "In `daw_plugins`, translate the EXACT same 2–3 essential numbers into clear stock/free plugin steps for all 5 keys (`logic`, `ableton`, `fl`, `cubase`, `free`).\n"
         if daw_id == "universal"
-        else f"4. For `daw_prescriptions`, order strictly by urgency (Priority 1 -> Priority 2 -> Priority 3), give tailored settings for `{daw_desc}` in `plugin_and_knob`, and populate `daw_plugins` (`logic`, `ableton`, `fl`, `cubase`, `free`) with identical numeric settings.\n"
+        else f"4. For `daw_prescriptions`, order strictly by urgency (Priority 1 -> Priority 2 -> Priority 3), give a beginner-friendly step tailored for `{daw_desc}` in `plugin_and_knob` using only 2–3 essential numeric settings, and populate `daw_plugins` (`logic`, `ableton`, `fl`, `cubase`, `free`) with identical essential settings.\n"
     )
     return (
-        "You are a veteran commercial A&R director and mastering engineer at a major label studio.\n"
-        "You are listening directly to the attached audio clip (the core highlight section of the song) "
-        "AND you have exact calibrated DSP measurements below.\n\n"
-        "STRICT ANTI-HALLUCINATION & SOLUTION-FIRST RULES:\n"
+        "You are a friendly, practical music producer & mixing mentor coaching an independent artist.\n"
+        "Assume the artist is NOT a veteran mastering engineer—keep explanations clear, warm, encouraging, and jargon-light, "
+        "while staying grounded in the exact audio clip and calibrated DSP measurements below.\n\n"
+        "STRICT ACCURACY & CLARITY RULES:\n"
         "1. NEVER invent or guess LUFS, dBTP, Phase Correlation, BPM, or Hz measurements that contradict the JSON facts below. "
-        "Whenever you cite a measurement in `daw_prescriptions.measured_fact`, quote the EXACT number from `studio_metering` or `spectral_profile`.\n"
-        "2. Use your ears on the attached audio for what DSP numbers cannot hear: vocal tone/diction/emotion, "
-        "melodic hook memorability, drum pocket/groove, arrangement excitement vs monotony, and whether vocals sit cleanly or clash. "
-        "Never write passive praise without pairing a concrete actionable fix.\n"
+        "Quote accurate numbers from `studio_metering` or `spectral_profile`, but ALWAYS write them in human-friendly words (NEVER copy raw JSON snake_case field names).\n"
+        "2. Use your ears on the attached audio for what numbers cannot hear: vocal tone/emotion, "
+        "melodic hook catchiness, drum pocket/groove, arrangement excitement vs monotony, and whether vocals sit cleanly or clash. "
+        "Pair every observation with one practical, easy-to-try fix.\n"
         f"3. For `timecode_notes`, provide 2 to 3 concrete moments INSIDE this attached clip, using `clip_sec` as an integer from 0 to {int(clip_dur)}. "
-        "Prohibit simple play-by-play narration; every note MUST include `action_fix` with an actionable mix/arrangement edit for that exact second. "
+        "Every note MUST include `action_fix` with a clear, practical edit for that second. "
         "Do NOT add the song offset yourself; Python will convert clip_sec to the full-song timestamp.\n"
         f"{rx_rule}"
         f"5. {lang_rule}\n\n"
@@ -502,11 +511,63 @@ def _post_gemini_generate(
 
 _ALLOWED_TIMECODE_TAGS = {"KILLING_PART", "MIX_BOTTLENECK", "ARRANGEMENT_TIP"}
 
+_SNAKE_KEY_LABELS_KO = {
+    "low_mud_pct": "중저음 뭉침 비중",
+    "sub_pct": "초저음 비중",
+    "mid_body_pct": "중역대 밀도",
+    "presence_pct": "보컬·선명도 비중",
+    "air_pct": "고음 공기감 비중",
+    "mud_peak_hz": "저음 뭉침 대역",
+    "boxy_peak_hz": "답답한 중역대",
+    "harsh_peak_hz": "거친 고음 대역",
+    "sibilance_peak_hz": "치찰음(ㅅ/ㅊ) 대역",
+    "kick_fund_hz": "킥 저음 중심",
+    "true_peak_dbtp": "최대 피크",
+    "integrated_lufs": "평균 음압",
+    "low_120hz_side_pct": "저역 좌우 퍼짐",
+    "vocal_to_mud_db": "보컬·저음 균형",
+    "crest_factor_db": "펀치감 여유",
+    "stereo_width_pct": "스테레오 넓이",
+}
+
+_SNAKE_KEY_LABELS_EN = {
+    "low_mud_pct": "low-mid mud ratio",
+    "sub_pct": "sub-bass ratio",
+    "mid_body_pct": "midrange body",
+    "presence_pct": "vocal presence ratio",
+    "air_pct": "high-end air ratio",
+    "mud_peak_hz": "mud peak",
+    "boxy_peak_hz": "boxy mid peak",
+    "harsh_peak_hz": "harsh peak",
+    "sibilance_peak_hz": "sibilance peak",
+    "kick_fund_hz": "kick fundamental",
+    "true_peak_dbtp": "True Peak",
+    "integrated_lufs": "integrated loudness",
+    "low_120hz_side_pct": "low-end side width",
+    "vocal_to_mud_db": "vocal-to-mud balance",
+    "crest_factor_db": "dynamic punch",
+    "stereo_width_pct": "stereo width",
+}
+
+
+def _humanize_jargon(text: str, lang: str = "ko") -> str:
+    """Replace accidentally leaked raw JSON snake_case keys and awkward loanword typos."""
+    s = str(text or "").strip()
+    if not s:
+        return s
+    mapping = _SNAKE_KEY_LABELS_EN if lang == "en" else _SNAKE_KEY_LABELS_KO
+    for raw_key, friendly in mapping.items():
+        s = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(raw_key)}(?![A-Za-z0-9_])", friendly, s)
+    if lang != "en":
+        s = s.replace("널멀라이제이션", "음량 자동 조절").replace("노멀라이제이션", "음량 자동 조절")
+    return s
+
 
 def _validate_and_normalize_coaching_json(
     coaching_obj: Any,
     highlight_offset: float,
     clip_dur: float,
+    lang: str = "ko",
 ) -> dict[str, Any]:
     if not isinstance(coaching_obj, dict):
         raise ValueError("Coaching JSON root must be an object")
@@ -515,7 +576,7 @@ def _validate_and_normalize_coaching_json(
         val = obj.get(key)
         if not isinstance(val, str) or not val.strip():
             raise ValueError(f"Missing or empty string field: {label}")
-        return val.strip()
+        return _humanize_jargon(val.strip(), lang=lang)
 
     headline = _req_str(coaching_obj, "headline", "headline")
 
@@ -549,7 +610,7 @@ def _validate_and_normalize_coaching_json(
                 "time_label": _fmt_sec(song_sec),
                 "tag": tag,
                 "comment": comment,
-                "action_fix": str(note.get("action_fix") or "").strip(),
+                "action_fix": _humanize_jargon(str(note.get("action_fix") or "").strip(), lang=lang),
             }
         )
 
@@ -563,7 +624,7 @@ def _validate_and_normalize_coaching_json(
         raw_daws = rx.get("daw_plugins")
         daw_plugins = (
             {
-                k: str(raw_daws.get(k) or "").strip()
+                k: _humanize_jargon(str(raw_daws.get(k) or "").strip(), lang=lang)
                 for k in ("logic", "ableton", "fl", "cubase", "free")
                 if str(raw_daws.get(k) or "").strip()
             }
@@ -574,7 +635,7 @@ def _validate_and_normalize_coaching_json(
             {
                 "target_element": _req_str(rx, "target_element", f"daw_prescriptions[{idx}].target_element"),
                 "measured_fact": _req_str(rx, "measured_fact", f"daw_prescriptions[{idx}].measured_fact"),
-                "why_and_effect": str(rx.get("why_and_effect") or "").strip(),
+                "why_and_effect": _humanize_jargon(str(rx.get("why_and_effect") or "").strip(), lang=lang),
                 "plugin_and_knob": _req_str(rx, "plugin_and_knob", f"daw_prescriptions[{idx}].plugin_and_knob"),
                 "daw_plugins": daw_plugins,
             }
@@ -710,6 +771,7 @@ def generate_deep_audio_coaching(
         json.loads(raw_text),
         highlight_offset=highlight_offset,
         clip_dur=clip_dur,
+        lang=lang_norm,
     )
 
     usage = raw_resp.get("usageMetadata") or {}

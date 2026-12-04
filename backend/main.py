@@ -3048,11 +3048,25 @@ def generate_cover(
         with _TPE(max_workers=3) as ex:
             covers = list(ex.map(_make, variants))
 
-        deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_COVER_SHELL_COST)
+        all_mock = all(c["source"] == "mock" for c in covers)
+        if provider and all_mock:
+            raise HTTPException(
+                status_code=503,
+                detail="AI 앨범 커버 생성 서버 연결이 일시적으로 지연되고 있습니다. 잠시 후 다시 시도해 주세요. (조개는 차감되지 않았습니다.)",
+            )
+
+        if all_mock:
+            shells_spent = 0
+            tokens_remaining = wallet.get("tokens")
+        else:
+            deduct = _DEEP_COACH_GUARD.consume_user_shells(bearer, cost=_COVER_SHELL_COST)
+            shells_spent = _COVER_SHELL_COST
+            tokens_remaining = deduct.get("tokens")
+
         trend_info = _get_genre_trend(genre, market)
         return {
             "status": "success",
-            "mode": "mock" if all(c["source"] == "mock" for c in covers) else (provider or "mock"),
+            "mode": "mock" if all_mock else (provider or "mock"),
             "genre": genre,
             "market": market,
             "art_style": art_style,
@@ -3062,8 +3076,8 @@ def generate_cover(
             "trend_sample_count": trend_info.get("n", 0),
             "total_db_count": _COVER_TRENDS.get("meta", {}).get("total_rows", 15824),
             "covers": covers,
-            "shells_spent": _COVER_SHELL_COST,
-            "tokens_remaining": deduct.get("tokens"),
+            "shells_spent": shells_spent,
+            "tokens_remaining": tokens_remaining,
         }
     finally:
         _DEEP_COACH_GUARD.release_user_inflight(cover_lock_key)

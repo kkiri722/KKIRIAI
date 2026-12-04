@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import ShellConfirmModal from './ShellConfirmModal';
 
@@ -41,7 +41,7 @@ const DEFAULT_GENRE_SIGNATURE = {
 };
 
 const COVER_LOADING_STEPS = [
-  '73,975곡 음원 스펙 & 15,824곡 차트 커버 빅데이터에서 시그니처 컬러를 추출하고 있어요...',
+  '차트 음원 스펙 & 앨범 커버 빅데이터에서 시그니처 컬러를 추출하고 있어요...',
   'KKIRI가 당신의 음악 DNA에 딱 맞는 전용 물감을 팔레트에 짜서 섞고 있어요!',
   '캔버스 위에 붓터치로 물감을 묻혀가며 3가지 앨범 자켓 시안을 정성껏 그리고 있어요...',
   '조명과 색감 디테일을 다듬고 타이포그래피 각인을 선명하게 마무리하고 있어요!',
@@ -49,7 +49,7 @@ const COVER_LOADING_STEPS = [
 ];
 
 const COVER_LOADING_STEPS_EN = [
-  'Extracting signature chart palettes from 73,975 audio specs & 15,824 chart covers...',
+  'Extracting signature chart palettes from chart audio & cover big data...',
   'Mixing custom pigments tuned specifically to your track’s sonic DNA...',
   'Drafting 3 tailored album artwork concepts on studio canvas...',
   'Refining lighting contrast and crisp release typography...',
@@ -180,6 +180,9 @@ export default function AlbumCoverStudio({
   user = null,
   shellTokens = 0,
   lang = 'ko',
+  isActive = false,
+  incomingTrack = null,
+  onConsumeIncomingTrack = null,
   onConsumeShells,
   onSyncShellTokens = null,
   onOpenAuth,
@@ -203,6 +206,7 @@ export default function AlbumCoverStudio({
   const [artStyle, setArtStyle] = useState('y2k_chrome');
   const [styleTouched, setStyleTouched] = useState(false);
   const [wizardStep, setWizardStep] = useState(1); // 1: 마켓 -> 2: 장르·스타일 -> 3: 타이틀·장면 -> 4: 최종확인·생성
+  const lastAutoTitleRef = useRef('');
 
   const [loading, setLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState(0);
@@ -233,6 +237,37 @@ export default function AlbumCoverStudio({
     return () => window.removeEventListener('storage', onStorage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackKey]);
+
+  // 같은 탭에서 1곡 분석 → 앨범 커버 전환 시 최신 분석 곡 자동 동기화
+  useEffect(() => {
+    if (!isActive && !incomingTrack) return;
+    const freshTracks = loadTracks();
+    setTracks(freshTracks);
+    if (freshTracks.length === 0) {
+      if (incomingTrack) onConsumeIncomingTrack?.();
+      return;
+    }
+
+    const cleanStem = (v) => String(v || '').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim().toLowerCase();
+    const targetName = cleanStem(incomingTrack?.fileName);
+    const matched = targetName
+      ? freshTracks.find((t) => cleanStem(t.name) === targetName || t.name.toLowerCase() === String(incomingTrack?.fileName || '').toLowerCase()) || freshTracks[0]
+      : freshTracks[0];
+
+    if (incomingTrack || !trackKey || !freshTracks.some((x) => x.key === trackKey)) {
+      setTrackKey(matched.key);
+      if (matched.genre) setSelectedGenre(matched.genre);
+      const nextAutoTitle = matched.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+      if (nextAutoTitle && (!title || title === lastAutoTitleRef.current)) {
+        lastAutoTitleRef.current = nextAutoTitle;
+        setTitle(nextAutoTitle);
+      }
+    }
+    if (incomingTrack) {
+      onConsumeIncomingTrack?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActive, incomingTrack]);
 
   // 백엔드 15,824곡 차트 커버 통계 로드 (실패 시 내장 실측치 사용)
   useEffect(() => {
@@ -276,7 +311,11 @@ export default function AlbumCoverStudio({
   }, [recommended, styleTouched]);
 
   useEffect(() => {
-    if (dna.name && !title) setTitle(dna.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '));
+    if (dna.name && !title) {
+      const autoTitle = dna.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+      lastAutoTitleRef.current = autoTitle;
+      setTitle(autoTitle);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackKey]);
 

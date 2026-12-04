@@ -2,7 +2,7 @@
   "id": "/",
   "name": "KKIRI AI Sound Producer - AI 히트곡 판별기",
   "short_name": "KKIRI AI",
-  "description": "73,975곡 차트 데이터와 48kHz 오디오 딥러닝 기반 AI 사운드 분석 및 마스터링 코칭 스튜디오",
+  "description": "차트 데이터와 오디오 딥러닝 기반 AI 사운드 분석 및 마스터링 코칭 스튜디오",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
