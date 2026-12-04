@@ -18,14 +18,13 @@ import {
 } from '../utils/historyGrowth';
 import {
   localizeFeedbackItemEn,
-  localizeVocalMatchEn,
 } from '../utils/localizeCoachingEn';
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
 
 const COACH_DAW_OPTIONS = [
-  { id: 'universal', ko: '범용 DSP', en: 'Universal', hint: 'Parametric EQ / Compressor / Limiter' },
+  { id: 'universal', ko: '쉽게 보기 (기본)', en: 'Easy Guide', hint: 'Parametric EQ / Compressor / Limiter' },
   { id: 'logic', ko: 'Logic Pro', en: 'Logic Pro', hint: 'Channel EQ · Compressor · Adaptive Limiter' },
   { id: 'ableton', ko: 'Ableton', en: 'Ableton', hint: 'EQ Eight · Glue Comp · Utility · Limiter' },
   { id: 'fl', ko: 'FL Studio', en: 'FL Studio', hint: 'Parametric EQ 2 · Fruity Limiter · Maximus' },
@@ -296,13 +295,24 @@ export default function SingleAnalyzer({
   const [coachSubTab, setCoachSubTab] = useState('rx');
   const [deepCoachLoading, setDeepCoachLoading] = useState(false);
   const [deepCoachLoadStep, setDeepCoachLoadStep] = useState(0);
+  const [deepCoachElapsedSec, setDeepCoachElapsedSec] = useState(0);
   const [deepCoachError, setDeepCoachError] = useState('');
 
   useEffect(() => {
-    if (!deepCoachLoading) return undefined;
+    if (!deepCoachLoading) {
+      setDeepCoachElapsedSec(0);
+      setDeepCoachLoadStep(0);
+      return undefined;
+    }
+    setDeepCoachElapsedSec(0);
+    setDeepCoachLoadStep(0);
     const timer = setInterval(() => {
-      setDeepCoachLoadStep((prev) => (prev + 1) % 3);
-    }, 2600);
+      setDeepCoachElapsedSec((prev) => {
+        const next = prev + 1;
+        setDeepCoachLoadStep(next >= 10 ? 2 : next >= 4 ? 1 : 0);
+        return next;
+      });
+    }, 1000);
     return () => clearInterval(timer);
   }, [deepCoachLoading]);
   const [deepCoachConfirmOpen, setDeepCoachConfirmOpen] = useState(false);
@@ -682,6 +692,7 @@ export default function SingleAnalyzer({
     const activeAudioFile = (file instanceof File ? file : latestFileRef.current);
     if (!(activeAudioFile instanceof File)) return;
     setDeepCoachLoadStep(0);
+    setDeepCoachElapsedSec(0);
     setDeepCoachLoading(true);
     setDeepCoachError('');
     try {
@@ -1066,16 +1077,24 @@ export default function SingleAnalyzer({
     runWithStepperPacing(Promise.resolve(sampleData));
   };
 
-  // ④ 고해상도 인포그래픽 「🖼️ A&R 리포트 카드 (1080×1350 PNG)」 Canvas 직접 렌더링 & 즉시 저장 (QR코드 포함)
+  // ④ 컴팩트 인포그래픽 「🖼️ 리포트 카드 (PNG)」 Canvas 직접 렌더링 & 즉시 저장 (QR코드 포함)
   const handleDownloadReportCard = async () => {
     if (!result) return;
     setCardExporting(true);
     try {
+      const doctorImps = buildDoctorSummaryLines(result, lang).slice(0, 3);
+      const activeCoachEntry = result?.deep_coach_by_lang?.[lang] || result?.deep_coach || null;
+      const activeCoaching = activeCoachEntry?.coaching || null;
+      const hasDeepCoach = Boolean(
+        activeCoaching &&
+        (activeCoaching.headline ||
+          (Array.isArray(activeCoaching.daw_prescriptions) && activeCoaching.daw_prescriptions.length > 0))
+      );
+
       const W = 1080;
-      const H = 1350;
       const canvas = document.createElement('canvas');
       canvas.width = W;
-      canvas.height = H;
+      canvas.height = 100;
       const ctx = canvas.getContext('2d');
       const FONT = '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
 
@@ -1093,39 +1112,166 @@ export default function SingleAnalyzer({
         }
       };
 
-      const wrapText = (text, x, y, maxW, lineH, maxLines = 2) => {
-        const words = String(text || '').split('');
-        let line = '';
-        let curY = y;
-        let count = 0;
-        for (let i = 0; i < words.length; i++) {
-          const test = line + words[i];
-          if (ctx.measureText(test).width > maxW && line.length > 0) {
-            count++;
-            if (count >= maxLines) {
-              ctx.fillText(line.slice(0, -1) + '…', x, curY);
-              return curY + lineH;
-            }
-            ctx.fillText(line, x, curY);
-            line = words[i];
-            curY += lineH;
+      const fitText = (text, maxW) => {
+        const s = String(text || '');
+        if (!s || ctx.measureText(s).width <= maxW) return s;
+        let lo = 0;
+        let hi = s.length;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          if (ctx.measureText(s.slice(0, mid) + '…').width <= maxW) {
+            lo = mid;
           } else {
-            line = test;
+            hi = mid - 1;
           }
         }
-        if (line) ctx.fillText(line, x, curY);
-        return curY + lineH;
+        return lo > 0 ? s.slice(0, lo) + '…' : '…';
       };
+
+      const wrapLines = (text, maxW, maxLines = 2) => {
+        const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+        if (words.length === 0) return [];
+        const lines = [];
+        let current = '';
+        for (let i = 0; i < words.length; i += 1) {
+          const word = words[i];
+          const candidate = current ? `${current} ${word}` : word;
+          if (ctx.measureText(candidate).width <= maxW) {
+            current = candidate;
+            continue;
+          }
+          if (!current) {
+            // Single overlong token: slice cleanly on character boundary
+            if (lines.length === maxLines - 1) {
+              lines.push(fitText(words.slice(i).join(' '), maxW));
+              return lines;
+            }
+            const chunk = fitText(word, maxW).replace(/…$/, '');
+            lines.push(chunk || word.slice(0, 1));
+            const rest = word.slice((chunk || word.slice(0, 1)).length);
+            if (rest) words.splice(i + 1, 0, rest);
+            current = '';
+            continue;
+          }
+          if (lines.length === maxLines - 1) {
+            const remainder = [current, ...words.slice(i)].join(' ');
+            lines.push(fitText(remainder, maxW));
+            return lines;
+          }
+          lines.push(current);
+          current = word;
+          if (ctx.measureText(current).width > maxW && lines.length === maxLines - 1) {
+            lines.push(fitText(words.slice(i).join(' '), maxW));
+            return lines;
+          }
+        }
+        if (current) lines.push(fitText(current, maxW));
+        return lines.slice(0, maxLines);
+      };
+
+      const scoreY = 228;
+      const scoreH = 136;
+      const specY = 382;
+      const specH = 92;
+      const doctorY = 492;
+      const itemH = 78;
+      const itemGap = 10;
+      const itemsBlockH =
+        doctorImps.length === 0
+          ? 74
+          : doctorImps.length * itemH + (doctorImps.length - 1) * itemGap;
+      const doctorH = 54 + itemsBlockH + (hasDeepCoach ? 18 : 44);
+
+      // Deep Coach 동적 높이 계산 (실행 완료 시에만 표시)
+      let coachLayout = null;
+      let coachY = doctorY + doctorH + 18;
+      let coachH = 0;
+      if (hasDeepCoach) {
+        const dawOpt = COACH_DAW_OPTIONS.find((o) => o.id === selectedCoachDaw) || COACH_DAW_OPTIONS[0];
+        const dawBadgeText =
+          dawOpt.id === 'universal'
+            ? (isEn ? 'EASY GUIDE' : '쉬운 가이드')
+            : (isEn ? dawOpt.en : dawOpt.ko);
+
+        ctx.font = `800 16px ${FONT}`;
+        const headlineLines = wrapLines(activeCoaching.headline || '', W - 188, 2);
+        const headlineBoxH = headlineLines.length > 0 ? 22 + headlineLines.length * 24 : 0;
+
+        ctx.font = `700 13.5px ${FONT}`;
+        const rxCards = (Array.isArray(activeCoaching.daw_prescriptions) ? activeCoaching.daw_prescriptions : [])
+          .slice(0, 3)
+          .map((rx, idx) => {
+            const knobText = resolveCoachDawKnob(rx, selectedCoachDaw, isEn);
+            const knobLines = wrapLines(knobText, W - 188, 2);
+            const cardH = 44 + Math.max(1, knobLines.length) * 20;
+            return {
+              prioLabel: isEn ? `STEP ${idx + 1}` : `${idx + 1}순위`,
+              target: String(rx?.target_element || ''),
+              fact: String(rx?.measured_fact || ''),
+              knobLines,
+              cardH,
+            };
+          });
+
+        const coachNotes = (Array.isArray(activeCoaching.timecode_notes) ? activeCoaching.timecode_notes : []).slice(0, 3);
+        const notesBlockH = coachNotes.length > 0 ? 24 + coachNotes.length * 32 + (coachNotes.length - 1) * 6 : 0;
+
+        const rel = activeCoaching.release_action || null;
+        const releaseRows = [];
+        if (rel?.mastering_target) {
+          releaseRows.push({
+            label: isEn ? '🎯 Mastering Target: ' : '🎯 마스터링 타겟: ',
+            labelColor: '#4ade80',
+            text: String(rel.mastering_target),
+          });
+        }
+        if (rel?.shortform_cut_strategy) {
+          releaseRows.push({
+            label: isEn ? '🎬 15s Short-Form: ' : '🎬 15초 숏폼: ',
+            labelColor: '#38bdf8',
+            text: String(rel.shortform_cut_strategy),
+          });
+        }
+        const releaseBoxH = releaseRows.length > 0 ? 20 + releaseRows.length * 24 : 0;
+
+        const blocks = [];
+        if (headlineBoxH > 0) blocks.push(headlineBoxH);
+        if (rxCards.length > 0) {
+          const rxTotalH = rxCards.reduce((acc, c) => acc + c.cardH, 0) + (rxCards.length - 1) * 8;
+          blocks.push(rxTotalH);
+        }
+        if (notesBlockH > 0) blocks.push(notesBlockH);
+        if (releaseBoxH > 0) blocks.push(releaseBoxH);
+
+        const contentH = blocks.reduce((acc, h) => acc + h, 0) + Math.max(0, blocks.length - 1) * 12;
+        coachH = 52 + contentH + 18;
+        coachLayout = {
+          dawBadgeText,
+          headlineLines,
+          headlineBoxH,
+          rxCards,
+          coachNotes,
+          notesBlockH,
+          releaseRows,
+          releaseBoxH,
+        };
+      }
+
+      const qrY = hasDeepCoach ? coachY + coachH + 18 : doctorY + doctorH + 18;
+      const qrH = 148;
+      const H = qrY + qrH + 44;
+
+      canvas.height = H;
 
       // 1. 배경 그라데이션 & 네온 글로우
       ctx.fillStyle = '#09090b';
       ctx.fillRect(0, 0, W, H);
-      const g1 = ctx.createRadialGradient(160, 120, 20, 160, 120, 460);
+      const g1 = ctx.createRadialGradient(160, 120, 20, 160, 120, 440);
       g1.addColorStop(0, 'rgba(30, 215, 96, 0.16)');
       g1.addColorStop(1, 'rgba(9, 9, 11, 0)');
       ctx.fillStyle = g1;
       ctx.fillRect(0, 0, W, H);
-      const g2 = ctx.createRadialGradient(920, 420, 20, 920, 420, 440);
+      const g2 = ctx.createRadialGradient(920, 360, 20, 920, 360, 420);
       g2.addColorStop(0, 'rgba(139, 92, 246, 0.14)');
       g2.addColorStop(1, 'rgba(9, 9, 11, 0)');
       ctx.fillStyle = g2;
@@ -1145,236 +1291,378 @@ export default function SingleAnalyzer({
         });
         ctx.save();
         ctx.beginPath();
-        ctx.arc(92, 92, 32, 0, Math.PI * 2);
+        ctx.arc(92, 90, 30, 0, Math.PI * 2);
         ctx.clip();
-        ctx.drawImage(mascot, 60, 60, 64, 64);
+        ctx.drawImage(mascot, 62, 60, 60, 60);
         ctx.restore();
       } catch { /* fallback */ }
 
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 26px ${FONT}`;
-      ctx.fillText('KKIRI AI SOUND PRODUCER', 138, 86);
+      ctx.fillText('KKIRI AI SOUND PRODUCER', 136, 84);
       ctx.fillStyle = '#1ed760';
-      ctx.font = `800 16px ${FONT}`;
-      ctx.fillText('DUAL-BRAIN AI · SOUND & HIT REPORT', 138, 113);
+      ctx.font = `800 15.5px ${FONT}`;
+      ctx.fillText('DUAL-BRAIN AI · SOUND & HIT REPORT', 136, 110);
 
       const gBadgeText = `✨ ${detectedGenreStr} (${genreConf}%)`;
-      ctx.font = `800 18px ${FONT}`;
-      const gbW = Math.max(170, ctx.measureText(gBadgeText).width + 36);
-      roundRect(W - 56 - gbW, 66, gbW, 46, 23, 'rgba(30, 215, 96, 0.16)', 'rgba(30, 215, 96, 0.5)');
+      ctx.font = `800 17.5px ${FONT}`;
+      const gbW = Math.max(166, ctx.measureText(gBadgeText).width + 36);
+      roundRect(W - 56 - gbW, 64, gbW, 44, 22, 'rgba(30, 215, 96, 0.16)', 'rgba(30, 215, 96, 0.5)');
       ctx.fillStyle = '#1ed760';
       ctx.textAlign = 'center';
-      ctx.fillText(gBadgeText, W - 56 - gbW / 2, 95);
+      ctx.fillText(gBadgeText, W - 56 - gbW / 2, 92);
       ctx.textAlign = 'left';
 
       // 3. 곡 제목 & 등급 배지
       const trackTitle = (result.file_name || 'Untitled Track').replace(/\.[^/.]+$/, '');
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 34px ${FONT}`;
-      const titleDisp = ctx.measureText(trackTitle).width > W - 120 ? trackTitle.slice(0, 28) + '…' : trackTitle;
-      ctx.fillText(titleDisp, 58, 180);
+      ctx.fillText(fitText(trackTitle, W - 120), 58, 174);
 
       ctx.fillStyle = tierTheme?.color || '#1ed760';
-      ctx.font = `800 20px ${FONT}`;
-      ctx.fillText(tierTheme?.badge || (isEn ? 'AI Analysis Complete' : '🎧 AI 분석 완료'), 58, 214);
+      ctx.font = `800 19px ${FONT}`;
+      ctx.fillText(tierTheme?.badge || (isEn ? 'AI Analysis Complete' : '🎧 AI 분석 완료'), 58, 206);
 
       // 4. 듀얼 스코어 카드 2분할
       const cardW = (W - 136) / 2;
       const leftML = result.dual_scores?.engine_a_score ?? result.engine_a_score ?? result.dual_brain?.left_brain_ml?.score ?? hitProbPercent;
       const rightDL = result.dual_scores?.engine_b_score ?? result.engine_b_score ?? result.dual_brain?.right_brain_dl?.score ?? 72;
+      const meter = result?.studio_metering || result?.extracted_features?.studio_metering || null;
+      const intLufs = meter?.loudness_standard?.integrated_lufs;
+      const tpVal = meter?.true_peak?.true_peak_dbtp;
+      const hasMeterSummary = intLufs !== undefined && intLufs !== null && tpVal !== undefined && tpVal !== null;
 
-      roundRect(56, 240, cardW, 146, 20, 'rgba(30, 215, 96, 0.10)', 'rgba(30, 215, 96, 0.45)', 2);
+      roundRect(56, scoreY, cardW, scoreH, 20, 'rgba(30, 215, 96, 0.10)', 'rgba(30, 215, 96, 0.45)', 2);
       ctx.fillStyle = '#a1a1aa';
-      ctx.font = `700 17px ${FONT}`;
+      ctx.font = `700 16.5px ${FONT}`;
       ctx.fillText(
         isEn ? 'HIT SCORE (Composition + Sound)' : 'HIT SCORE (작곡·편곡 + 사운드)',
         80,
-        274
+        scoreY + 32
       );
       ctx.fillStyle = '#1ed760';
-      ctx.font = `900 56px ${FONT}`;
-      ctx.fillText(isEn ? `${hitProbPercent} pts` : `${hitProbPercent}점`, 80, 340);
+      ctx.font = `900 54px ${FONT}`;
+      ctx.fillText(isEn ? `${hitProbPercent} pts` : `${hitProbPercent}점`, 80, scoreY + 94);
       ctx.fillStyle = '#d4d4d8';
-      ctx.font = `700 15px ${FONT}`;
+      ctx.font = `700 14.5px ${FONT}`;
       ctx.fillText(
         isEn ? `Composition Spec: ${leftML} pts` : `작곡·편곡 점수: ${leftML}점`,
         80,
-        368
+        scoreY + 120
       );
 
       const rx = 56 + cardW + 24;
-      roundRect(rx, 240, cardW, 146, 20, 'rgba(139, 92, 246, 0.10)', 'rgba(139, 92, 246, 0.45)', 2);
+      roundRect(rx, scoreY, cardW, scoreH, 20, 'rgba(139, 92, 246, 0.10)', 'rgba(139, 92, 246, 0.45)', 2);
       ctx.fillStyle = '#a1a1aa';
-      ctx.font = `700 17px ${FONT}`;
+      ctx.font = `700 16.5px ${FONT}`;
       ctx.fillText(
         isEn ? 'Sound Quality (Deep Audio Scan)' : '사운드 완성도 (청각 정밀 스캔)',
         rx + 24,
-        274
+        scoreY + 32
       );
       ctx.fillStyle = '#c084fc';
-      ctx.font = `900 56px ${FONT}`;
-      ctx.fillText(isEn ? `${rightDL} pts` : `${rightDL}점`, rx + 24, 340);
+      ctx.font = `900 54px ${FONT}`;
+      ctx.fillText(isEn ? `${rightDL} pts` : `${rightDL}점`, rx + 24, scoreY + 94);
       ctx.fillStyle = '#d8b4fe';
-      ctx.font = `700 15px ${FONT}`;
+      ctx.font = `700 14.5px ${FONT}`;
       ctx.fillText(
-        isEn ? 'Audio Neural Fidelity Analysis' : '청각 딥러닝 정밀 분석',
+        hasMeterSummary
+          ? `${Number(intLufs).toFixed(1)} LUFS · TP ${Number(tpVal) > 0 ? '+' : ''}${Number(tpVal).toFixed(1)} dBTP`
+          : (isEn ? 'Audio Neural Fidelity Analysis' : '청각 딥러닝 정밀 분석'),
         rx + 24,
-        368
+        scoreY + 120
       );
 
       // 5. 핵심 사운드 스펙 4칸 그리드
       const f = result.extracted_features || {};
       const boxW = (W - 152) / 4;
+      const loudPrimary =
+        intLufs !== undefined && intLufs !== null
+          ? `${Number(intLufs).toFixed(1)} LUFS`
+          : `${f.loudness ?? '-'} dB`;
       const specs = isEn
         ? [
             ['TEMPO / KEY', `${f.tempo ?? '-'} BPM`, getKeyName(f.key, f.mode)],
-            ['LOUDNESS', `${f.loudness ?? '-'} dB`, `Energy ${Math.round((f.energy ?? 0.5) * 100)}%`],
+            ['LOUDNESS', loudPrimary, `Energy ${Math.round((f.energy ?? 0.5) * 100)}%`],
             ['GROOVE / MOOD', `${Math.round((f.danceability ?? 0.5) * 100)}%`, `Valence ${Math.round((f.valence ?? 0.5) * 100)}%`],
             ['15s VIRAL HOOK', result.viral_hook?.label || '0:45 ~ 1:00', `Viral ${result.viral_hook?.viral_score ?? 80}%`],
           ]
         : [
             ['템포 / 조성', `${f.tempo ?? '-'} BPM`, getKeyName(f.key, f.mode)],
-            ['마스터링 음압', `${f.loudness ?? '-'} dB`, `에너지 ${Math.round((f.energy ?? 0.5) * 100)}%`],
+            ['마스터링 음압', loudPrimary, `에너지 ${Math.round((f.energy ?? 0.5) * 100)}%`],
             ['그루브 / 밝기', `${Math.round((f.danceability ?? 0.5) * 100)}%`, `밝기 ${Math.round((f.valence ?? 0.5) * 100)}%`],
             ['🎯 15초 숏폼 훅', result.viral_hook?.label || '0:45 ~ 1:00', `타율 ${result.viral_hook?.viral_score ?? 80}%`],
           ];
       specs.forEach(([lbl, val1, val2], idx) => {
         const bx = 56 + idx * (boxW + 13.3);
-        roundRect(bx, 404, boxW, 96, 14, 'rgba(255, 255, 255, 0.04)', 'rgba(255, 255, 255, 0.10)');
+        roundRect(bx, specY, boxW, specH, 14, 'rgba(255, 255, 255, 0.04)', 'rgba(255, 255, 255, 0.10)');
         ctx.fillStyle = '#a1a1aa';
-        ctx.font = `700 14px ${FONT}`;
-        ctx.fillText(lbl, bx + 14, 430);
+        ctx.font = `700 13.5px ${FONT}`;
+        ctx.fillText(fitText(lbl, boxW - 28), bx + 14, specY + 25);
         ctx.fillStyle = idx === 3 ? '#1ed760' : '#ffffff';
-        ctx.font = `900 20px ${FONT}`;
-        ctx.fillText(val1, bx + 14, 460);
+        ctx.font = `900 19.5px ${FONT}`;
+        ctx.fillText(fitText(val1, boxW - 28), bx + 14, specY + 54);
         ctx.fillStyle = '#d4d4d8';
-        ctx.font = `600 14px ${FONT}`;
-        ctx.fillText(val2, bx + 14, 484);
+        ctx.font = `600 13.5px ${FONT}`;
+        ctx.fillText(fitText(val2, boxW - 28), bx + 14, specY + 78);
       });
 
-      // 6. 레퍼런스 & 보컬 매칭 요약 박스
-      const topSim = result.similar_tracks?.[0];
-      roundRect(56, 518, W - 112, 118, 16, 'rgba(56, 189, 248, 0.08)', 'rgba(56, 189, 248, 0.28)');
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = `800 16px ${FONT}`;
-      ctx.fillText(
-        isEn ? 'SOUND REFERENCE & VOCAL MATCH' : '🎛️ 사운드 레퍼런스 & 추천 보컬 매칭',
-        78,
-        548
-      );
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `800 19px ${FONT}`;
-      const refLine = isEn
-        ? (topSim
-            ? `Closest Hit: ${topSim.title} - ${topSim.artist} (${topSim.similarity}% match)`
-            : 'Commercial chart reference specs matched')
-        : (topSim
-            ? `가장 근접한 히트곡: ${topSim.title} - ${topSim.artist} (스펙 부합 ${topSim.similarity}%)`
-            : '상업 차트 레퍼런스 스펙 매칭 완료');
-      ctx.fillText(refLine.slice(0, 56), 78, 580);
-      ctx.fillStyle = '#d4d4d8';
-      ctx.font = `600 16px ${FONT}`;
-      const localizedVocal = isEn ? localizeVocalMatchEn(result.vocal_match, result) : result.vocal_match;
-      const vocLine = isEn
-        ? `Vocal Match: ${localizedVocal?.tone || 'Modern Pop Vocal'} (${localizedVocal?.artists || ''})`
-        : `🎤 추천 보컬: ${localizedVocal?.tone || '트렌디 팝 보컬'} (${localizedVocal?.artists || ''})`;
-      ctx.fillText(vocLine.slice(0, 62), 78, 612);
-
-      // 7. AI Sound Doctor 핵심 개선 요약 박스
-      roundRect(56, 654, W - 112, 472, 18, 'rgba(255, 255, 255, 0.03)', 'rgba(255, 255, 255, 0.10)');
+      // 6. AI Sound Doctor 핵심 개선 요약 박스 (컴팩트 동적 높이)
+      roundRect(56, doctorY, W - 112, doctorH, 18, 'rgba(255, 255, 255, 0.03)', 'rgba(255, 255, 255, 0.10)');
       ctx.fillStyle = '#1ed760';
-      ctx.font = `900 18px ${FONT}`;
+      ctx.font = `900 17.5px ${FONT}`;
       ctx.fillText(
         isEn ? 'AI SOUND DOCTOR · KEY IMPROVEMENT SUMMARY' : '🛠️ AI SOUND DOCTOR · 핵심 개선 포인트 요약',
         78,
-        688
+        doctorY + 34
       );
 
-      const doctorImps = buildDoctorSummaryLines(result, lang);
       if (doctorImps.length === 0) {
-        roundRect(76, 720, W - 152, 92, 12, 'rgba(30, 215, 96, 0.08)', 'rgba(30, 215, 96, 0.35)');
+        roundRect(76, doctorY + 54, W - 152, 74, 12, 'rgba(30, 215, 96, 0.08)', 'rgba(30, 215, 96, 0.35)');
         ctx.fillStyle = '#1ed760';
-        ctx.font = `800 17px ${FONT}`;
+        ctx.font = `800 16.5px ${FONT}`;
         ctx.fillText(
-          isEn
-            ? '✅ No urgent sonic bottlenecks detected — release-ready balance.'
-            : '✅ 뚜렷한 음향 결함이 감지되지 않았습니다 (상업 발매 가능 밸런스)',
+          fitText(
+            isEn
+              ? '✅ No urgent sonic bottlenecks detected — release-ready balance.'
+              : '✅ 뚜렷한 음향 결함이 감지되지 않았습니다 (상업 발매 가능 밸런스)',
+            W - 196
+          ),
           98,
-          773
+          doctorY + 97
         );
       } else {
-        let fy = 716;
+        let fy = doctorY + 54;
         doctorImps.forEach((imp, idx) => {
-          roundRect(76, fy, W - 152, 86, 12, 'rgba(0, 0, 0, 0.38)', `${imp.badgeCol}55`);
-          ctx.fillStyle = imp.badgeCol;
-          ctx.font = `800 15px ${FONT}`;
-          ctx.fillText(`[${imp.badge}] ${idx + 1}. ${imp.line.slice(0, 44)}`, 94, fy + 34);
+          roundRect(76, fy, W - 152, itemH, 12, 'rgba(0, 0, 0, 0.38)', `${imp.badgeCol}55`);
 
+          let gainW = 0;
           if (imp.gain) {
             ctx.fillStyle = '#1ed760';
             ctx.font = `800 14px ${FONT}`;
+            gainW = ctx.measureText(String(imp.gain)).width + 18;
             ctx.textAlign = 'right';
-            ctx.fillText(imp.gain, W - 94, fy + 34);
+            ctx.fillText(String(imp.gain), W - 94, fy + 31);
             ctx.textAlign = 'left';
           }
+
+          ctx.fillStyle = imp.badgeCol;
+          ctx.font = `800 15px ${FONT}`;
+          const titleMaxW = W - 188 - gainW;
+          ctx.fillText(fitText(`[${imp.badge}] ${idx + 1}. ${imp.line}`, titleMaxW), 94, fy + 31);
 
           if (imp.delta) {
             ctx.fillStyle = '#a1a1aa';
             ctx.font = `600 13.5px ${FONT}`;
-            ctx.fillText(String(imp.delta).slice(0, 62), 94, fy + 64);
+            ctx.fillText(fitText(imp.delta, W - 188), 94, fy + 58);
           }
-          fy += 98;
+          fy += itemH + itemGap;
         });
       }
 
-      const activeCoachEntry = result?.deep_coach_by_lang?.[lang] || result?.deep_coach;
-      const activeCoachHeadline = activeCoachEntry?.coaching?.headline || '';
-      const activeCoachDawTag =
-        activeCoachEntry?.daw_id && activeCoachEntry.daw_id !== 'universal'
-          ? ` (${String(activeCoachEntry.daw_id).toUpperCase()})`
-          : '';
-      ctx.fillStyle = activeCoachHeadline ? '#c4b5fd' : '#94a3b8';
-      ctx.font = `700 14px ${FONT}`;
-      ctx.fillText(
-        activeCoachHeadline
-          ? `🎧 Deep Coach${activeCoachDawTag}: ${String(activeCoachHeadline).slice(0, 58)}`
-          : (isEn
+      if (!hasDeepCoach) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = `700 13.5px ${FONT}`;
+        ctx.fillText(
+          fitText(
+            isEn
               ? '🎧 Timestamps & precision mix/master fixes available via KKIRI Deep Coach'
-              : '🎧 초 단위 직접 청음 & 정밀 믹싱·마스터링 처방은 KKIRI Deep Coach에서 확인하세요'),
-        78,
-        1096
-      );
+              : '🎧 초 단위 직접 청음 & 정밀 믹싱·마스터링 처방은 KKIRI Deep Coach에서 확인하세요',
+            W - 156
+          ),
+          78,
+          doctorY + doctorH - 16
+        );
+      }
 
-      // 8. 하단 QR 코드 배너 (앱 미설치자 즉시 접속)
-      roundRect(56, 1144, W - 112, 152, 18, 'rgba(30, 215, 96, 0.08)', 'rgba(30, 215, 96, 0.35)', 1.5);
+      // 6.5. KKIRI Deep Coach 실전 청음 리포트 (Deep Coach 실행 완료 시에만 확장 렌더링)
+      if (hasDeepCoach && coachLayout) {
+        roundRect(56, coachY, W - 112, coachH, 18, 'rgba(139, 92, 246, 0.08)', 'rgba(168, 85, 247, 0.45)', 1.5);
+
+        ctx.fillStyle = '#c084fc';
+        ctx.font = `900 17.5px ${FONT}`;
+        ctx.fillText(
+          isEn ? '🎧 KKIRI DEEP COACH · AUDITION REPORT' : '🎧 KKIRI DEEP COACH · 실전 청음 리포트',
+          78,
+          coachY + 34
+        );
+
+        ctx.font = `800 13px ${FONT}`;
+        const badgeLabel = fitText(coachLayout.dawBadgeText, 210);
+        const badgeW = Math.max(88, ctx.measureText(badgeLabel).width + 24);
+        roundRect(W - 76 - badgeW, coachY + 14, badgeW, 26, 13, 'rgba(30, 215, 96, 0.14)', 'rgba(30, 215, 96, 0.45)', 1);
+        ctx.fillStyle = '#4ade80';
+        ctx.textAlign = 'center';
+        ctx.fillText(badgeLabel, W - 76 - badgeW / 2, coachY + 31);
+        ctx.textAlign = 'left';
+
+        let cy = coachY + 52;
+
+        if (coachLayout.headlineBoxH > 0) {
+          roundRect(76, cy, W - 152, coachLayout.headlineBoxH, 12, 'rgba(255, 255, 255, 0.05)', null);
+          roundRect(76, cy + 4, 4, coachLayout.headlineBoxH - 8, 2, '#1ed760', null);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `800 16px ${FONT}`;
+          coachLayout.headlineLines.forEach((line, lIdx) => {
+            ctx.fillText(line, 96, cy + 28 + lIdx * 24);
+          });
+          cy += coachLayout.headlineBoxH + 12;
+        }
+
+        if (coachLayout.rxCards.length > 0) {
+          coachLayout.rxCards.forEach((card) => {
+            roundRect(76, cy, W - 152, card.cardH, 12, 'rgba(9, 9, 14, 0.58)', 'rgba(168, 85, 247, 0.28)', 1.2);
+
+            ctx.font = `800 12.5px ${FONT}`;
+            const prioW = Math.max(54, ctx.measureText(card.prioLabel).width + 18);
+            roundRect(92, cy + 12, prioW, 22, 7, 'rgba(168, 85, 247, 0.24)', 'rgba(168, 85, 247, 0.45)', 1);
+            ctx.fillStyle = '#e9d5ff';
+            ctx.textAlign = 'center';
+            ctx.fillText(card.prioLabel, 92 + prioW / 2, cy + 27);
+            ctx.textAlign = 'left';
+
+            let factW = 0;
+            if (card.fact) {
+              ctx.font = `700 12.5px ${FONT}`;
+              const factStr = fitText(card.fact, 260);
+              factW = ctx.measureText(factStr).width + 16;
+              ctx.fillStyle = '#93c5fd';
+              ctx.textAlign = 'right';
+              ctx.fillText(factStr, W - 94, cy + 27);
+              ctx.textAlign = 'left';
+            }
+
+            const targetX = 92 + prioW + 10;
+            const targetMaxW = Math.max(120, W - 94 - factW - targetX);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `800 14.5px ${FONT}`;
+            ctx.fillText(fitText(card.target, targetMaxW), targetX, cy + 28);
+
+            ctx.fillStyle = '#4ade80';
+            ctx.font = `700 13.5px ${FONT}`;
+            card.knobLines.forEach((kLine, kIdx) => {
+              ctx.fillText(kLine, 94, cy + 51 + kIdx * 20);
+            });
+
+            cy += card.cardH + 8;
+          });
+          cy += 4;
+        }
+
+        if (coachLayout.coachNotes.length > 0) {
+          ctx.fillStyle = '#a1a1aa';
+          ctx.font = `800 13px ${FONT}`;
+          ctx.fillText(
+            isEn ? '⏱️ TIMECODE EAR NOTES' : '⏱️ 초 단위 청음 노트',
+            78,
+            cy + 15
+          );
+          let ny = cy + 24;
+          coachLayout.coachNotes.forEach((note) => {
+            roundRect(76, ny, W - 152, 32, 9, 'rgba(255, 255, 255, 0.035)', 'rgba(255, 255, 255, 0.08)', 1);
+
+            const tLabel = fitText(String(note?.time_label || '0:00'), 54);
+            roundRect(84, ny + 5, 62, 22, 6, 'rgba(30, 215, 96, 0.14)', 'rgba(30, 215, 96, 0.32)', 1);
+            ctx.fillStyle = '#1ed760';
+            ctx.font = `800 12.5px ${FONT}`;
+            ctx.textAlign = 'center';
+            ctx.fillText(tLabel, 84 + 31, ny + 20);
+            ctx.textAlign = 'left';
+
+            const rawTag = String(note?.tag || 'ARRANGEMENT_TIP').toUpperCase();
+            const tagSpec =
+              rawTag === 'KILLING_PART'
+                ? {
+                    text: isEn ? 'KILLING' : '킬링파트',
+                    fill: 'rgba(30, 215, 96, 0.14)',
+                    stroke: 'rgba(30, 215, 96, 0.36)',
+                    col: '#86efac',
+                  }
+                : rawTag === 'MIX_BOTTLENECK'
+                  ? {
+                      text: isEn ? 'MIX FIX' : '믹스 체크',
+                      fill: 'rgba(251, 113, 133, 0.14)',
+                      stroke: 'rgba(251, 113, 133, 0.36)',
+                      col: '#fda4af',
+                    }
+                  : {
+                      text: isEn ? 'ARRANGE' : '편곡 팁',
+                      fill: 'rgba(56, 189, 248, 0.14)',
+                      stroke: 'rgba(56, 189, 248, 0.36)',
+                      col: '#7dd3fc',
+                    };
+
+            ctx.font = `800 11.5px ${FONT}`;
+            const tagW = Math.max(58, ctx.measureText(tagSpec.text).width + 16);
+            const tagX = 154;
+            roundRect(tagX, ny + 5, tagW, 22, 6, tagSpec.fill, tagSpec.stroke, 1);
+            ctx.fillStyle = tagSpec.col;
+            ctx.textAlign = 'center';
+            ctx.fillText(tagSpec.text, tagX + tagW / 2, ny + 20);
+            ctx.textAlign = 'left';
+
+            const commentX = tagX + tagW + 10;
+            const commentMaxW = Math.max(120, W - 92 - commentX);
+            ctx.fillStyle = '#e4e4e7';
+            ctx.font = `600 13px ${FONT}`;
+            ctx.fillText(fitText(String(note?.comment || ''), commentMaxW), commentX, ny + 21);
+
+            ny += 38;
+          });
+          cy += coachLayout.notesBlockH + 12;
+        }
+
+        if (coachLayout.releaseBoxH > 0) {
+          roundRect(76, cy, W - 152, coachLayout.releaseBoxH, 11, 'rgba(30, 215, 96, 0.07)', 'rgba(30, 215, 96, 0.26)', 1);
+          coachLayout.releaseRows.forEach((row, rIdx) => {
+            const ry = cy + 25 + rIdx * 24;
+            ctx.font = `800 13px ${FONT}`;
+            const lblW = ctx.measureText(row.label).width;
+            ctx.fillStyle = row.labelColor;
+            ctx.fillText(row.label, 92, ry);
+            ctx.fillStyle = '#e4e4e7';
+            ctx.font = `600 13px ${FONT}`;
+            ctx.fillText(fitText(row.text, Math.max(120, W - 188 - lblW)), 92 + lblW, ry);
+          });
+        }
+      }
+
+      // 7. 하단 QR 코드 배너 (앱 미설치자 즉시 접속)
+      roundRect(56, qrY, W - 112, qrH, 18, 'rgba(30, 215, 96, 0.08)', 'rgba(30, 215, 96, 0.35)', 1.5);
       const qrCanvas = document.createElement('canvas');
       const { default: QRCode } = await import('qrcode');
       await QRCode.toCanvas(qrCanvas, 'https://kkiri-ai.netlify.app', {
-        width: 120,
+        width: 116,
         margin: 1,
         color: { dark: '#09090b', light: '#ffffff' },
       });
-      roundRect(76, 1160, 120, 120, 10, '#ffffff');
-      ctx.drawImage(qrCanvas, 76, 1160, 120, 120);
+      roundRect(76, qrY + 16, 116, 116, 10, '#ffffff');
+      ctx.drawImage(qrCanvas, 76, qrY + 16, 116, 116);
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 22px ${FONT}`;
+      ctx.font = `900 21.5px ${FONT}`;
       ctx.fillText(
-        isEn ? 'Scan QR for instant AI track analysis!' : '📱 앱 없이 QR 스캔으로 내 곡도 10초 무료 AI 분석!',
-        218,
-        1196
+        fitText(
+          isEn ? 'Scan QR for instant AI track analysis!' : '📱 앱 없이 QR 스캔으로 내 곡도 10초 무료 AI 분석!',
+          W - 290
+        ),
+        214,
+        qrY + 50
       );
       ctx.fillStyle = '#1ed760';
-      ctx.font = `800 18px ${FONT}`;
-      ctx.fillText('https://kkiri-ai.netlify.app', 218, 1228);
+      ctx.font = `800 17.5px ${FONT}`;
+      ctx.fillText('https://kkiri-ai.netlify.app', 214, qrY + 82);
       ctx.fillStyle = '#a1a1aa';
-      ctx.font = `600 14.5px ${FONT}`;
+      ctx.font = `600 14px ${FONT}`;
       ctx.fillText(
-        isEn
-          ? '* Commercial fit measured purely via audio DNA & chart specs—zero hype bias'
-          : '※ 외부 마케팅·팬덤 변수를 배제한 순수 오디오 스펙·딥러닝 기반 상업 시장 부합도',
-        218,
-        1262
+        fitText(
+          isEn
+            ? '* Commercial fit measured purely via audio DNA & chart specs—zero hype bias'
+            : '※ 외부 마케팅·팬덤 변수를 배제한 순수 오디오 스펙·딥러닝 기반 상업 시장 부합도',
+          W - 290
+        ),
+        214,
+        qrY + 114
       );
 
       // 9. OS 공유 팝업 없이 즉시 PNG 파일 다운로드
@@ -2438,7 +2726,78 @@ export default function SingleAnalyzer({
 
             {/* STEP 2. 다음 단계 선택지: 직접 DAW 믹싱(Deep Coach) vs 자동 해결(AI 마스터링) */}
             <div className="deep-coach-wrap">
-              {!coaching ? (
+              {!coaching && deepCoachLoading ? (() => {
+                const coachPct = Math.min(94, Math.round(14 + 80 * (1 - Math.exp(-deepCoachElapsedSec / 11))));
+                const coachTimeLabel = `${Math.floor(deepCoachElapsedSec / 60)}:${String(deepCoachElapsedSec % 60).padStart(2, '0')}`;
+                const coachSteps = isEn
+                  ? [
+                      { pill: '1. Audition', status: 'Listening closely to your highlight balance...' },
+                      { pill: '2. Diagnose', status: 'Pinpointing muddy spots and exact 0:00 moments...' },
+                      { pill: '3. Prescribe', status: 'Writing easy step-by-step fixes for your DAW...' },
+                    ]
+                  : [
+                      { pill: '1. 하이라이트 청음', status: '하이라이트 구간을 직접 들으며 밸런스를 살피고 있어요...' },
+                      { pill: '2. 문제 구간 진단', status: '보컬·저음 뭉침과 귀에 걸리는 타임코드를 찾고 있어요...' },
+                      { pill: '3. 쉬운 처방 작성', status: '내 DAW에 맞춰 쉽게 따라 할 처방전을 정리하고 있어요...' },
+                    ];
+                const activeCoachStep = coachSteps[Math.min(deepCoachLoadStep, coachSteps.length - 1)];
+                return (
+                  <div className="deep-coach-loading-card" role="status" aria-live="polite">
+                    <div className="deep-coach-loading-head">
+                      <div className="kkiri-loading-stage sm" style={{ flexShrink: 0 }}>
+                        <img src="/kkiri-loading.webp" alt="KKIRI" />
+                        <span className="kkiri-live-dot" />
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="deep-coach-loading-title-row">
+                          <div className="deep-coach-loading-title">
+                            {isEn ? 'KKIRI is auditioning your track' : 'KKIRI가 곡을 직접 들으며 분석 중이에요'}
+                          </div>
+                          <span className="deep-coach-loading-meta">
+                            {isEn ? `${coachPct}% · ${coachTimeLabel}` : `${coachPct}% · 경과 ${coachTimeLabel}`}
+                          </span>
+                        </div>
+                        <div className="deep-coach-loading-status">
+                          <span className="deep-coach-live-spinner" aria-hidden="true" />
+                          <span>{activeCoachStep.status}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="loading-step-bar deep-coach-loading-bar">
+                      <div
+                        className="loading-step-fill"
+                        style={{ width: `${coachPct}%`, transition: 'width 0.7s ease' }}
+                      />
+                    </div>
+
+                    <div className="deep-coach-loading-steps">
+                      {coachSteps.map((step, idx) => {
+                        const isDone = idx < deepCoachLoadStep;
+                        const isActive = idx === deepCoachLoadStep;
+                        return (
+                          <div
+                            key={step.pill}
+                            className={`deep-coach-loading-pill${isActive ? ' active' : isDone ? ' done' : ''}`}
+                          >
+                            {isDone ? `✓ ${step.pill}` : isActive ? `● ${step.pill}` : step.pill}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="deep-coach-loading-note">
+                      {deepCoachElapsedSec >= 18
+                        ? (isEn
+                            ? `Still listening carefully — not frozen, hang tight a few more seconds! · ${DEEP_COACH_SHELL_COST} Shells are only deducted on completion`
+                            : `정밀 청음 중이에요 · 멈춘 것이 아니니 잠시만 기다려 주세요! · 완료될 때만 조개 ${DEEP_COACH_SHELL_COST}개가 차감됩니다`)
+                        : (isEn
+                            ? `Usually takes 10–25s · ${DEEP_COACH_SHELL_COST} Shells are only deducted on completion`
+                            : `보통 10~25초 정도 걸려요 · 완료될 때만 조개 ${DEEP_COACH_SHELL_COST}개가 차감됩니다`)}
+                    </div>
+                  </div>
+                );
+              })() : !coaching ? (
                 <div className="doctor-next-section">
                   <div className="doctor-next-label">
                     {isEn ? 'NEXT STEP · HOW WOULD YOU LIKE TO FIX IT?' : '다음 단계 · 어떻게 개선할까요?'}
@@ -2476,39 +2835,11 @@ export default function SingleAnalyzer({
                           <>
                             <button
                               type="button"
-                              className={`deep-coach-cta-btn${deepCoachLoading ? ' is-loading' : ''}`}
+                              className="deep-coach-cta-btn"
                               onClick={handleRequestDeepCoach}
                               disabled={deepCoachLoading}
                             >
-                              {deepCoachLoading ? (
-                                (() => {
-                                  const loadingSteps = isEn
-                                    ? [
-                                        'Auditing highlight balance...',
-                                        'Pinpointing 0:00 timestamps...',
-                                        'Calculating DAW knob settings...',
-                                      ]
-                                    : [
-                                        '하이라이트 밸런스 정밀 청음 중...',
-                                        '귀에 걸리는 초 단위 타임코드 분석 중...',
-                                        'DAW EQ·컴프·리미터 노브 계산 중...',
-                                      ];
-                                  return (
-                                    <>
-                                      <span className="deep-coach-live-spinner" aria-hidden="true" />
-                                      <span>{loadingSteps[deepCoachLoadStep % loadingSteps.length]}</span>
-                                      <span className="deep-coach-step-dots" aria-hidden="true">
-                                        {loadingSteps.map((_, idx) => (
-                                          <span
-                                            key={idx}
-                                            className={`deep-coach-step-dot${idx === deepCoachLoadStep ? ' active' : ''}`}
-                                          />
-                                        ))}
-                                      </span>
-                                    </>
-                                  );
-                                })()
-                              ) : !user ? (
+                              {!user ? (
                                 <>
                                   <span>{isEn ? 'Sign In & Open Deep Coach' : '로그인하고 Deep Coach 열기'}</span>
                                   <span className="btn-shell-badge">🐚 {DEEP_COACH_SHELL_COST}</span>
@@ -2581,7 +2912,7 @@ export default function SingleAnalyzer({
                       <span className="deep-coach-meta-pill">
                         {activeDeepCoach?.daw_id && activeDeepCoach.daw_id !== 'universal'
                           ? activeDeepCoach.daw_id.toUpperCase()
-                          : 'STUDIO DSP'}
+                          : (isEn ? 'EASY GUIDE' : '쉬운 가이드')}
                       </span>
                     </div>
 
@@ -2687,7 +3018,7 @@ export default function SingleAnalyzer({
                     {coachSubTab === 'rx' && Array.isArray(coaching.daw_prescriptions) && coaching.daw_prescriptions.length > 0 && (
                       <div className="deep-coach-section">
                         <div className="deep-coach-sec-title">
-                          {isEn ? 'Priority Mix & Master Prescriptions (Switch DAW Free)' : '우선순위별 실전 DAW 처방전 (DAW 즉시 전환)'}
+                          {isEn ? '3-Step Easy Mix Fixes (Pick Your DAW)' : '쉽게 따라 하는 3단계 사운드 처방 (내 DAW 선택)'}
                         </div>
                         <div className="deep-coach-daw-bar" role="tablist" aria-label="DAW Selector">
                           {COACH_DAW_OPTIONS.map((opt) => (

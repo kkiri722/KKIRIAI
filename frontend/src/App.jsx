@@ -202,6 +202,9 @@ export default function App() {
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [pendingTrackAction, setPendingTrackAction] = useState(null);
   const [masterIncomingTrack, setMasterIncomingTrack] = useState(null);
+  const [coverIncomingTrack, setCoverIncomingTrack] = useState(null);
+  const [singleStepDone, setSingleStepDone] = useState(false);
+  const [masterStepDone, setMasterStepDone] = useState(false);
   const [prewarmedMaster, setPrewarmedMaster] = useState(null);
   const prewarmTimerRef = useRef(null);
   const prewarmAbortRef = useRef(null);
@@ -225,6 +228,7 @@ export default function App() {
   }, []);
 
   const handleTrackAnalyzed = (trackPayload) => {
+    setSingleStepDone(true);
     cancelMasterPrewarm();
 
     const targetFile = trackPayload?.file;
@@ -306,6 +310,15 @@ export default function App() {
       setMasterIncomingTrack({ ...trackPayload, ts: Date.now() });
     }
     setActiveStudioTab('master');
+  };
+
+  const handleOpenCoverWithTrack = (trackPayload = null) => {
+    if (trackPayload) {
+      setCoverIncomingTrack({ ...trackPayload, ts: Date.now() });
+    } else {
+      setCoverIncomingTrack({ fileName: '', ts: Date.now() });
+    }
+    setActiveStudioTab('cover');
   };
   const [lang, setLang] = useState(() => getInitialLang());
   const isEn = lang === 'en';
@@ -1146,6 +1159,60 @@ export default function App() {
         </button>
       </div>
 
+      {/* 3단계 핵심 발매 워크플로우 스트립 (1곡 분석 → AI 마스터링 → 앨범 커버 전용) */}
+      {(activeStudioTab === 'single' || activeStudioTab === 'master' || activeStudioTab === 'cover') && (() => {
+        const isSingleDone = singleStepDone || singleViewStep === 'result';
+        return (
+          <div
+            className="studio-release-flow"
+            role="navigation"
+            aria-label={isEn ? 'Release workflow steps' : '음원 발매 3단계 흐름'}
+          >
+            <button
+              type="button"
+              className={`release-flow-step ${activeStudioTab === 'single' ? 'active single' : isSingleDone ? 'done' : ''}`}
+              onClick={() => setActiveStudioTab('single')}
+            >
+              <span className="release-flow-num">{isSingleDone && activeStudioTab !== 'single' ? '✓' : '1'}</span>
+              <span>{isEn ? 'Analyze' : '1곡 분석'}</span>
+            </button>
+            <span className="release-flow-sep" aria-hidden="true">›</span>
+            <button
+              type="button"
+              className={`release-flow-step ${activeStudioTab === 'master' ? 'active master' : masterStepDone ? 'done' : ''}`}
+              onClick={() => {
+                if (activeStudioTab === 'single' && prewarmedMaster?.file) {
+                  handleOpenMasterWithTrack({
+                    file: prewarmedMaster.file,
+                    fileName: prewarmedMaster.fileName,
+                    highlightOffset: prewarmedMaster.highlightOffset,
+                    masterPreviewId: prewarmedMaster.masterPreviewId,
+                  });
+                } else {
+                  setActiveStudioTab('master');
+                }
+              }}
+            >
+              <span className="release-flow-num">{masterStepDone && activeStudioTab !== 'master' ? '✓' : '2'}</span>
+              <span>{isEn ? 'AI Master' : 'AI 마스터링'}</span>
+            </button>
+            <span className="release-flow-sep" aria-hidden="true">›</span>
+            <button
+              type="button"
+              className={`release-flow-step ${activeStudioTab === 'cover' ? 'active cover' : ''}`}
+              onClick={() =>
+                handleOpenCoverWithTrack({
+                  fileName: prewarmedMaster?.fileName || '',
+                })
+              }
+            >
+              <span className="release-flow-num">3</span>
+              <span>{isEn ? 'Cover Art' : '앨범 커버'}</span>
+            </button>
+          </div>
+        );
+      })()}
+
       <div style={{ display: activeStudioTab === 'single' ? 'block' : 'none' }}>
         <SingleAnalyzer
           user={user}
@@ -1181,6 +1248,8 @@ export default function App() {
               prewarmedMaster={prewarmedMaster}
               onConsumeIncomingTrack={() => setMasterIncomingTrack(null)}
               onCancelPrewarm={cancelMasterPrewarm}
+              onMasterReady={() => setMasterStepDone(true)}
+              onOpenCoverWithTrack={handleOpenCoverWithTrack}
               onOpenAuth={() => setAuthModalOpen(true)}
               onSyncShellTokens={handleSyncShellTokens}
               onOpenShop={openShellShop}
@@ -1220,6 +1289,9 @@ export default function App() {
               user={user}
               shellTokens={Number(wallet?.tokens ?? 0)}
               lang={lang}
+              isActive={activeStudioTab === 'cover'}
+              incomingTrack={coverIncomingTrack}
+              onConsumeIncomingTrack={() => setCoverIncomingTrack(null)}
               onOpenAuth={() => setAuthModalOpen(true)}
               onConsumeShells={handleConsumeShells}
               onSyncShellTokens={handleSyncShellTokens}

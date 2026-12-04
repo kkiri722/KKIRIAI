@@ -92,6 +92,8 @@ export default function MasteringStudio({
   prewarmedMaster = null,
   onConsumeIncomingTrack = null,
   onCancelPrewarm = null,
+  onMasterReady = null,
+  onOpenCoverWithTrack = null,
   onOpenAuth = null,
   onSyncShellTokens = null,
   onOpenShop = null,
@@ -123,6 +125,12 @@ export default function MasteringStudio({
   const [fullElapsedSec, setFullElapsedSec] = useState(0);
   const [fullError, setFullError] = useState('');
   const [lastDownload, setLastDownload] = useState(null); // { url, name, metrics }
+
+  useEffect(() => {
+    if (previewData) {
+      onMasterReady?.();
+    }
+  }, [previewData, onMasterReady]);
 
   useEffect(() => {
     if (!previewLoading) {
@@ -1092,6 +1100,26 @@ export default function MasteringStudio({
                 <a href={lastDownload.url} download={lastDownload.name} className="master-redownload-link">
                   {isEn ? 'Save Again' : '다시 저장'}
                 </a>
+              </div>
+            )}
+
+            {onOpenCoverWithTrack && !fullLoading && (
+              <div className="master-cover-bridge">
+                <span>
+                  {isEn
+                    ? 'Design a chart-ready album cover for this track?'
+                    : '이 곡 사운드에 어울리는 앨범 커버까지 완성할까요?'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenCoverWithTrack({
+                      fileName: file?.name || previewData?.file_name || '',
+                    })
+                  }
+                >
+                  {isEn ? 'Create Cover →' : '앨범 커버 만들기 →'}
+                </button>
               </div>
             )}
           </div>
