@@ -226,9 +226,32 @@ class BillingTests(unittest.TestCase):
 
     def test_daily_analysis_reward_succeeds_and_fails_gracefully(self):
         guard = SupabaseShellGuard()
-        with patch.object(guard, "_supabase_request", return_value={"awarded": True, "tokens": 4}):
-            res = guard.reward_daily_analysis_shell("a.b.c")
-        self.assertEqual(res, {"awarded": True, "tokens": 4})
+        with patch.object(
+            guard,
+            "_supabase_request",
+            return_value={"awarded": True, "tokens": 10, "shells_added": 6, "launch_bonus_awarded": True},
+        ) as mock_req:
+            res = guard.reward_daily_analysis_shell("a.b.c", device_hash="dev123", ip_hash="ip456")
+        self.assertEqual(
+            res,
+            {"awarded": True, "tokens": 10, "shells_added": 6, "launch_bonus_awarded": True},
+        )
+        self.assertEqual(
+            mock_req.call_args.kwargs["payload"],
+            {"p_device_hash": "dev123", "p_ip_hash": "ip456"},
+        )
+
+        # Fallback to legacy 0-arg RPC when 2-arg signature returns 404
+        with patch.object(
+            guard,
+            "_supabase_request",
+            side_effect=[HTTPException(status_code=404, detail="not found"), {"awarded": True, "tokens": 4}],
+        ):
+            res_legacy = guard.reward_daily_analysis_shell("a.b.c", device_hash="dev123")
+        self.assertEqual(
+            res_legacy,
+            {"awarded": True, "tokens": 4, "shells_added": 1, "launch_bonus_awarded": False},
+        )
 
         with patch.object(guard, "_supabase_request", side_effect=RuntimeError("rpc missing")):
             res_err = guard.reward_daily_analysis_shell("a.b.c")
@@ -286,6 +309,26 @@ class BillingTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx_consume:
                 guard.consume_user_shells("a.b.c", cost=3, feature="deep_coach", meta={"daw": "ableton"})
         self.assertEqual(ctx_consume.exception.status_code, 403)
+
+    def test_audio_concurrency_slot_limits_and_returns_503_on_saturation(self):
+        import asyncio
+        import runtime
+
+        async def _scenario():
+            with patch.dict(os.environ, {"MAX_CONCURRENT_AUDIO_JOBS": "1", "AUDIO_QUEUE_WAIT_SEC": "0.08"}):
+                runtime._AUDIO_SEMS.clear()
+                async with runtime.audio_concurrency_slot("fast"):
+                    with self.assertRaises(HTTPException) as ctx:
+                        async with runtime.audio_concurrency_slot("fast"):
+                            pass
+                    self.assertEqual(ctx.exception.status_code, 503)
+
+                # Once released, next request succeeds cleanly
+                async with runtime.audio_concurrency_slot("fast"):
+                    ok = True
+                self.assertTrue(ok)
+
+        asyncio.run(_scenario())
 
 
 if __name__ == "__main__":

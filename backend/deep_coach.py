@@ -989,22 +989,45 @@ class SupabaseShellGuard:
             )
         return res
 
-    def reward_daily_analysis_shell(self, bearer_token: str) -> dict[str, Any] | None:
-        """Best-effort daily +1 shell gift after a logged-in user completes a single track analysis."""
+    def reward_daily_analysis_shell(
+        self,
+        bearer_token: str,
+        device_hash: str | None = None,
+        ip_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Best-effort launch (+6) or daily (+1) shell gift after single track analysis."""
         clean = (bearer_token or "").strip()
         if not clean or clean.count(".") != 2:
             return None
+        payload = {
+            "p_device_hash": device_hash or None,
+            "p_ip_hash": ip_hash or None,
+        }
         try:
-            res = self._supabase_request(
-                "/rest/v1/rpc/reward_daily_analysis_shell",
-                bearer_token=clean,
-                method="POST",
-                payload={},
-            )
+            try:
+                res = self._supabase_request(
+                    "/rest/v1/rpc/reward_daily_analysis_shell",
+                    bearer_token=clean,
+                    method="POST",
+                    payload=payload,
+                )
+            except HTTPException as exc:
+                # Fallback to legacy 0-arg RPC signature before SQL migration runs
+                if exc.status_code not in (400, 404):
+                    raise
+                res = self._supabase_request(
+                    "/rest/v1/rpc/reward_daily_analysis_shell",
+                    bearer_token=clean,
+                    method="POST",
+                    payload={},
+                )
             if isinstance(res, dict) and "tokens" in res:
+                awarded = bool(res.get("awarded", False))
                 return {
-                    "awarded": bool(res.get("awarded", False)),
+                    "awarded": awarded,
                     "tokens": int(res.get("tokens") or 0),
+                    "shells_added": int(res.get("shells_added") or (1 if awarded else 0)),
+                    "launch_bonus_awarded": bool(res.get("launch_bonus_awarded", False)),
                 }
         except Exception as exc:
             print(f"[daily_analysis_reward] skipped: {exc}")

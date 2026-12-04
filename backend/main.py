@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import json
@@ -25,11 +26,13 @@ from runtime import (  # noqa: E402
     DEEP_COACH_GUARD,
     DEFAULT_CHART_DNA,
     MAX_AUDIO_BYTES,
+    audio_concurrency_slot,
     check_predict_quota,
     ensure_monthly_chart_fresh,
     extract_bearer_token,
     get_client_ip,
     get_monthly_chart_db,
+    hash_claim_token,
 )
 from pro_dsp import extract_studio_pro_metering  # noqa: E402
 from mastering_engine import cache_preview_clip_from_full_48k  # noqa: E402
@@ -52,7 +55,7 @@ app.add_middleware(
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Accept", "Origin"],
+    allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "X-KKIRI-Device"],
     expose_headers=[
         "Content-Disposition",
         "X-KKIRI-Master-Metrics",
@@ -1014,8 +1017,10 @@ async def predict_hit(
     genre: str = Form("auto"),
     explicit: int = Form(0),
     authorization: str | None = Header(default=None),
+    x_kkiri_device: str | None = Header(default=None),
 ):
-    check_predict_quota(get_client_ip(request))
+    client_ip = get_client_ip(request)
+    check_predict_quota(client_ip)
     ensure_monthly_chart_fresh()
     suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
     if suffix not in ALLOWED_AUDIO_EXTS:
@@ -1038,14 +1043,17 @@ async def predict_hit(
         if total_bytes == 0:
             raise HTTPException(status_code=400, detail="빈 파일은 분석할 수 없습니다.")
 
-        # 1. 오리지널 Librosa 피처 추출 (단일 48kHz 로드 통합)
-        audio_feats, timeline_sections, viral_hook, highlight_offset, y_clap_30s = extract_full_audio_features(
-            temp_path, cache_master_clip=True
-        )
-        master_preview_id = audio_feats.pop("_master_preview_id", None)
+        # 1~2. 오리지널 Librosa 피처 추출 + 우뇌(LAION-CLAP) 청각 분석 (동시성 슬롯으로 서버 과부하 방지)
+        def _run_heavy_audio_analysis():
+            feats, tl, hook, hl, y30 = extract_full_audio_features(temp_path, cache_master_clip=True)
+            clap = run_clap_and_genre_brain(temp_path, hl, genre, feats, y_48k=y30)
+            return feats, tl, hook, hl, clap
 
-        # 2. 우뇌(LAION-CLAP 48kHz 핵심 30초) 청각 분석 & Zero-Latency 자동 장르 감지
-        clap_info = run_clap_and_genre_brain(temp_path, highlight_offset, genre, audio_feats, y_48k=y_clap_30s)
+        async with audio_concurrency_slot("fast"):
+            audio_feats, timeline_sections, viral_hook, highlight_offset, clap_info = await asyncio.to_thread(
+                _run_heavy_audio_analysis
+            )
+        master_preview_id = audio_feats.pop("_master_preview_id", None)
         if clap_info.get("is_non_music"):
             return {
                 "status": "non_music",
@@ -1230,7 +1238,15 @@ async def predict_hit(
         )
 
         bearer = extract_bearer_token(authorization)
-        daily_reward = DEEP_COACH_GUARD.reward_daily_analysis_shell(bearer) if bearer else None
+        daily_reward = (
+            DEEP_COACH_GUARD.reward_daily_analysis_shell(
+                bearer,
+                device_hash=hash_claim_token(x_kkiri_device),
+                ip_hash=hash_claim_token(client_ip),
+            )
+            if bearer
+            else None
+        )
 
         res_payload = {
             "status": "success",

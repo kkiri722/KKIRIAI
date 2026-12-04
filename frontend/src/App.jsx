@@ -53,7 +53,7 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q5',
     q: 'Q5. 🐚 조개 토큰은 어떻게 모으고 어디에 사용하나요?',
-    a: '첫 가입 시 끼리가 웰컴 조개 3개를 선물해 드리며, 이후 매일 1곡 분석을 완료할 때마다 끼리가 감사 선물로 🐚 조개 1개를 적립해 드립니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 언제나 자유롭게 이용 가능하며, 1곡 실전 청음 Deep Coach(🐚 3개)·AI 마스터링 MP3 저장(🐚 3개)·AI 마스터링 WAV 저장(🐚 5개)·타이틀곡 선정(🐚 5개)·AI 앨범 커버 3종(🐚 10개)에 조개가 사용됩니다.',
+    a: '정식 런칭 기념으로 가입 시 웰컴 조개 4개 + 첫 1곡 분석 완료 시 +6개(총 10개)를 선물해 드리며, 이후 매일 1곡 분석할 때마다 🐚 조개 1개가 적립됩니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 언제나 자유롭게 이용 가능하며, 1곡 실전 청음 Deep Coach(🐚 3개)·AI 마스터링 MP3 저장(🐚 3개)·AI 마스터링 WAV 저장(🐚 5개)·타이틀곡 선정(🐚 5개)·AI 앨범 커버 3종(🐚 10개)에 조개가 사용됩니다.',
   },
 ];
 
@@ -81,7 +81,7 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q5',
     q: 'Q5. How do I earn and spend 🐚 Shell Tokens?',
-    a: 'New members receive 3 Welcome Shells from KKIRI, plus +1 gift Shell every day you complete a Single Track analysis. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are always open, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), AI Mastering MP3 Export (3 🐚), AI Mastering WAV Export (5 🐚), Multi-Track Title Picker (5 🐚), and AI Cover 3-Concept Studio (10 🐚).',
+    a: 'To celebrate our official launch, new members get 4 Welcome Shells + 6 bonus Shells on their first Single Track analysis (10 total), plus +1 gift Shell every day thereafter. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are always open, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), AI Mastering MP3 Export (3 🐚), AI Mastering WAV Export (5 🐚), Multi-Track Title Picker (5 🐚), and AI Cover 3-Concept Studio (10 🐚).',
   },
 ];
 
@@ -774,8 +774,8 @@ export default function App() {
         if (rpcRes.welcome_bonus) {
           setShellToast(
             langRef.current === 'en'
-              ? `🐚 Welcome! KKIRI gifted you 3 Welcome Shells. (Analyze 1 track daily for +1 Shell!)`
-              : `🐚 첫 방문 환영해요! 끼리가 웰컴 조개 3개를 선물해드렸어요. (매일 1곡 분석 시 +1개 추가 선물!)`
+              ? `🐚 Welcome! You received 4 Welcome Shells — analyze your 1st track now for +6 more (10 total)!`
+              : `🐚 환영해요! 웰컴 조개 4개 지급 완료 — 첫 1곡 분석 시 +6개(총 10개)가 추가 적립돼요!`
           );
           setTimeout(() => setShellToast(''), 5500);
         }
@@ -915,10 +915,16 @@ export default function App() {
       setWallet((prev) => ({ ...(prev || {}), tokens: nextTokens }));
     }
     if (reward.awarded) {
+      const added = Number(reward.shells_added || 1);
+      const isLaunchBonus = Boolean(reward.launch_bonus_awarded) || added > 1;
       setShellToast(
-        langRef.current === 'en'
-          ? `🐚 Daily track analyzed! KKIRI gifted you +1 Shell! (Balance: ${nextTokens})`
-          : `🐚 오늘의 첫 곡 분석 완료! 끼리가 조개 +1개를 선물해줬어요! (보유 ${nextTokens}개)`
+        isLaunchBonus
+          ? (langRef.current === 'en'
+              ? `🎉 Launch Bonus! +${added} 🐚 Shells gifted for your first track analysis! (Balance: ${nextTokens})`
+              : `🎉 정식 런칭 선물! 첫 곡 분석 보너스 🐚 조개 +${added}개가 적립됐어요! (보유 ${nextTokens}개)`)
+          : (langRef.current === 'en'
+              ? `🐚 Daily track analyzed! KKIRI gifted you +1 Shell! (Balance: ${nextTokens})`
+              : `🐚 오늘의 첫 곡 분석 완료! 끼리가 조개 +1개를 선물해줬어요! (보유 ${nextTokens}개)`)
       );
       setTimeout(() => setShellToast(''), 6000);
     }
@@ -1408,7 +1414,7 @@ export default function App() {
                   ) : (
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                       <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700 }}>
-                        {isEn ? 'Sign in for 3 Welcome Shells + 1 daily per track analysis' : '로그인하면 웰컴 🐚 3개 + 매일 1곡 분석 시 +1개 선물'}
+                        {isEn ? 'Sign in for 4 Welcome Shells + 6 on 1st analysis (10 total)' : '로그인하면 웰컴 🐚 4개 + 첫 곡 분석 +6개 (총 10개)'}
                       </div>
                       <button
                         type="button"

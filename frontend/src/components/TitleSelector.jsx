@@ -687,8 +687,8 @@ export default function TitleSelector({
     if (!user) {
       setShellError(
         isEn
-          ? `Sign in to run Album Multi-Track Screening (${ALBUM_SHELL_COST} 🐚 Shells per run · Welcome 3 Shells + 1 daily per track analysis!).`
-          : `앨범 다중 분석은 로그인 후 이용할 수 있어요. (가입 시 웰컴 조개 3개 + 매일 1곡 분석 시 +1개 선물!)`
+          ? `Sign in to run Album Multi-Track Screening (${ALBUM_SHELL_COST} 🐚 Shells per run · 4 Welcome + 6 on 1st track analysis = 10 total!).`
+          : `앨범 다중 분석은 로그인 후 이용할 수 있어요. (웰컴 4개 + 첫 1곡 분석 시 +6개 = 총 10개 선물!)`
       );
       onOpenAuth?.();
       return;
@@ -1604,8 +1604,8 @@ export default function TitleSelector({
         ) : (
           <span style={{ color: '#a1a1aa' }}>
             {isEn
-              ? `Sign in required · 3 Welcome Shells + 1 daily per track analysis`
-              : `로그인 후 이용 가능 · 웰컴 3개 + 매일 1곡 분석 시 +1개 선물`}
+              ? `Sign in required · 4 Welcome + 6 on 1st track analysis (10 total)`
+              : `로그인 후 이용 가능 · 웰컴 4개 + 첫 1곡 분석 시 +6개`}
           </span>
         )}
       </div>

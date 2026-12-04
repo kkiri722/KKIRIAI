@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import os
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Callable
 
@@ -44,6 +47,62 @@ MASTER_MP3_SHELL_COST = 3
 MASTER_WAV_SHELL_COST = 5
 
 DEEP_COACH_GUARD = SupabaseShellGuard()
+
+_AUDIO_SEMS: dict[tuple[int, str], asyncio.Semaphore] = {}
+
+_LANE_CONFIGS = {
+    "fast": ("MAX_CONCURRENT_AUDIO_JOBS", 3, "AUDIO_QUEUE_WAIT_SEC", 35.0),
+    "heavy": ("MAX_CONCURRENT_MASTER_FULL", 2, "MASTER_FULL_QUEUE_WAIT_SEC", 45.0),
+}
+
+
+def hash_claim_token(raw: str | None) -> str:
+    """Hash a device ID or IP address with an optional server salt for abuse checks."""
+    clean = (raw or "").strip()
+    if not clean or clean.lower() == "unknown":
+        return ""
+    salt = os.environ.get("CLAIM_HASH_SALT", "kkiri-launch-v1")
+    return hashlib.sha256(f"{salt}:{clean}".encode("utf-8")).hexdigest()[:32]
+
+
+def _get_lane_semaphore(lane: str) -> tuple[asyncio.Semaphore, float]:
+    limit_env, default_limit, wait_env, default_wait = _LANE_CONFIGS.get(lane, _LANE_CONFIGS["fast"])
+    try:
+        limit = max(1, int(os.environ.get(limit_env, str(default_limit))))
+    except Exception:
+        limit = default_limit
+    try:
+        wait_sec = max(0.01, float(os.environ.get(wait_env, str(default_wait))))
+    except Exception:
+        wait_sec = default_wait
+
+    loop_id = id(asyncio.get_running_loop())
+    key = (loop_id, lane)
+    sem = _AUDIO_SEMS.get(key)
+    if sem is None:
+        if len(_AUDIO_SEMS) > 32:
+            _AUDIO_SEMS.clear()
+        sem = asyncio.Semaphore(limit)
+        _AUDIO_SEMS[key] = sem
+    return sem, wait_sec
+
+
+@asynccontextmanager
+async def audio_concurrency_slot(lane: str = "fast", wait_sec: float | None = None):
+    """Bound concurrent CPU/RAM-heavy audio jobs and queue overflow cleanly before raising 503."""
+    sem, default_wait = _get_lane_semaphore(lane)
+    effective_wait = default_wait if wait_sec is None else max(0.01, float(wait_sec))
+    try:
+        await asyncio.wait_for(sem.acquire(), timeout=effective_wait)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=503,
+            detail="현재 사운드 분석·마스터링 요청이 몰려 있습니다. 10초 뒤 다시 시도해 주세요.",
+        )
+    try:
+        yield
+    finally:
+        sem.release()
 
 _PREDICT_LIMIT_LOCK = threading.Lock()
 _PREDICT_IP_LOG: dict[str, list[float]] = {}

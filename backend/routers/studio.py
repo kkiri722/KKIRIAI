@@ -31,12 +31,12 @@ from runtime import (
     MASTER_MP3_SHELL_COST,
     MASTER_WAV_SHELL_COST,
     MAX_AUDIO_BYTES,
+    audio_concurrency_slot,
     check_predict_quota,
     extract_bearer_token,
     get_client_ip,
 )
 
-_MASTER_CONCURRENCY_SEM = asyncio.Semaphore(2)
 _MASTER_PREVIEW_LOCK = threading.Lock()
 _MASTER_PREVIEW_IP_LOG: dict[str, list[float]] = {}
 
@@ -267,7 +267,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
             if total_bytes == 0:
                 raise HTTPException(status_code=400, detail="빈 파일은 마스터링할 수 없습니다.")
 
-            async with _MASTER_CONCURRENCY_SEM:
+            async with audio_concurrency_slot("fast"):
                 preview = await asyncio.to_thread(
                     render_master_preview,
                     temp_path,
@@ -338,7 +338,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
             if total_bytes == 0:
                 raise HTTPException(status_code=400, detail="빈 파일은 마스터링할 수 없습니다.")
 
-            async with _MASTER_CONCURRENCY_SEM:
+            async with audio_concurrency_slot("heavy"):
                 audio_bytes, media_type, ext, metrics = await asyncio.to_thread(
                     render_master_full,
                     temp_path,

@@ -32,6 +32,25 @@ ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS terms_accepted_at TI
 ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
 
 ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS billing_blocked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS launch_bonus_claimed BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS public.launch_bonus_claims (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  claim_type TEXT NOT NULL CHECK (claim_type IN ('device', 'ip')),
+  claim_hash TEXT NOT NULL,
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_launch_bonus_claims_device_unique
+  ON public.launch_bonus_claims (claim_hash)
+  WHERE claim_type = 'device';
+
+CREATE INDEX IF NOT EXISTS idx_launch_bonus_claims_ip_recent
+  ON public.launch_bonus_claims (claim_hash, created_at DESC)
+  WHERE claim_type = 'ip';
+
+ALTER TABLE public.launch_bonus_claims ENABLE ROW LEVEL SECURITY;
 
 CREATE INDEX IF NOT EXISTS idx_shell_purchases_user_created
   ON public.shell_purchases (user_id, created_at DESC);
@@ -239,7 +258,7 @@ $$;
 REVOKE ALL ON FUNCTION public.revoke_purchased_shells(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.revoke_purchased_shells(TEXT, TEXT) TO service_role;
 
--- 5) 로그인 시 지갑 동기화 전용 RPC (신규 가입 시 웰컴 조개 3개 지급, 일일 +1은 로그인만으로 지급하지 않음)
+-- 5) 로그인 시 지갑 동기화 전용 RPC (신규 가입 시 웰컴 조개 4개 지급, 첫 1곡 분석 시 런칭 보너스 +6개)
 CREATE OR REPLACE FUNCTION public.sync_studio_wallet(
   p_email TEXT DEFAULT NULL,
   p_display_name TEXT DEFAULT 'Producer',
@@ -256,6 +275,7 @@ DECLARE
   v_today TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM-DD');
   v_is_new BOOLEAN := FALSE;
   v_already BOOLEAN := FALSE;
+  v_launch_claimed BOOLEAN := FALSE;
   v_tokens INTEGER := 0;
 BEGIN
   IF v_uid IS NULL THEN
@@ -267,10 +287,11 @@ BEGIN
   ) INTO v_is_new;
 
   INSERT INTO public.user_wallets (user_id, email, display_name, provider, tokens)
-  VALUES (v_uid, p_email, COALESCE(p_display_name, 'Producer'), COALESCE(p_provider, 'email'), 3)
+  VALUES (v_uid, p_email, COALESCE(p_display_name, 'Producer'), COALESCE(p_provider, 'email'), 4)
   ON CONFLICT (user_id) DO NOTHING;
 
-  SELECT COALESCE(tokens, 0) INTO v_tokens
+  SELECT COALESCE(tokens, 0), COALESCE(launch_bonus_claimed, FALSE)
+  INTO v_tokens, v_launch_claimed
   FROM public.user_wallets
   WHERE user_id = v_uid;
 
@@ -289,7 +310,8 @@ BEGIN
   RETURN jsonb_build_object(
     'welcome_bonus', v_is_new,
     'tokens', COALESCE(v_tokens, 0),
-    'today_analysis_rewarded', v_already
+    'today_analysis_rewarded', v_already,
+    'launch_bonus_claimed', COALESCE(v_launch_claimed, FALSE)
   );
 END;
 $$;
@@ -297,8 +319,13 @@ $$;
 REVOKE ALL ON FUNCTION public.sync_studio_wallet(TEXT, TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.sync_studio_wallet(TEXT, TEXT, TEXT) TO authenticated;
 
--- 6) 일일 1곡 분석 완료 시 끼리 선물 🐚 조개 +1 적립 RPC (KST 하루 1회 제한)
-CREATE OR REPLACE FUNCTION public.reward_daily_analysis_shell()
+-- 6) 1곡 분석 완료 시 런칭 보너스(+6, 기기/IP 중복 방지) 및 일일 +1 적립 RPC
+DROP FUNCTION IF EXISTS public.reward_daily_analysis_shell();
+DROP FUNCTION IF EXISTS public.reward_daily_analysis_shell(TEXT, TEXT);
+CREATE OR REPLACE FUNCTION public.reward_daily_analysis_shell(
+  p_device_hash TEXT DEFAULT NULL,
+  p_ip_hash TEXT DEFAULT NULL
+)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -310,20 +337,75 @@ DECLARE
   v_ym TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM');
   v_already BOOLEAN := FALSE;
   v_awarded BOOLEAN := FALSE;
+  v_launch_claimed BOOLEAN := FALSE;
+  v_dev_dup BOOLEAN := FALSE;
+  v_ip_cnt INTEGER := 0;
   v_tokens INTEGER := 0;
+  v_dev_hash TEXT := NULLIF(BTRIM(COALESCE(p_device_hash, '')), '');
+  v_ip_hash TEXT := NULLIF(BTRIM(COALESCE(p_ip_hash, '')), '');
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
   INSERT INTO public.user_wallets (user_id, display_name, provider, tokens)
-  VALUES (v_uid, 'Producer', 'email', 3)
+  VALUES (v_uid, 'Producer', 'email', 4)
   ON CONFLICT (user_id) DO NOTHING;
 
-  SELECT COALESCE(tokens, 0) INTO v_tokens
+  SELECT COALESCE(tokens, 0), COALESCE(launch_bonus_claimed, FALSE)
+  INTO v_tokens, v_launch_claimed
   FROM public.user_wallets
   WHERE user_id = v_uid
   FOR UPDATE;
+
+  IF NOT v_launch_claimed THEN
+    IF v_dev_hash IS NOT NULL THEN
+      SELECT EXISTS (
+        SELECT 1 FROM public.launch_bonus_claims
+        WHERE claim_type = 'device' AND claim_hash = v_dev_hash
+      ) INTO v_dev_dup;
+    END IF;
+
+    IF v_ip_hash IS NOT NULL THEN
+      SELECT COUNT(*) INTO v_ip_cnt
+      FROM public.launch_bonus_claims
+      WHERE claim_type = 'ip'
+        AND claim_hash = v_ip_hash
+        AND created_at > NOW() - INTERVAL '24 hours';
+    END IF;
+
+    UPDATE public.user_wallets
+    SET launch_bonus_claimed = TRUE
+    WHERE user_id = v_uid;
+
+    IF NOT v_dev_dup AND v_ip_cnt < 2 THEN
+      IF v_dev_hash IS NOT NULL THEN
+        INSERT INTO public.launch_bonus_claims (claim_type, claim_hash, user_id)
+        VALUES ('device', v_dev_hash, v_uid)
+        ON CONFLICT DO NOTHING;
+      END IF;
+      IF v_ip_hash IS NOT NULL THEN
+        INSERT INTO public.launch_bonus_claims (claim_type, claim_hash, user_id)
+        VALUES ('ip', v_ip_hash, v_uid);
+      END IF;
+
+      INSERT INTO public.attendance_logs (user_id, attend_date, year_month)
+      VALUES (v_uid, v_today, v_ym)
+      ON CONFLICT DO NOTHING;
+
+      UPDATE public.user_wallets
+      SET tokens = COALESCE(tokens, 0) + 6
+      WHERE user_id = v_uid
+      RETURNING tokens INTO v_tokens;
+
+      RETURN jsonb_build_object(
+        'awarded', TRUE,
+        'launch_bonus_awarded', TRUE,
+        'shells_added', 6,
+        'tokens', COALESCE(v_tokens, 0)
+      );
+    END IF;
+  END IF;
 
   SELECT EXISTS (
     SELECT 1 FROM public.attendance_logs
@@ -343,13 +425,15 @@ BEGIN
 
   RETURN jsonb_build_object(
     'awarded', v_awarded,
+    'launch_bonus_awarded', FALSE,
+    'shells_added', CASE WHEN v_awarded THEN 1 ELSE 0 END,
     'tokens', COALESCE(v_tokens, 0)
   );
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.reward_daily_analysis_shell() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.reward_daily_analysis_shell() TO authenticated;
+REVOKE ALL ON FUNCTION public.reward_daily_analysis_shell(TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.reward_daily_analysis_shell(TEXT, TEXT) TO authenticated;
 
 -- 7) 조개 사용(차감) 불변 원장 테이블 (환불/분쟁 시 사용 시점·기능 증빙용)
 CREATE TABLE IF NOT EXISTS public.shell_usage_logs (

@@ -23,6 +23,22 @@ import {
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
 
+function getOrCreateKkiriDeviceId() {
+  try {
+    let devId = localStorage.getItem('kkiri_device_id');
+    if (!devId) {
+      devId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem('kkiri_device_id', devId);
+    }
+    return devId;
+  } catch {
+    return '';
+  }
+}
+
 const COACH_DAW_OPTIONS = [
   { id: 'universal', ko: '쉽게 보기 (기본)', en: 'Easy Guide', hint: 'Parametric EQ / Compressor / Limiter' },
   { id: 'logic', ko: 'Logic Pro', en: 'Logic Pro', hint: 'Channel EQ · Compressor · Adaptive Limiter' },
@@ -875,19 +891,25 @@ export default function SingleAnalyzer({
     formData.append('genre', genre);
     formData.append('explicit', explicit);
 
-    const fetchOptions = {
-      method: 'POST',
-      body: formData,
-    };
+    const headers = {};
+    const deviceId = getOrCreateKkiriDeviceId();
+    if (deviceId) {
+      headers['X-KKIRI-Device'] = deviceId;
+    }
     if (supabase && user) {
       try {
         const { data: sessData } = await supabase.auth.getSession();
         const accessToken = sessData?.session?.access_token;
         if (accessToken) {
-          fetchOptions.headers = { Authorization: `Bearer ${accessToken}` };
+          headers.Authorization = `Bearer ${accessToken}`;
         }
       } catch { /* ignore auth lookup errors */ }
     }
+    const fetchOptions = {
+      method: 'POST',
+      body: formData,
+      headers,
+    };
 
     const fetchPromise = fetch(`${API_BASE_URL}/api/predict`, fetchOptions)
       .then(async (res) => {
@@ -897,6 +919,17 @@ export default function SingleAnalyzer({
             detail: isEn
               ? '⚠️ Audio file is too large (max 25MB). Convert to MP3 and try again!'
               : '⚠️ 음원 파일 용량이 너무 큽니다(최대 25MB). MP3 포맷으로 가볍게 변환 후 다시 시도해 주세요!',
+          };
+        }
+        if (res.status === 503) {
+          const errData = await res.json().catch(() => ({}));
+          return {
+            status: 'error',
+            detail:
+              errData?.detail ||
+              (isEn
+                ? '⚠️ Analysis servers are briefly busy right now. Please try again in 10 seconds!'
+                : '⚠️ 지금 사운드 분석 요청이 몰려 있어요. 10초 뒤 다시 시도해 주세요!'),
           };
         }
         if (!res.ok) {
