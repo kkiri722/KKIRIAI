@@ -840,10 +840,8 @@ export default function TitleSelector({
     return (
       <div className="app-stage-container">
         <div className="glass-panel loading-studio-card" style={{ padding: '28px 20px' }}>
-          <div className="ai-pulse-orb">
-            <div className="kkiri-holo-avatar lg">
-              <img src="/icon-192.png" alt="KKIRI" />
-            </div>
+          <div className="kkiri-loading-stage">
+            <img src="/kkiri-loading.webp" alt="KKIRI" />
           </div>
           <div style={{ fontSize: '12px', color: '#1ed760', fontWeight: 800, marginBottom: '6px' }}>
             {isEn

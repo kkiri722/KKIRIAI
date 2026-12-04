@@ -802,8 +802,8 @@ export default function MasteringStudio({
         return (
           <div className="glass-panel master-loading-box" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px', background: 'rgba(20, 20, 26, 0.78)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div className="kkiri-holo-avatar sm" style={{ flexShrink: 0 }}>
-                <img src="/icon-192.png" alt="KKIRI" />
+              <div className="kkiri-loading-stage sm" style={{ flexShrink: 0 }}>
+                <img src="/kkiri-loading.webp" alt="KKIRI" />
                 <span className="kkiri-live-dot" />
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
@@ -982,10 +982,8 @@ export default function MasteringStudio({
               const activeBannerText = fullLoadStep >= fullSteps.length - 1 ? loopMsgs[loopIdx] : fullSteps[fullLoadStep];
               return (
                 <div style={{ padding: '18px 14px', borderRadius: '12px', background: 'rgba(12, 14, 18, 0.85)', border: '1px solid rgba(30,215,96,0.38)', textAlign: 'center' }}>
-                  <div className="ai-pulse-orb" style={{ margin: '0 auto 12px', position: 'relative', width: '64px', height: '64px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <div className="kkiri-holo-avatar lg">
-                      <img src="/icon-192.png" alt="KKIRI" />
-                    </div>
+                  <div className="kkiri-loading-stage" style={{ width: '84px', height: '84px', marginBottom: '10px' }}>
+                    <img src="/kkiri-loading.webp" alt="KKIRI" />
                   </div>
                   <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#1ed760', marginBottom: '6px' }}>
                     {isEn ? 'KKIRI is precision-mastering your full track!' : 'KKIRI가 전곡을 정밀하게 마스터링하고 있어요!'}
