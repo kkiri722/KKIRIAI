@@ -139,6 +139,282 @@ const downloadCanvas = (canvas, filename) => {
   }, 'image/png');
 };
 
+const TYPO_PRESETS = [
+  { id: 'editorial', ko: '에디토리얼', en: 'Editorial' },
+  { id: 'modern', ko: '모던 볼드', en: 'Modern Bold' },
+  { id: 'minimal', ko: '미니멀 상단', en: 'Minimal Top' },
+  { id: 'none', ko: '글자 끄기', en: 'Text Off' },
+];
+
+const FINISH_PRESETS = [
+  { id: 'original', ko: '원본', en: 'Original' },
+  { id: 'analog', ko: '아날로그 필름', en: 'Analog Film' },
+  { id: 'cinematic', ko: '시네마틱', en: 'Cinematic' },
+  { id: 'crisp', ko: '선명·글로시', en: 'Vivid Pop' },
+];
+
+let _cachedGrainTile = null;
+function getGrainTileCanvas() {
+  if (_cachedGrainTile) return _cachedGrainTile;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const gctx = c.getContext('2d');
+  const imgData = gctx.createImageData(256, 256);
+  const d = imgData.data;
+  let seed = 1337;
+  for (let i = 0; i < d.length; i += 4) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const v = 96 + ((seed >>> 24) & 0x3f); // 96..159 neutral luminance noise
+    d[i] = v;
+    d[i + 1] = v;
+    d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  gctx.putImageData(imgData, 0, 0);
+  _cachedGrainTile = c;
+  return c;
+}
+
+function wrapCanvasLines(ctx, text, maxWidth, maxLines = 2) {
+  const clean = String(text || '').trim();
+  if (!clean) return [];
+  if (ctx.measureText(clean).width <= maxWidth) return [clean];
+  const tokens = clean.includes(' ') ? clean.split(/\s+/) : Array.from(clean);
+  const joiner = clean.includes(' ') ? ' ' : '';
+  const lines = [];
+  let cur = '';
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    const test = cur ? `${cur}${joiner}${tok}` : tok;
+    if (ctx.measureText(test).width <= maxWidth) {
+      cur = test;
+    } else if (lines.length < maxLines - 1) {
+      if (cur) lines.push(cur);
+      cur = tok;
+    } else {
+      let clipped = cur || tok;
+      while (clipped.length > 1 && ctx.measureText(`${clipped}…`).width > maxWidth) {
+        clipped = clipped.slice(0, -1);
+      }
+      lines.push(`${clipped}…`);
+      return lines;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.slice(0, maxLines);
+}
+
+function drawParentalAdvisory(ctx, size) {
+  const w = Math.round(size * 0.165);
+  const h = Math.round(w * 0.62);
+  const pad = Math.round(size * 0.055);
+  const x = size - w - pad;
+  const y = size - h - pad;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = Math.max(4, size * 0.01);
+  ctx.fillStyle = '#09090b';
+  ctx.fillRect(x, y, w, h);
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(1.5, size * 0.0045);
+  ctx.strokeRect(x + ctx.lineWidth / 2, y + ctx.lineWidth / 2, w - ctx.lineWidth, h - ctx.lineWidth);
+
+  const innerPad = Math.max(2, Math.round(w * 0.08));
+  const midY = y + Math.round(h * 0.44);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x + innerPad, midY, w - innerPad * 2, Math.round(h * 0.25));
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${Math.round(h * 0.2)}px "Pretendard", Arial, sans-serif`;
+  ctx.fillText('PARENTAL', x + w / 2, y + h * 0.25, w - innerPad * 2.2);
+
+  ctx.fillStyle = '#09090b';
+  ctx.font = `900 ${Math.round(h * 0.18)}px "Pretendard", Arial, sans-serif`;
+  ctx.fillText('ADVISORY', x + w / 2, midY + h * 0.13, w - innerPad * 2.4);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 ${Math.round(h * 0.14)}px "Pretendard", Arial, sans-serif`;
+  ctx.fillText('EXPLICIT CONTENT', x + w / 2, y + h * 0.83, w - innerPad * 2.2);
+  ctx.restore();
+}
+
+function drawFinishedCoverToCanvas(ctx, img, size, { finishPreset = 'original', typoStyle = 'editorial', title = '', artist = '', showExplicit = false } = {}) {
+  const s = Math.min(img.width, img.height);
+  const sx = (img.width - s) / 2;
+  const sy = (img.height - s) / 2;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const filters = {
+    original: 'none',
+    analog: 'contrast(1.06) saturate(1.04)',
+    cinematic: 'contrast(1.12) saturate(1.08) brightness(0.98)',
+    crisp: 'contrast(1.08) saturate(1.14) brightness(1.02)',
+  };
+  if ('filter' in ctx) {
+    ctx.filter = filters[finishPreset] || 'none';
+  }
+  ctx.drawImage(img, sx, sy, s, s, 0, 0, size, size);
+  if ('filter' in ctx) {
+    ctx.filter = 'none';
+  }
+  ctx.restore();
+
+  // Analog/Cinematic tint + radial vignette (works across 100% of mobile WebViews)
+  if (finishPreset === 'analog' || finishPreset === 'cinematic') {
+    if (finishPreset === 'analog') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(245, 195, 130, 0.05)';
+      ctx.fillRect(0, 0, size, size);
+      ctx.restore();
+    }
+    const vigAlpha = finishPreset === 'cinematic' ? 0.34 : 0.22;
+    const vig = ctx.createRadialGradient(size * 0.5, size * 0.48, size * 0.34, size * 0.5, size * 0.5, size * 0.74);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, `rgba(10,8,6,${vigAlpha})`);
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, size, size);
+  } else if (finishPreset === 'crisp') {
+    const sheen = ctx.createLinearGradient(0, 0, size, size);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.04)');
+    sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
+    sheen.addColorStop(1, 'rgba(0,0,0,0.08)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Fine cached film grain pattern (<5ms even at 3000px)
+  const grainAlpha = finishPreset === 'analog' ? 0.075 : finishPreset === 'cinematic' ? 0.045 : 0;
+  if (grainAlpha > 0) {
+    ctx.save();
+    const pattern = ctx.createPattern(getGrainTileCanvas(), 'repeat');
+    if (pattern) {
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.globalAlpha = grainAlpha;
+      const grainScale = Math.max(1, size / 900);
+      if (ctx.scale) {
+        ctx.scale(grainScale, grainScale);
+        ctx.fillStyle = pattern;
+        ctx.fillRect(0, 0, size / grainScale, size / grainScale);
+      } else {
+        ctx.fillStyle = pattern;
+        ctx.fillRect(0, 0, size, size);
+      }
+    }
+    ctx.restore();
+  }
+
+  // Pro Canvas Typography Overlay
+  const cleanTitle = String(title || '').trim();
+  const cleanArtist = String(artist || '').trim();
+  if (typoStyle !== 'none' && (cleanTitle || cleanArtist)) {
+    const padX = Math.round(size * 0.075);
+    const maxW = showExplicit && typoStyle === 'modern' ? size * 0.68 : size - padX * 2;
+    ctx.save();
+
+    if (typoStyle === 'minimal') {
+      const scrim = ctx.createLinearGradient(0, 0, 0, size * 0.34);
+      scrim.addColorStop(0, 'rgba(0,0,0,0.52)');
+      scrim.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, size, size * 0.34);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0,0,0,0.55)';
+      ctx.shadowBlur = size * 0.015;
+      ctx.fillStyle = 'rgba(255,255,255,0.96)';
+
+      let curY = Math.round(size * 0.068);
+      if (cleanArtist) {
+        ctx.font = `600 ${Math.round(size * 0.025)}px "Pretendard", sans-serif`;
+        ctx.fillText(cleanArtist.toUpperCase().split('').join(' '), size / 2, curY, maxW);
+        curY += Math.round(size * 0.042);
+      }
+      if (cleanTitle) {
+        let fSize = cleanTitle.length > 16 ? Math.round(size * 0.042) : Math.round(size * 0.052);
+        ctx.font = `700 ${fSize}px "Pretendard", sans-serif`;
+        const lines = wrapCanvasLines(ctx, cleanTitle, maxW, 2);
+        lines.forEach((ln) => {
+          ctx.fillText(ln, size / 2, curY);
+          curY += Math.round(fSize * 1.18);
+        });
+      }
+    } else if (typoStyle === 'modern') {
+      const scrim = ctx.createLinearGradient(0, size * 0.56, 0, size);
+      scrim.addColorStop(0, 'rgba(0,0,0,0)');
+      scrim.addColorStop(1, 'rgba(0,0,0,0.68)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, size * 0.56, size, size * 0.44);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.shadowColor = 'rgba(0,0,0,0.65)';
+      ctx.shadowBlur = size * 0.02;
+
+      let bottomY = size - Math.round(size * 0.065);
+      if (cleanArtist) {
+        ctx.fillStyle = 'rgba(244,244,245,0.88)';
+        ctx.font = `700 ${Math.round(size * 0.028)}px "Pretendard", sans-serif`;
+        ctx.fillText(cleanArtist.toUpperCase(), padX, bottomY, maxW);
+        bottomY -= Math.round(size * 0.045);
+      }
+      if (cleanTitle) {
+        let fSize = cleanTitle.length > 18 ? Math.round(size * 0.064) : cleanTitle.length > 11 ? Math.round(size * 0.078) : Math.round(size * 0.092);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `900 ${fSize}px "Pretendard", -apple-system, sans-serif`;
+        const lines = wrapCanvasLines(ctx, cleanTitle, maxW, 2);
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+          ctx.fillText(lines[i], padX, bottomY);
+          bottomY -= Math.round(fSize * 1.08);
+        }
+      }
+    } else {
+      // 'editorial' (default serif showcase)
+      const scrim = ctx.createLinearGradient(0, size * 0.55, 0, size);
+      scrim.addColorStop(0, 'rgba(0,0,0,0)');
+      scrim.addColorStop(1, 'rgba(0,0,0,0.66)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, size * 0.55, size, size * 0.45);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.shadowColor = 'rgba(0,0,0,0.62)';
+      ctx.shadowBlur = size * 0.022;
+
+      const safeMaxW = showExplicit ? size * 0.66 : maxW;
+      let bottomY = size - Math.round(size * 0.064);
+      if (cleanArtist) {
+        ctx.fillStyle = 'rgba(244,244,245,0.86)';
+        ctx.font = `600 ${Math.round(size * 0.025)}px "Pretendard", sans-serif`;
+        const spaced = cleanArtist.length <= 18 ? cleanArtist.toUpperCase().split('').join(' ') : cleanArtist.toUpperCase();
+        ctx.fillText(spaced, size / 2, bottomY, safeMaxW);
+        bottomY -= Math.round(size * 0.045);
+      }
+      if (cleanTitle) {
+        let fSize = cleanTitle.length > 18 ? Math.round(size * 0.058) : cleanTitle.length > 11 ? Math.round(size * 0.072) : Math.round(size * 0.086);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 ${fSize}px "Playfair Display", "Noto Serif KR", Georgia, serif`;
+        const lines = wrapCanvasLines(ctx, cleanTitle, safeMaxW, 2);
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+          ctx.fillText(lines[i], size / 2, bottomY);
+          bottomY -= Math.round(fSize * 1.12);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  if (showExplicit) {
+    drawParentalAdvisory(ctx, size);
+  }
+}
+
 const sampleGradient = (colors, i) =>
   `linear-gradient(${135 + i * 40}deg, ${colors[i % colors.length]}, ${colors[(i + 1) % colors.length]} 60%, ${colors[(i + 2) % colors.length]})`;
 
@@ -215,6 +491,10 @@ export default function AlbumCoverStudio({
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState('A');
   const [mockupMode, setMockupMode] = useState('spotify');
+  const [typoStyle, setTypoStyle] = useState('editorial');
+  const [finishPreset, setFinishPreset] = useState('original');
+  const [showExplicit, setShowExplicit] = useState(false);
+  const [finishedPreviewUrl, setFinishedPreviewUrl] = useState('');
   const [exporting, setExporting] = useState('');
 
   const [localPro, setLocalPro] = useState(() => localStorage.getItem('anr_is_pro') === 'true');
@@ -439,6 +719,21 @@ export default function AlbumCoverStudio({
       }
       setResult(data);
       setSelectedId('A');
+      if (!typography) {
+        setTypoStyle('none');
+      } else if (artStyle === 'y2k_chrome' || artStyle === 'dark_cyberpunk' || artStyle === 'minimal_typo') {
+        setTypoStyle('modern');
+      } else {
+        setTypoStyle('editorial');
+      }
+      if (artStyle === 'analog_film') {
+        setFinishPreset('analog');
+      } else if (artStyle === 'dark_cyberpunk') {
+        setFinishPreset('cinematic');
+      } else {
+        setFinishPreset('original');
+      }
+      setShowExplicit(false);
     } catch (e) {
       const msg = e?.message || String(e);
       if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || e?.name === 'TypeError') {
@@ -457,19 +752,63 @@ export default function AlbumCoverStudio({
 
   const selected = result?.covers?.find((c) => c.id === selectedId);
 
+  useEffect(() => {
+    if (!selected?.image) {
+      setFinishedPreviewUrl('');
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        if (document.fonts?.ready) {
+          await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 600))]);
+        }
+        const img = await loadImage(selected.image);
+        if (cancelled) return;
+        const size = 720;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        drawFinishedCoverToCanvas(ctx, img, size, {
+          finishPreset,
+          typoStyle,
+          title,
+          artist,
+          showExplicit,
+        });
+        if (!cancelled) {
+          setFinishedPreviewUrl(canvas.toDataURL('image/jpeg', 0.92));
+        }
+      } catch {
+        if (!cancelled) setFinishedPreviewUrl('');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, finishPreset, typoStyle, title, artist, showExplicit]);
+
   const exportSquare = async () => {
     if (!selected) return;
     setExporting('square');
     try {
+      if (document.fonts?.ready) {
+        await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 600))]);
+      }
       const img = await loadImage(selected.image);
       const size = 3000;
       const canvas = document.createElement('canvas');
       canvas.width = size;
       canvas.height = size;
       const ctx = canvas.getContext('2d');
-      ctx.imageSmoothingQuality = 'high';
-      const s = Math.min(img.width, img.height);
-      ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+      drawFinishedCoverToCanvas(ctx, img, size, {
+        finishPreset,
+        typoStyle,
+        title,
+        artist,
+        showExplicit,
+      });
       downloadCanvas(canvas, `album_cover_${selected.id}_3000x3000.png`);
     } catch {
       alert(isEn ? 'Failed to export image.' : '이미지 저장 중 오류가 발생했습니다.');
@@ -482,7 +821,22 @@ export default function AlbumCoverStudio({
     if (!selected) return;
     setExporting('vertical');
     try {
+      if (document.fonts?.ready) {
+        await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 600))]);
+      }
       const img = await loadImage(selected.image);
+      const sqSize = 1080;
+      const finishedSquare = document.createElement('canvas');
+      finishedSquare.width = sqSize;
+      finishedSquare.height = sqSize;
+      drawFinishedCoverToCanvas(finishedSquare.getContext('2d'), img, sqSize, {
+        finishPreset,
+        typoStyle,
+        title,
+        artist,
+        showExplicit,
+      });
+
       const W = 1080;
       const H = 1920;
       const canvas = document.createElement('canvas');
@@ -492,14 +846,14 @@ export default function AlbumCoverStudio({
       ctx.imageSmoothingQuality = 'high';
       const s = Math.min(img.width, img.height);
       const scale = H / s;
-      ctx.filter = 'blur(40px) brightness(0.55)';
+      ctx.filter = 'blur(40px) brightness(0.52)';
       ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, -(s * scale - W) / 2, 0, s * scale, H);
       ctx.filter = 'none';
       const cs = 920;
       ctx.shadowColor = 'rgba(0,0,0,0.6)';
       ctx.shadowBlur = 60;
       ctx.shadowOffsetY = 24;
-      ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, (W - cs) / 2, 380, cs, cs);
+      ctx.drawImage(finishedSquare, 0, 0, sqSize, sqSize, (W - cs) / 2, 380, cs, cs);
       ctx.shadowColor = 'transparent';
       downloadCanvas(canvas, `album_cover_${selected.id}_1080x1920.png`);
     } catch {
@@ -871,6 +1225,11 @@ export default function AlbumCoverStudio({
               <span style={{ position: 'absolute', top: '3px', left: typography ? '22px' : '3px', width: '17px', height: '17px', borderRadius: '50%', background: '#fff', transition: 'all 0.15s' }} />
             </span>
           </div>
+          <div style={{ fontSize: '11px', color: '#a1a1aa', marginTop: '-8px', paddingLeft: '2px' }}>
+            {isEn
+              ? '✨ Rendered in crisp lossless typography on 3000px export — adjust font style & position freely after generation.'
+              : '✨ 생성 후 결과 화면에서 깨짐 없는 3000px 고화질 폰트·위치·마감 필터를 실시간으로 바꿀 수 있어요.'}
+          </div>
 
           <div>
             <label style={labelStyle}>{isEn ? 'Scene & Objects to Include' : '넣고 싶은 장면·물건'}</label>
@@ -1122,6 +1481,90 @@ export default function AlbumCoverStudio({
 
               {selected && (
                 <>
+                  {/* 실시간 아트워크 마감 & 타이포 스튜디오 */}
+                  <div className="cover-finish-panel">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '13px', fontWeight: 900, color: '#ffffff' }}>
+                        {isEn ? 'Pro Typography & Finish Studio' : '실시간 타이포 & 아트워크 마감 스튜디오'}
+                      </span>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#1ed760' }}>
+                        {isEn ? 'Free real-time tuning · 3000px lossless' : '조개 소모 없이 실시간 수정 · 3000px 적용'}
+                      </span>
+                    </div>
+
+                    <div className="cover-finish-hero">
+                      <img
+                        src={finishedPreviewUrl || selected.image}
+                        alt={selected.label}
+                        className="cover-finish-hero-img"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="cover-finish-section-label">
+                        {isEn ? 'Typography Layout' : '타이포 레이아웃'}
+                      </div>
+                      <div className="cover-finish-pills">
+                        {TYPO_PRESETS.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`cover-finish-pill ${typoStyle === p.id ? 'active' : ''}`}
+                            onClick={() => setTypoStyle(p.id)}
+                          >
+                            {isEn ? p.en : p.ko}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {typoStyle !== 'none' && (
+                      <div className="cover-finish-inputs">
+                        <input
+                          style={inputStyle}
+                          value={title}
+                          onChange={(e) => setTitle(e.target.value)}
+                          placeholder={isEn ? 'Edit Title...' : '타이틀 입력/수정'}
+                          maxLength={40}
+                          aria-label={isEn ? 'Cover Title' : '커버 타이틀'}
+                        />
+                        <input
+                          style={inputStyle}
+                          value={artist}
+                          onChange={(e) => setArtist(e.target.value)}
+                          placeholder={isEn ? 'Edit Artist...' : '아티스트 입력/수정'}
+                          maxLength={30}
+                          aria-label={isEn ? 'Cover Artist' : '커버 아티스트'}
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="cover-finish-section-label">
+                        {isEn ? 'Artwork Finishing Filter' : '아트워크 마감 필터'}
+                      </div>
+                      <div className="cover-finish-pills">
+                        {FINISH_PRESETS.map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            className={`cover-finish-pill ${finishPreset === f.id ? 'active' : ''}`}
+                            onClick={() => setFinishPreset(f.id)}
+                          >
+                            {isEn ? f.en : f.ko}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className={`cover-finish-pill ${showExplicit ? 'active' : ''}`}
+                          onClick={() => setShowExplicit((v) => !v)}
+                        >
+                          {showExplicit ? '✓ Explicit' : '+ Explicit'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
                   <div style={{ display: 'flex', gap: '6px' }}>
                     {(isEn ? [['spotify', 'Spotify'], ['melon', 'Melon']] : [['spotify', '스포티파이'], ['melon', '멜론']]).map(([k, l]) => (
                       <button key={k} type="button" onClick={() => setMockupMode(k)} style={{ flex: 1, padding: '7px', borderRadius: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: 800, color: mockupMode === k ? '#1ed760' : '#a1a1aa', background: mockupMode === k ? 'rgba(30,215,96,0.12)' : 'transparent', border: mockupMode === k ? '1px solid rgba(30,215,96,0.5)' : '1px solid rgba(255,255,255,0.1)' }}>
@@ -1136,7 +1579,7 @@ export default function AlbumCoverStudio({
                       <div style={{ fontSize: '10px', textAlign: 'center', opacity: 0.7, marginBottom: '12px' }}>
                         {isSpotify ? (isEn ? '▾  Now Playing' : '▾  지금 재생 중') : (isEn ? '‹  Melon Player' : '‹  멜론 플레이어')}
                       </div>
-                      <img src={selected.image} alt="mockup cover" style={{ width: '100%', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: isSpotify ? '6px' : '50%', boxShadow: '0 8px 24px rgba(0,0,0,0.5)', display: 'block' }} />
+                      <img src={finishedPreviewUrl || selected.image} alt="mockup cover" style={{ width: '100%', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: isSpotify ? '6px' : '50%', boxShadow: '0 8px 24px rgba(0,0,0,0.5)', display: 'block' }} />
                       <div style={{ marginTop: '14px', textAlign: isSpotify ? 'left' : 'center' }}>
                         <div style={{ fontSize: '15px', fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{mockTitle}</div>
                         <div style={{ fontSize: '12px', opacity: 0.7 }}>{mockArtist}</div>

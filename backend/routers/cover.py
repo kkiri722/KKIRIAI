@@ -13,6 +13,7 @@ import random
 import re as _re
 import threading
 import time
+import urllib.error as _urlerr
 import urllib.request as _urlreq
 from concurrent.futures import ThreadPoolExecutor as _TPE
 from datetime import datetime
@@ -34,11 +35,28 @@ router = APIRouter(tags=["cover"])
 _COVER_GENRES = {"k-pop", "pop", "hip-hop", "r-n-b", "indie-pop", "edm", "rock", "acoustic", "singer-songwriter"}
 
 _ART_STYLES = {
-    "y2k_chrome": "glossy 3D chrome Y2K aesthetic, liquid metal shapes, iridescent reflections, high saturation",
-    "analog_film": "analog 35mm film photography, natural grain, soft halation, candid realistic photo",
-    "emotional_anime": "emotional anime-style illustration, painterly sky, soft cel shading, cinematic atmosphere",
-    "minimal_typo": "minimalist graphic design, single object, vast negative space, bold clean composition",
-    "dark_cyberpunk": "dark cyberpunk, neon signage, wet streets, deep shadows, cyan and magenta glow",
+    "y2k_chrome": (
+        "sculptural liquid-metal 3D chrome and frosted translucent glass typography-free object study, "
+        "high-fashion studio macro lens lighting, iridescent holographic caustic reflections, "
+        "tactile metallic surfaces, vibrant editorial color grading"
+    ),
+    "analog_film": (
+        "authentic Kodak Portra 400 35mm medium-format film photograph, Leica 50mm f/1.4 shallow depth of field, "
+        "organic silver-halide film grain, gentle warm halation around highlights, candid lived-in atmosphere, "
+        "natural editorial color palette"
+    ),
+    "emotional_anime": (
+        "theatrical hand-painted anime cinema still, Makoto-style luminous twilight sky, painterly brush textures, "
+        "delicate rim lighting and atmospheric volumetric dust, rich emotional color depth, fine illustration detail"
+    ),
+    "minimal_typo": (
+        "high-concept Swiss gallery fine-art sleeve photography, single sculpted focal subject isolated against "
+        "expansive tactile paper or matte stone negative space, crisp directional museum lighting, bold silhouette"
+    ),
+    "dark_cyberpunk": (
+        "anamorphic widescreen-grade moody neon cinema still, rain-slicked asphalt reflections, volumetric fog, "
+        "deep crushed shadows contrasting electric cyan and magenta rim light, authentic filmic grain"
+    ),
 }
 
 _STYLE_LABELS = {
@@ -70,19 +88,25 @@ _KO_EN_HINTS = {
 }
 
 
-def _sanitize_text(text: str) -> str:
-    t = (text or "").strip()[:200]
+def _sanitize_safety_only(text: str) -> str:
+    """실존 아티스트명 및 선정적·폭력적 단어만 안전 치환하며 한국어 문장은 그대로 보존한다."""
+    t = (text or "").strip()[:220]
     for name in _ARTIST_BLOCKLIST:
         pat = (r"\b" + _re.escape(name) + r"\b") if name.isascii() else _re.escape(name)
-        t = _re.sub(pat, "famous artist", t, flags=_re.IGNORECASE)
+        t = _re.sub(pat, "contemporary music icon", t, flags=_re.IGNORECASE)
     for bad, good in _UNSAFE_WORDS.items():
         if _re.fullmatch(r"[A-Za-z ]+", bad):
             t = _re.sub(r"\b" + _re.escape(bad) + r"\b", good, t, flags=_re.IGNORECASE)
         else:
             t = t.replace(bad, good)
+    t = _re.sub(r"[#]", " ", t)
+    return _re.sub(r"\s+", " ", t).strip()
+
+
+def _sanitize_text(text: str) -> str:
+    t = _sanitize_safety_only(text)[:200]
     for ko, en in _KO_EN_HINTS.items():
         t = t.replace(ko, en)
-    t = _re.sub(r"[#]", " ", t)
     return _re.sub(r"\s+", " ", t).strip()
 
 
@@ -271,6 +295,27 @@ def _palette_from_dna(genre: str, valence: float, energy: float, acousticness: f
     return {"hue": hue_words, "sat": sat, "comp": comp, "texture": texture, "colors": colors}
 
 
+_ART_GUARD_TAIL = (
+    "Full-bleed edge-to-edge 1:1 square commercial album cover, no borders, no frames, "
+    "no split panels, no collage, no plastic CGI look, no amateur clipart, no muddy gradients. "
+    "STRICT: Absolutely no text, no letters, no words, no numbers, no logos, no watermark."
+)
+
+
+def _describe_audio_visual_mood(valence: float, energy: float, acousticness: float, tempo: float) -> str:
+    """오디오 DNA 수치를 이미지 모델이 이해할 수 있는 시각적 분위기·조명·움직임 묘사로 변환한다."""
+    mood = "radiant uplifting golden warmth" if valence >= 0.65 else (
+        "twilight bittersweet urban poise" if valence >= 0.4 else "deep introspective nocturnal melancholy"
+    )
+    motion = "kinetic blurred light motion and bold diagonal dynamism" if (energy >= 0.7 or tempo >= 126) else (
+        "poised editorial stillness with subtle atmospheric drift" if energy < 0.45 else "balanced studio depth and crisp focus"
+    )
+    material = "tactile organic materials, raw fabric, weathered wood and warm daylight" if acousticness >= 0.55 else (
+        "sleek glass, brushed metal, specular studio reflections" if acousticness < 0.25 else "layered analog grain with refined studio highlights"
+    )
+    return f"{mood}; {motion}; {material}"
+
+
 def _build_prompts(genre, valence, energy, acousticness, tempo, user_prompt, art_style, title, artist, typography, market="kr"):
     pal = _palette_from_dna(genre, valence, energy, acousticness, art_style)
     trend = _get_genre_trend(genre, market)
@@ -282,28 +327,161 @@ def _build_prompts(genre, valence, energy, acousticness, tempo, user_prompt, art
     chart_kws = _chart_mood_keywords(genre, market)
     safe_user = _sanitize_text(user_prompt)
     style_desc = _ART_STYLES.get(art_style, _ART_STYLES["y2k_chrome"])
-    safe_title = _sanitize_text(title)[:40]
-    safe_artist = _sanitize_text(artist)[:30]
-    if typography and safe_title:
-        typo = f'The ONLY text on the cover is exactly "{safe_title}"'
-        if safe_artist:
-            typo += f' with a smaller line "{safe_artist}"'
-        typo += ", spelled exactly, in clean legible typography. Do not add any other words, subtitles or invented text."
-    else:
-        typo = "Absolutely no text, no letters, no logos, no watermark."
-    tail = ("Square 1:1 commercial music album cover, ultra high resolution, professional. "
-            "Full-bleed artwork filling the entire canvas edge to edge, no borders, no frames, no inner boxes. " + typo)
-    a = (f"Album cover, {base_mood}, {', '.join(chart_kws)}, {pal['hue']} palette, {pal['sat']}. "
-         f"Trending chart-topping {genre} cover aesthetic. {tail}")
-    b = (f"Artistic album artwork, {pal['hue']} color mood, {pal['sat']}, {pal['texture']}, {pal['comp']}, "
-         f"emotional and evocative, fine-art feeling, tempo feel {int(tempo)} BPM. {tail}")
-    c = (f"Album cover featuring {safe_user or 'an iconic symbolic object'}, {style_desc}, "
-         f"{pal['hue']} palette, {pal['texture']}, bold and striking. {tail}")
+    visual_mood = _describe_audio_visual_mood(valence, energy, acousticness, tempo)
+    subject_clause = f"featuring {safe_user} as the unmistakable visual focal point" if safe_user else "featuring a singular iconic symbolic centerpiece"
+    typo_space = (
+        "Compose with clean, uncluttered visual breathing room along the lower or upper edge for clean overlay typography."
+        if typography
+        else ""
+    )
+    tail = f"{typo_space} {_ART_GUARD_TAIL}".strip()
+
+    a = (
+        f"Commercial flagship {genre} album artwork {subject_clause}, crafted in {style_desc}. "
+        f"{base_mood}, {', '.join(chart_kws)}, {pal['hue']} palette, {pal['sat']}, high thumbnail readability. {tail}"
+    )
+    b = (
+        f"Atmospheric editorial {genre} album cover {subject_clause}, styled as {style_desc}. "
+        f"{visual_mood}, {pal['hue']} color harmony, {pal['texture']}, {pal['comp']}, evocative storytelling depth. {tail}"
+    )
+    c = (
+        f"Bold gallery sculptural centerpiece {genre} cover {subject_clause}, rendered in {style_desc}. "
+        f"{pal['hue']} palette grounded with {pal['texture']}, crisp directional rim lighting and striking silhouette. {tail}"
+    )
     return pal, [
         {"id": "A", "label": "시안 A · 차트 트렌드형", "prompt": a},
         {"id": "B", "label": "시안 B · 감성·아트워크형", "prompt": b},
         {"id": "C", "label": "시안 C · 유저 커스텀 집중형", "prompt": c},
     ]
+
+
+def _direct_cover_prompts_with_gemini(
+    api_key: str,
+    *,
+    genre: str,
+    valence: float,
+    energy: float,
+    acousticness: float,
+    tempo: float,
+    user_prompt: str,
+    art_style: str,
+    title: str,
+    artist: str,
+    typography: bool,
+    market: str,
+    pal: dict,
+) -> dict[str, str] | None:
+    """Gemini Flash 텍스트 아트 디렉터를 1회 호출해 한글 장면·장르·무드·스타일을 3가지 영문 프롬프트로 고도화한다."""
+    if not api_key:
+        return None
+
+    env_model = (os.environ.get("GEMINI_ART_DIRECTOR_MODEL") or "").strip()
+    candidates_raw = [env_model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    models: list[str] = []
+    for m in candidates_raw:
+        if m and m not in models:
+            models.append(m)
+
+    safe_user_raw = _sanitize_safety_only(user_prompt)
+    safe_title_raw = _sanitize_safety_only(title)[:40]
+    safe_artist_raw = _sanitize_safety_only(artist)[:30]
+    style_desc = _ART_STYLES.get(art_style, _ART_STYLES["y2k_chrome"])
+    visual_mood = _describe_audio_visual_mood(valence, energy, acousticness, tempo)
+    sig_names = ", ".join(_color_name(c) for c in pal.get("signature_colors", [])) or pal.get("hue", "balanced studio palette")
+    market_desc = "Korean streaming charts (Melon/Genie/FLO) high-impact CTR aesthetic" if market == "kr" else "Global Billboard/Spotify/Apple Music editorial sleeve aesthetic"
+    breathing_rule = (
+        "Reserve clean, uncluttered dark or soft negative space near the bottom or top edge so external typography overlays legibly."
+        if typography
+        else "Balance composition across the full square frame with no margin gaps."
+    )
+
+    director_instruction = (
+        "You are an elite commercial music album cover art director. Return ONLY a strict JSON object with keys \"A\", \"B\", \"C\".\n"
+        "Each value must be a single vivid, concrete English image generation prompt (65 to 110 words) specifying: "
+        "exact physical subject/scene, camera lens/medium, lighting setup, color palette, surface texture, and spatial composition.\n"
+        "Requirements:\n"
+        "1) Translate and visually elevate any Korean scene/keywords faithfully into rich visual imagery.\n"
+        "2) Use the song title/artist ONLY for subtle poetic thematic atmosphere—NEVER instruct the image generator to draw, spell, or render ANY text, letters, numbers, or logos.\n"
+        "3) All three concepts MUST honor the chosen Art Style AND User Scene Motif, while diverging cleanly:\n"
+        "   - A: Commercial flagship hero shot with unmistakable focal readability even at tiny streaming thumbnail size.\n"
+        "   - B: Atmospheric cinematic/editorial storytelling scene with evocative lighting and lens depth.\n"
+        "   - C: Iconic sculptural object or bold gallery graphic centerpiece directly spotlighting the user motif.\n"
+        "4) Avoid generic music buzzwords like BPM numbers, abstract adjectives, split collages, borders, or plastic CGI clichés.\n"
+        f"5) {breathing_rule}\n\n"
+        f"Brief:\n"
+        f"- Market: {market_desc}\n"
+        f"- Genre: {genre}\n"
+        f"- Art Style ({art_style}): {style_desc}\n"
+        f"- Sonic Visual Mood: {visual_mood}\n"
+        f"- Signature Color Palette: {sig_names}\n"
+        f"- User Scene Motif: {safe_user_raw or '(none provided — invent an iconic subject matching the genre and mood)'}\n"
+        f"- Song Title (mood inspiration only, NO text in image): {safe_title_raw or '(untitled)'}\n"
+        f"- Artist (mood inspiration only, NO text in image): {safe_artist_raw or '(independent)'}"
+    )
+
+    base_payload = {
+        "contents": [{"parts": [{"text": director_instruction}]}],
+        "generationConfig": {
+            "temperature": 0.75,
+            "maxOutputTokens": 1200,
+            "responseMimeType": "application/json",
+            "thinkingConfig": {"thinkingBudget": 0},
+        },
+    }
+
+    last_err: Exception | None = None
+    for model_name in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        payload = json.loads(json.dumps(base_payload))
+        try:
+            resp = _http_json(url, payload, {"x-goog-api-key": api_key}, timeout=12)
+        except _urlerr.HTTPError as he:
+            err_body = ""
+            try:
+                err_body = he.read().decode("utf-8", errors="ignore")
+            except Exception:
+                pass
+            if he.code == 400 and "thinking" in err_body.lower():
+                payload["generationConfig"].pop("thinkingConfig", None)
+                try:
+                    resp = _http_json(url, payload, {"x-goog-api-key": api_key}, timeout=12)
+                except Exception as retry_err:
+                    last_err = retry_err
+                    continue
+            else:
+                last_err = RuntimeError(f"{model_name} HTTP {he.code}: {err_body[:160]}")
+                continue
+        except Exception as e:
+            last_err = e
+            continue
+
+        try:
+            parts = resp.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")).strip()
+            if raw_text.startswith("```"):
+                raw_text = raw_text.strip("`").lstrip("json").strip()
+            parsed = json.loads(raw_text)
+            if not isinstance(parsed, dict):
+                raise ValueError("Art Director JSON root is not a dict")
+            out: dict[str, str] = {}
+            for vid in ("A", "B", "C"):
+                val = parsed.get(vid)
+                if not isinstance(val, str) or len(val.strip()) < 30:
+                    raise ValueError(f"Invalid prompt for variant {vid}")
+                cleaned = _sanitize_safety_only(val)
+                out[vid] = f"{cleaned} {typo_space_hint(typography)}{_ART_GUARD_TAIL}".strip()
+            return out
+        except Exception as parse_err:
+            last_err = parse_err
+            continue
+
+    if last_err is not None:
+        print(f"[cover-art-director] fallback: {last_err}")
+    return None
+
+
+def typo_space_hint(typography: bool) -> str:
+    return "Clean uncluttered framing edge for overlay typography. " if typography else ""
 
 
 def _mock_cover_svg(variant_id: str, colors: list, genre: str, valence: float, energy: float,
@@ -388,7 +566,7 @@ def _encode_compact_image_uri(raw: bytes, fallback_mime: str = "image/png") -> s
             if img.mode != "RGB":
                 img = img.convert("RGB")
             buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=90, optimize=True)
+            img.save(buf, format="JPEG", quality=94, subsampling=0, optimize=True)
             return "data:image/jpeg;base64," + _b64.b64encode(buf.getvalue()).decode("ascii")
     except Exception:
         return f"data:{fallback_mime};base64," + _b64.b64encode(raw).decode("ascii")
@@ -446,14 +624,22 @@ def _generate_real_image(provider: str, key: str, prompt: str) -> str:
         return _download_as_data_uri(out)
     if provider == "google":
         model = os.environ.get("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image")
-        data = _http_json(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"responseModalities": ["IMAGE"]},
-            },
-            {"x-goog-api-key": key},
-        )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "1:1"}},
+        }
+        try:
+            data = _http_json(url, payload, {"x-goog-api-key": key})
+        except _urlerr.HTTPError as he:
+            if he.code == 400:
+                fallback_payload = {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"responseModalities": ["IMAGE"]},
+                }
+                data = _http_json(url, fallback_payload, {"x-goog-api-key": key})
+            else:
+                raise
         for cand in data.get("candidates", []):
             for part in cand.get("content", {}).get("parts", []):
                 inline = part.get("inlineData") or part.get("inline_data")
@@ -562,6 +748,30 @@ def generate_cover(
             market=market,
         )
         provider, key = _resolve_image_provider()
+        director_key = key if provider == "google" else (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+        art_directed = False
+        if provider and director_key:
+            directed = _direct_cover_prompts_with_gemini(
+                director_key,
+                genre=genre,
+                valence=valence,
+                energy=energy,
+                acousticness=acousticness,
+                tempo=tempo,
+                user_prompt=user_prompt,
+                art_style=art_style,
+                title=album_title,
+                artist=artist_name,
+                typography=include_typography,
+                market=market,
+                pal=pal,
+            )
+            if directed:
+                art_directed = True
+                for v in variants:
+                    if directed.get(v["id"]):
+                        v["prompt"] = directed[v["id"]]
+
         if provider:
             _check_cover_quota(get_client_ip(request))
         seed = int(valence * 1000) * 7 + int(energy * 1000) * 13 + int(tempo)
@@ -585,7 +795,7 @@ def generate_cover(
                     art_style,
                     album_title,
                     artist_name,
-                    include_typography,
+                    False,
                     seed,
                 )
             return {"id": v["id"], "label": v["label"], "image": image, "source": used, "prompt": v["prompt"]}
@@ -608,7 +818,7 @@ def generate_cover(
                 bearer,
                 cost=COVER_SHELL_COST,
                 feature="cover_studio",
-                meta={"genre": genre, "market": market, "art_style": art_style},
+                meta={"genre": genre, "market": market, "art_style": art_style, "art_directed": art_directed},
             )
             shells_spent = COVER_SHELL_COST
             tokens_remaining = deduct.get("tokens")
@@ -617,6 +827,8 @@ def generate_cover(
         return {
             "status": "success",
             "mode": "mock" if all_mock else (provider or "mock"),
+            "art_directed": art_directed,
+            "typography_mode": "canvas",
             "genre": genre,
             "market": market,
             "art_style": art_style,
