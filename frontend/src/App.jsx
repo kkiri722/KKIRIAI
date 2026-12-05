@@ -200,6 +200,7 @@ export default function App() {
   const [copyNotice, setCopyNotice] = useState('');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [welcomeModal, setWelcomeModal] = useState(null);
   const [pendingTrackAction, setPendingTrackAction] = useState(null);
   const [masterIncomingTrack, setMasterIncomingTrack] = useState(null);
   const [coverIncomingTrack, setCoverIncomingTrack] = useState(null);
@@ -620,6 +621,7 @@ export default function App() {
     myPageView,
     authModalOpen,
     whatsNewOpen,
+    welcomeModalOpen: Boolean(welcomeModal),
     exitModalOpen,
     activeStudioTab,
     singleViewStep,
@@ -634,11 +636,12 @@ export default function App() {
       myPageView,
       authModalOpen,
       whatsNewOpen,
+      welcomeModalOpen: Boolean(welcomeModal),
       exitModalOpen,
       activeStudioTab,
       singleViewStep,
     };
-  }, [shellShopOpen, myPageOpen, myPageView, authModalOpen, whatsNewOpen, exitModalOpen, activeStudioTab, singleViewStep]);
+  }, [shellShopOpen, myPageOpen, myPageView, authModalOpen, whatsNewOpen, welcomeModal, exitModalOpen, activeStudioTab, singleViewStep]);
 
   const armHistoryGuard = () => {
     if (guardArmedRef.current || allowExitRef.current) return;
@@ -670,6 +673,11 @@ export default function App() {
       if (s.shellShopOpen) {
         setShellShopOpen(false);
         setShellShopHint(null);
+        armHistoryGuard();
+        return;
+      }
+      if (s.welcomeModalOpen) {
+        setWelcomeModal(null);
         armHistoryGuard();
         return;
       }
@@ -772,12 +780,15 @@ export default function App() {
         const nextTokens = Number(rpcRes.tokens ?? 0);
         setWallet({ user_id: currentUser.id, display_name: fallbackName, tokens: nextTokens });
         if (rpcRes.welcome_bonus) {
-          setShellToast(
-            langRef.current === 'en'
-              ? `🐚 Welcome! You received 4 Welcome Shells — analyze your 1st track now for +6 more (10 total)!`
-              : `🐚 환영해요! 웰컴 조개 4개 지급 완료 — 첫 1곡 분석 시 +6개(총 10개)가 추가 적립돼요!`
-          );
-          setTimeout(() => setShellToast(''), 5500);
+          let alreadyWelcomed = false;
+          const welcomeKey = `kkiri_welcomed_${currentUser.id}`;
+          try {
+            alreadyWelcomed = localStorage.getItem(welcomeKey) === '1';
+            if (!alreadyWelcomed) localStorage.setItem(welcomeKey, '1');
+          } catch { /* ignore storage errors */ }
+          if (!alreadyWelcomed) {
+            setWelcomeModal({ displayName: fallbackName, tokens: nextTokens });
+          }
         }
         await recoverPendingPurchases();
         return;
@@ -825,6 +836,7 @@ export default function App() {
       } else {
         syncedUserIdRef.current = null;
         setWallet(null);
+        setWelcomeModal(null);
         setShellToast('');
       }
     });
@@ -840,6 +852,7 @@ export default function App() {
     syncedUserIdRef.current = null;
     setUser(null);
     setWallet(null);
+    setWelcomeModal(null);
     setShellToast('');
   };
 
@@ -1879,6 +1892,64 @@ export default function App() {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {welcomeModal && (
+        <div className="kkiri-exit-backdrop" onClick={() => setWelcomeModal(null)}>
+          <div
+            className="kkiri-exit-card kkiri-welcome-modal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="kkiri-exit-avatar-wrap">
+              <div className="kkiri-holo-avatar lg">
+                <img src={MASCOT_URL} alt="KKIRI" />
+                <span className="kkiri-live-dot" />
+              </div>
+            </div>
+            <div className="kkiri-welcome-eyebrow">WELCOME TO KKIRI STUDIO</div>
+            <div className="kkiri-exit-title">
+              {isEn
+                ? `Welcome, ${welcomeModal.displayName}! 🎧`
+                : `반가워요, ${welcomeModal.displayName}님! 🎧`}
+            </div>
+            <p className="kkiri-exit-body">
+              {isEn
+                ? "Your studio is ready — let's polish your next hit together."
+                : '당신의 다음 히트곡을 함께 다듬을 스튜디오가 준비됐어요.'}
+            </p>
+            <div className="kkiri-welcome-gifts">
+              <div className="kkiri-welcome-gift-row">
+                <span className="kkiri-welcome-gift-label">
+                  {isEn ? '🎁 Welcome Gift' : '🎁 가입 환영 선물'}
+                </span>
+                <strong className="kkiri-welcome-gift-val">
+                  {isEn ? `🐚 ${welcomeModal.tokens} Shells credited` : `🐚 조개 ${welcomeModal.tokens}개 지급 완료`}
+                </strong>
+              </div>
+              <div className="kkiri-welcome-gift-row">
+                <span className="kkiri-welcome-gift-label">
+                  {isEn ? '✨ 1st Track Bonus' : '✨ 첫 1곡 분석 선물'}
+                </span>
+                <strong className="kkiri-welcome-gift-val accent">
+                  {isEn ? '+6 🐚 more (10 total)' : '첫 곡 분석 시 🐚 +6개 (총 10개)'}
+                </strong>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="kkiri-welcome-cta"
+              onClick={() => {
+                setWelcomeModal(null);
+                setActiveStudioTab('single');
+                setSingleViewStep('input');
+              }}
+            >
+              {isEn ? 'Analyze My First Track →' : '내 첫 곡 분석하러 가기 →'}
+            </button>
           </div>
         </div>
       )}
