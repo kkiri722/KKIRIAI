@@ -604,7 +604,7 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
     top_defect_desc = defect_kr_labels.get(top_defect_key, "일부 대역 마스킹")
 
     if dl_hit_score >= 74.0:
-        dl_comment = f"48kHz 파형 청취 결과 상업 차트급 해상도를 갖추었으나, 미세한 '{top_defect_desc}'만 다듬으면 완벽합니다."
+        dl_comment = f"정밀 파형 청취 결과 상업 차트급 해상도를 갖추었으나, 미세한 '{top_defect_desc}'만 다듬으면 완벽합니다."
     elif dl_hit_score >= 56.0:
         dl_comment = f"전반적인 음향 뼈대는 안정적이나, CLAP 청취에서 '{top_defect_desc}'이(가) 감지되어 정밀 EQ/다이나믹 보정이 권장됩니다."
     else:

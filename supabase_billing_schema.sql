@@ -33,6 +33,18 @@ ALTER TABLE public.shell_purchases ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP
 
 ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS billing_blocked BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS launch_bonus_claimed BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.user_wallets ALTER COLUMN tokens SET DEFAULT 4;
+ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS welcome_granted BOOLEAN NOT NULL DEFAULT FALSE;
+
+UPDATE public.user_wallets uw
+SET welcome_granted = TRUE
+WHERE welcome_granted = FALSE
+  AND (
+    COALESCE(uw.tokens, 0) >= 4
+    OR COALESCE(uw.launch_bonus_claimed, FALSE) = TRUE
+    OR EXISTS (SELECT 1 FROM public.shell_usage_logs ul WHERE ul.user_id = uw.user_id)
+    OR EXISTS (SELECT 1 FROM public.shell_purchases sp WHERE sp.user_id = uw.user_id)
+  );
 
 CREATE TABLE IF NOT EXISTS public.launch_bonus_claims (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -275,6 +287,7 @@ DECLARE
   v_today TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM-DD');
   v_is_new BOOLEAN := FALSE;
   v_already BOOLEAN := FALSE;
+  v_welcome_granted BOOLEAN := FALSE;
   v_launch_claimed BOOLEAN := FALSE;
   v_tokens INTEGER := 0;
 BEGIN
@@ -282,18 +295,25 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
-  SELECT NOT EXISTS (
-    SELECT 1 FROM public.user_wallets WHERE user_id = v_uid
-  ) INTO v_is_new;
-
-  INSERT INTO public.user_wallets (user_id, email, display_name, provider, tokens)
-  VALUES (v_uid, p_email, COALESCE(p_display_name, 'Producer'), COALESCE(p_provider, 'email'), 4)
+  INSERT INTO public.user_wallets (user_id, email, display_name, provider, tokens, welcome_granted)
+  VALUES (v_uid, p_email, COALESCE(p_display_name, 'Producer'), COALESCE(p_provider, 'email'), 4, TRUE)
   ON CONFLICT (user_id) DO NOTHING;
 
-  SELECT COALESCE(tokens, 0), COALESCE(launch_bonus_claimed, FALSE)
-  INTO v_tokens, v_launch_claimed
+  SELECT COALESCE(tokens, 0), COALESCE(welcome_granted, FALSE), COALESCE(launch_bonus_claimed, FALSE)
+  INTO v_tokens, v_welcome_granted, v_launch_claimed
   FROM public.user_wallets
-  WHERE user_id = v_uid;
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  IF NOT v_welcome_granted THEN
+    UPDATE public.user_wallets
+    SET
+      tokens = GREATEST(COALESCE(tokens, 0), 4),
+      welcome_granted = TRUE
+    WHERE user_id = v_uid
+    RETURNING tokens INTO v_tokens;
+    v_is_new := TRUE;
+  END IF;
 
   IF v_email = '436dus@gmail.com' AND COALESCE(v_tokens, 0) < 100 THEN
     UPDATE public.user_wallets
@@ -337,6 +357,7 @@ DECLARE
   v_ym TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM');
   v_already BOOLEAN := FALSE;
   v_awarded BOOLEAN := FALSE;
+  v_welcome_granted BOOLEAN := FALSE;
   v_launch_claimed BOOLEAN := FALSE;
   v_dev_dup BOOLEAN := FALSE;
   v_ip_cnt INTEGER := 0;
@@ -348,15 +369,24 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
-  INSERT INTO public.user_wallets (user_id, display_name, provider, tokens)
-  VALUES (v_uid, 'Producer', 'email', 4)
+  INSERT INTO public.user_wallets (user_id, display_name, provider, tokens, welcome_granted)
+  VALUES (v_uid, 'Producer', 'email', 4, TRUE)
   ON CONFLICT (user_id) DO NOTHING;
 
-  SELECT COALESCE(tokens, 0), COALESCE(launch_bonus_claimed, FALSE)
-  INTO v_tokens, v_launch_claimed
+  SELECT COALESCE(tokens, 0), COALESCE(welcome_granted, FALSE), COALESCE(launch_bonus_claimed, FALSE)
+  INTO v_tokens, v_welcome_granted, v_launch_claimed
   FROM public.user_wallets
   WHERE user_id = v_uid
   FOR UPDATE;
+
+  IF NOT v_welcome_granted THEN
+    UPDATE public.user_wallets
+    SET
+      tokens = GREATEST(COALESCE(tokens, 0), 4),
+      welcome_granted = TRUE
+    WHERE user_id = v_uid
+    RETURNING tokens INTO v_tokens;
+  END IF;
 
   IF NOT v_launch_claimed THEN
     IF v_dev_hash IS NOT NULL THEN

@@ -302,7 +302,11 @@ function evaluateTrackForStrategies(track) {
   return {
     raw: track,
     fileName: track.file_name || 'Untitled Track',
-    cleanName: (track.file_name || 'Untitled Track').replace(/\.[^/.]+$/, ''),
+    cleanName: (track.file_name || 'Untitled Track')
+      .replace(/\.[^/.]+$/, '')
+      .replace(/_/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
     genre: (track.detected_genre || track.genre || 'pop').toUpperCase(),
     genreScore,
     globalScore,
@@ -372,9 +376,13 @@ function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
         desc: `Sits ${Number(dlDiff) >= 0 ? `+${dlDiff}` : dlDiff} pts ahead of the album average with commercial loudness (${winner.loudness}dB), carrying minimal mix revision risk.`,
       });
     } else {
+      const leadNote =
+        Number(genreDiff) > 0
+          ? `(+${genreDiff} vs. avg)`
+          : `(Pick Score ${winner.strategyScores[mode]})`;
       reasons.push({
         tag: '#1 Overall Commercial Lead',
-        title: `Genre Hit ${winner.genreScore} · Global ${winner.globalScore} (${Number(genreDiff) >= 0 ? `+${genreDiff}` : genreDiff} vs. avg)`,
+        title: `Genre Hit ${winner.genreScore} · Global ${winner.globalScore} ${leadNote}`,
         desc: `Across all ${allEvaluated.length} candidates, this track achieves the highest combined score across chart hit modeling and deep audio evaluation.`,
       });
     }
@@ -444,9 +452,13 @@ function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
       desc: `후보곡 평균 음질보다 ${dlDiff >= 0 ? `+${dlDiff}` : dlDiff}점 높고 평균 음압(${winner.loudness}dB)이 상업 발매 기준에 가장 근접해, 추가 믹싱·마스터링 리스크가 가장 적습니다.`,
     });
   } else {
+    const leadNote =
+      Number(genreDiff) > 0
+        ? `(평균 대비 +${genreDiff}점)`
+        : `(선정 종합 ${winner.strategyScores[mode]}점)`;
     reasons.push({
       tag: '차트 흥행 지수 압도적 우위',
-      title: `장르 히트 ${winner.genreScore}점 · 글로벌 ${winner.globalScore}점 (평균 대비 ${genreDiff >= 0 ? `+${genreDiff}` : genreDiff}점)`,
+      title: `장르 히트 ${winner.genreScore}점 · 글로벌 ${winner.globalScore}점 ${leadNote}`,
       desc: `이번 앨범 후보 ${allEvaluated.length}곡 중 차트 구조 분석과 오디오 딥러닝 통합 점수가 가장 높아, 타이틀곡으로 내세웠을 때 대중성 타율이 가장 확실합니다.`,
     });
   }
@@ -474,10 +486,11 @@ function buildRichReasons(winner, allEvaluated, mode, isEn = false) {
   });
 
   // 4. 엔지니어링 & 음압 경쟁력
+  const cleanDlComment = String(winner.raw.dual_brain?.right_brain_dl?.comment || '').replace(/48kHz\s*/gi, '').trim();
   reasons.push({
     tag: '사운드 밸런스 & 음압',
     title: `평균 음압 ${winner.loudness}dB · 청각 신경망 ${winner.dlScore}점`,
-    desc: `${winner.raw.dual_brain?.right_brain_dl?.comment || '보컬 존재감과 주파수 밸런스가 안정적이어서 플레이리스트 연속 재생 시 다른 상업 곡들에 밀리지 않는 존재감을 발휘합니다.'}`,
+    desc: cleanDlComment || '보컬 존재감과 주파수 밸런스가 안정적이어서 플레이리스트 연속 재생 시 다른 상업 곡들에 밀리지 않는 존재감을 발휘합니다.',
   });
 
   // 5. 레퍼런스 계보 & 시장 검증
@@ -623,6 +636,7 @@ export default function TitleSelector({
   const [showShellConfirm, setShowShellConfirm] = useState(false);
 
   const [strategyMode, setStrategyMode] = useState('balanced');
+  const [resultTab, setResultTab] = useState('ranking');
   const [expandedTrack, setExpandedTrack] = useState(null);
 
   const fileInputRef = useRef(null);
@@ -782,6 +796,8 @@ export default function TitleSelector({
         throw new Error(cData?.detail || (isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.'));
       }
       setRawResults(collected);
+      setResultTab('ranking');
+      setExpandedTrack(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       alert(
@@ -989,394 +1005,300 @@ export default function TitleSelector({
   // =====================================================================
   if (rankedList.length >= 2 && winner) {
     const recommendedOrder = buildRecommendedTracklist(rankedList);
+    const shortModeLabels = isEn
+      ? { balanced: 'Balanced', viral: 'Short-Form', global: 'Global Chart', ready: 'Mix Ready' }
+      : { balanced: '종합 밸런스', viral: '숏폼 바이럴', global: '글로벌 차트', ready: '사운드 완성도' };
+    const topHighlights = winnerReasons.slice(0, 2);
 
     return (
       <div className="app-stage-container">
         {/* 상단 컨트롤 바 */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+        <div className="title-report-topbar">
           <span className="lounge-step-tag" style={{ margin: 0 }}>
             {isEn
-              ? `TITLE DECISION REPORT · ${rankedList.length} TRACKS SCREENED`
-              : `TITLE DECISION REPORT · 총 ${rankedList.length}곡 심사 완료`}
+              ? `TITLE PICKER · ${rankedList.length} TRACKS`
+              : `TITLE PICKER · ${rankedList.length}곡 심사 완료`}
           </span>
           <button
             type="button"
+            className="title-reset-btn"
             onClick={() => {
               setRawResults([]);
               setExpandedTrack(null);
-            }}
-            style={{
-              background: 'rgba(255,255,255,0.07)',
-              border: '1px solid rgba(255,255,255,0.15)',
-              color: '#e4e4e7',
-              padding: '6px 12px',
-              borderRadius: '8px',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
+              setResultTab('ranking');
             }}
           >
-            {isEn ? '← Screen Another Batch' : '← 다른 후보곡 묶음 심사하기'}
+            {isEn ? '← New Batch' : '← 다른 후보곡 심사하기'}
           </button>
         </div>
 
-        {/* 4가지 A&R 전략 모드 스위처 */}
-        <div
-          style={{
-            background: 'rgba(24, 24, 30, 0.92)',
-            border: '1px solid rgba(139, 92, 246, 0.35)',
-            borderRadius: '16px',
-            padding: '14px',
-            marginBottom: '16px',
-          }}
-        >
-          <div style={{ fontSize: '12.5px', fontWeight: 850, color: '#e9d5ff', marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-            <span>{isEn ? 'Choose Your Lead-Single Selection Strategy' : '어떤 관점으로 타이틀곡을 선정할까요?'}</span>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: '#a1a1aa' }}>
-              {isEn ? 'Click to re-rank instantly without re-uploading' : '버튼 클릭 시 해당 기준으로 1위 곡과 분석 근거가 즉시 바뀝니다'}
+        {/* 컴팩트 4전략 필 스위처 */}
+        <div className="title-strategy-wrap">
+          <div className="title-strategy-head">
+            <span>{isEn ? 'Selection Perspective' : '타이틀 선정 기준'}</span>
+            <span className="title-strategy-sub">
+              {isEn ? 'Instant re-ranking' : '선택 시 순위 즉시 반영'}
             </span>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px', marginBottom: '10px' }}>
+          <div className="title-strategy-pills" role="tablist">
             {strategyModes.map((m) => {
               const active = strategyMode === m.id;
               return (
                 <button
                   key={m.id}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => setStrategyMode(m.id)}
-                  style={{
-                    textAlign: 'left',
-                    padding: '10px 12px',
-                    borderRadius: '11px',
-                    border: active ? '1.5px solid #1ed760' : '1px solid rgba(255,255,255,0.09)',
-                    background: active
-                      ? 'linear-gradient(135deg, rgba(30, 215, 96, 0.16), rgba(139, 92, 246, 0.16))'
-                      : 'rgba(255,255,255,0.03)',
-                    color: '#fff',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
+                  className={`title-strategy-pill${active ? ' active' : ''}`}
                 >
-                  <div style={{ fontSize: '13px', fontWeight: 800, color: active ? '#1ed760' : '#f4f4f5' }}>
-                    {m.label}
-                  </div>
-                  <div style={{ fontSize: '10.5px', color: '#a1a1aa', marginTop: '2px' }}>{m.badge}</div>
+                  {shortModeLabels[m.id] || m.label}
                 </button>
               );
             })}
           </div>
-          <div style={{ fontSize: '11.5px', color: '#d4d4d8', lineHeight: 1.45, background: 'rgba(0,0,0,0.28)', padding: '8px 10px', borderRadius: '8px' }}>
-            • <strong>{isEn ? `Active Mode (${activeStrategyInfo.label}):` : `현재 기준 (${activeStrategyInfo.label}):`}</strong> {activeStrategyInfo.desc}
-          </div>
+          <div className="title-strategy-desc">{activeStrategyInfo.desc}</div>
         </div>
 
         {/* 1위 추천 타이틀곡 히어로 카드 */}
-        <div
-          style={{
-            background: 'linear-gradient(145deg, rgba(16, 36, 28, 0.95) 0%, rgba(22, 19, 42, 0.95) 100%)',
-            border: '2px solid rgba(30, 215, 96, 0.6)',
-            borderRadius: '18px',
-            padding: '20px 18px',
-            marginBottom: '16px',
-            boxShadow: '0 14px 40px rgba(30, 215, 96, 0.12)',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-            <span
-              style={{
-                background: '#1ed760',
-                color: '#09090b',
-                fontSize: '11.5px',
-                fontWeight: 900,
-                padding: '4px 11px',
-                borderRadius: '999px',
-              }}
-            >
-              {isEn
-                ? `🏆 #1 AI Title Pick · ${activeStrategyInfo.label}`
-                : `🏆 AI 선정 1위 타이틀곡 · ${activeStrategyInfo.label}`}
+        <div className="title-winner-hero">
+          <div className="title-winner-top">
+            <span className="title-winner-badge">
+              {isEn ? '🏆 #1 RECOMMENDED TITLE' : '🏆 AI 추천 1위 타이틀'}
             </span>
-            <span style={{ fontSize: '11.5px', color: '#a1a1aa', fontWeight: 700 }}>
-              {isEn ? 'Genre:' : '감지 장르:'} <strong style={{ color: '#fff' }}>{winner.genre}</strong> · {winner.tempo} BPM · {winner.keyName}
+            <span className="title-winner-meta">
+              {winner.genre} · {winner.tempo} BPM · {winner.keyName}
             </span>
           </div>
 
-          <h2 style={{ fontSize: '22px', fontWeight: 900, color: '#ffffff', marginBottom: '12px', wordBreak: 'break-all' }}>
-            {winner.cleanName}
-          </h2>
+          <h2 className="title-winner-name">{winner.cleanName}</h2>
 
-          {/* 핵심 점수 4칸 요약 */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginBottom: '16px' }}>
-            <div style={{ background: 'rgba(0,0,0,0.35)', padding: '10px 8px', borderRadius: '10px', textAlign: 'center', border: '1px solid rgba(30,215,96,0.35)' }}>
-              <div style={{ fontSize: '10.5px', color: '#a1a1aa' }}>{isEn ? 'Pick Score' : '선정 종합점수'}</div>
-              <div style={{ fontSize: '20px', fontWeight: 900, color: '#1ed760' }}>{winner.strategyScores[strategyMode]}</div>
+          <div className="title-kpi-grid">
+            <div className="title-kpi-box primary">
+              <div className="title-kpi-label">{isEn ? 'Pick Score' : '종합점수'}</div>
+              <div className="title-kpi-val" style={{ color: '#1ed760' }}>
+                {winner.strategyScores[strategyMode]}
+              </div>
             </div>
-            <div style={{ background: 'rgba(0,0,0,0.35)', padding: '10px 8px', borderRadius: '10px', textAlign: 'center' }}>
-              <div style={{ fontSize: '10.5px', color: '#a1a1aa' }}>{isEn ? 'Genre Hit' : '장르 히트'}</div>
-              <div style={{ fontSize: '18px', fontWeight: 800, color: '#fff' }}>{isEn ? winner.genreScore : `${winner.genreScore}점`}</div>
+            <div className="title-kpi-box">
+              <div className="title-kpi-label">{isEn ? 'Genre Hit' : '장르 히트'}</div>
+              <div className="title-kpi-val" style={{ color: '#ffffff' }}>
+                {isEn ? winner.genreScore : `${winner.genreScore}점`}
+              </div>
             </div>
-            <div style={{ background: 'rgba(0,0,0,0.35)', padding: '10px 8px', borderRadius: '10px', textAlign: 'center' }}>
-              <div style={{ fontSize: '10.5px', color: '#a1a1aa' }}>{isEn ? 'Global Fit' : '글로벌 경쟁력'}</div>
-              <div style={{ fontSize: '18px', fontWeight: 800, color: '#38bdf8' }}>{isEn ? winner.globalScore : `${winner.globalScore}점`}</div>
+            <div className="title-kpi-box">
+              <div className="title-kpi-label">{isEn ? 'Global Fit' : '글로벌'}</div>
+              <div className="title-kpi-val" style={{ color: '#38bdf8' }}>
+                {isEn ? winner.globalScore : `${winner.globalScore}점`}
+              </div>
             </div>
-            <div style={{ background: 'rgba(0,0,0,0.35)', padding: '10px 8px', borderRadius: '10px', textAlign: 'center' }}>
-              <div style={{ fontSize: '10.5px', color: '#a1a1aa' }}>{isEn ? '15s Viral' : '15초 바이럴'}</div>
-              <div style={{ fontSize: '18px', fontWeight: 800, color: '#c084fc' }}>{isEn ? winner.viralScore : `${winner.viralScore}점`}</div>
+            <div className="title-kpi-box">
+              <div className="title-kpi-label">{isEn ? '15s Viral' : '15초 바이럴'}</div>
+              <div className="title-kpi-val" style={{ color: '#c084fc' }}>
+                {isEn ? winner.viralScore : `${winner.viralScore}점`}
+              </div>
             </div>
           </div>
 
-          {/* 왜 이 곡이 타이틀이어야 하는가? */}
-          <div style={{ fontSize: '13.5px', fontWeight: 850, color: '#1ed760', marginBottom: '10px' }}>
-            {isEn ? 'Why This Track Leads (6 Producer Selection Criteria)' : '왜 이 곡을 타이틀로 해야 할까요? (AI 프로듀서 6대 선정 근거)'}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {winnerReasons.map((r, idx) => (
-              <div
-                key={idx}
-                style={{
-                  background: 'rgba(9, 9, 11, 0.62)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                  borderRadius: '11px',
-                  padding: '11px 13px',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                  <span
-                    style={{
-                      fontSize: '10.5px',
-                      fontWeight: 800,
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      background: 'rgba(30, 215, 96, 0.14)',
-                      color: '#4ade80',
-                    }}
-                  >
-                    {r.tag}
-                  </span>
-                  <strong style={{ fontSize: '12.5px', color: '#ffffff' }}>{r.title}</strong>
-                </div>
-                <div style={{ fontSize: '12px', color: '#d4d4d8', lineHeight: 1.5 }}>{r.desc}</div>
+          {/* 핵심 요약 2줄 + 전체 근거 보기 이동 */}
+          <div className="title-hero-highlights">
+            {topHighlights.map((r, idx) => (
+              <div key={idx} className="title-hero-hl-row">
+                <span className="title-hero-hl-tag">{r.tag}</span>
+                <span className="title-hero-hl-title">{r.title}</span>
               </div>
             ))}
           </div>
+
+          <button
+            type="button"
+            className="title-hero-more-btn"
+            onClick={() => setResultTab('reasons')}
+          >
+            {isEn
+              ? `View all ${winnerReasons.length} producer selection reasons →`
+              : `선정 근거 ${winnerReasons.length}가지 전체 보기 →`}
+          </button>
         </div>
 
-        {/* 2위 서브 타이틀 / 선공개 추천 카드 */}
-        {runnerUp && (
-          <div
-            style={{
-              background: 'rgba(24, 24, 32, 0.9)',
-              border: '1px solid rgba(56, 189, 248, 0.35)',
-              borderRadius: '14px',
-              padding: '14px 16px',
-              marginBottom: '16px',
-            }}
+        {/* 3분할 리포트 탭 */}
+        <div className="title-subtabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={resultTab === 'ranking'}
+            className={`title-subtab-btn${resultTab === 'ranking' ? ' active' : ''}`}
+            onClick={() => setResultTab('ranking')}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-              <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#38bdf8' }}>
-                {isEn
-                  ? '#2 Runner-Up · Pre-Release Single / Double-Title Contender'
-                  : '2순위 경합곡 · 선공개 싱글 / 더블 타이틀 추천'}
-              </span>
-              <span style={{ fontSize: '12px', fontWeight: 800, color: '#38bdf8' }}>
-                {isEn
-                  ? `Score ${runnerUp.strategyScores[strategyMode]} (-${(winner.strategyScores[strategyMode] - runnerUp.strategyScores[strategyMode]).toFixed(1)} vs #1)`
-                  : `종합 ${runnerUp.strategyScores[strategyMode]}점 (1위와 ${(winner.strategyScores[strategyMode] - runnerUp.strategyScores[strategyMode]).toFixed(1)}점 차)`}
-              </span>
-            </div>
-            <div style={{ fontSize: '15px', fontWeight: 850, color: '#fff', marginBottom: '4px' }}>
-              {runnerUp.cleanName}
-            </div>
-            <div style={{ fontSize: '12px', color: '#a1a1aa', lineHeight: 1.45 }}>
-              {assignAlbumRole(runnerUp, 1, winner, isEn).roleReason} ·{' '}
+            {isEn ? `Ranking (${rankedList.length})` : `전체 순위 (${rankedList.length})`}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={resultTab === 'reasons'}
+            className={`title-subtab-btn${resultTab === 'reasons' ? ' active' : ''}`}
+            onClick={() => setResultTab('reasons')}
+          >
+            {isEn ? `Reasons (${winnerReasons.length})` : `선정 근거 (${winnerReasons.length})`}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={resultTab === 'tracklist'}
+            className={`title-subtab-btn${resultTab === 'tracklist' ? ' active' : ''}`}
+            onClick={() => setResultTab('tracklist')}
+          >
+            {isEn ? 'Track Order' : '추천 트랙순서'}
+          </button>
+        </div>
+
+        {/* 탭 1: 전체 순위 & 포지션 */}
+        {resultTab === 'ranking' && (
+          <div className="title-section-card">
+            <div className="title-sec-hint">
               {isEn
-                ? `(Genre ${runnerUp.genreScore} / Global ${runnerUp.globalScore} / Viral ${runnerUp.viralScore})`
-                : `(장르 ${runnerUp.genreScore}점 / 글로벌 ${runnerUp.globalScore}점 / 바이럴 ${runnerUp.viralScore}점)`}
+                ? 'Tap any track for Sound Doctor takeaways & chart reference.'
+                : '트랙을 누르면 사운드 닥터 요약과 유사 히트곡을 확인할 수 있습니다.'}
+            </div>
+            <div className="title-rank-list">
+              {rankedList.map((t, idx) => {
+                const roleInfo = assignAlbumRole(t, idx, winner, isEn);
+                const isOpen = expandedTrack === t.fileName;
+                const scoreVal = t.strategyScores[strategyMode];
+                const barWidth = Math.max(12, Math.min(100, Number(scoreVal || 0)));
+                const cleanRowDlComment = String(t.raw.dual_brain?.right_brain_dl?.comment || '')
+                  .replace(/48kHz\s*/gi, '')
+                  .trim();
+                return (
+                  <div
+                    key={t.fileName}
+                    onClick={() => setExpandedTrack(isOpen ? null : t.fileName)}
+                    className={`title-rank-card${idx === 0 ? ' is-first' : ''}`}
+                  >
+                    <div className="title-rank-head">
+                      <div className="title-rank-title-wrap">
+                        <span className={`title-rank-num${idx === 0 ? ' first' : ''}`}>
+                          {isEn ? `#${idx + 1}` : `${idx + 1}위`}
+                        </span>
+                        <strong className="title-rank-name">{t.cleanName}</strong>
+                        <span
+                          className="title-role-pill"
+                          style={{
+                            color: roleInfo.roleColor,
+                            borderColor: `${roleInfo.roleColor}66`,
+                          }}
+                        >
+                          {roleInfo.roleBadge}
+                        </span>
+                      </div>
+                      <div className="title-rank-score" style={{ color: idx === 0 ? '#1ed760' : '#e4e4e7' }}>
+                        <span>{isEn ? `${scoreVal}` : `${scoreVal}점`}</span>
+                        <span className="title-rank-chev">{isOpen ? '▲' : '▼'}</span>
+                      </div>
+                    </div>
+
+                    <div className="title-rank-bar">
+                      <div
+                        className="title-rank-bar-fill"
+                        style={{
+                          width: `${barWidth}%`,
+                          background: idx === 0 ? '#1ed760' : idx === 1 ? '#38bdf8' : '#a1a1aa',
+                        }}
+                      />
+                    </div>
+
+                    <div className="title-rank-reason">{roleInfo.roleReason}</div>
+
+                    <div className="title-chip-row">
+                      <span className="title-chip">{t.genre} {isEn ? t.genreScore : `${t.genreScore}점`}</span>
+                      <span className="title-chip">{isEn ? 'Global' : '글로벌'} {isEn ? t.globalScore : `${t.globalScore}점`}</span>
+                      <span className="title-chip">{isEn ? 'Viral' : '바이럴'} {isEn ? t.viralScore : `${t.viralScore}점`}</span>
+                      <span className="title-chip">{isEn ? 'Mix' : '음질'} {isEn ? t.dlScore : `${t.dlScore}점`}</span>
+                      <span className="title-chip">{t.tempo} BPM</span>
+                    </div>
+
+                    {isOpen && (
+                      <div className="title-rank-expand">
+                        <div>
+                          • <strong>{isEn ? 'Sound Scan:' : '사운드 총평:'}</strong>{' '}
+                          {isEn
+                            ? `Audio fidelity ${t.dlScore} · ${t.goodCount}/${t.totalFb} commercial mix targets aligned.`
+                            : cleanRowDlComment}
+                        </div>
+                        {t.raw.similar_tracks?.[0] && (
+                          <div>
+                            • <strong>{isEn ? 'Reference Hit:' : '유사 히트곡:'}</strong>{' '}
+                            {t.raw.similar_tracks[0].title} - {t.raw.similar_tracks[0].artist} ({t.raw.similar_tracks[0].similarity}%)
+                          </div>
+                        )}
+                        <div>
+                          • <strong>{isEn ? 'Sound Doctor:' : '사운드 닥터:'}</strong>{' '}
+                          {(t.raw.feedback || [])
+                            .map((fb) => (isEn ? localizeFeedbackItemEn(fb, t.raw)?.category : fb.category))
+                            .join(' / ')}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* 전체 후보곡 순위 & 앨범 내 역할 배정표 */}
-        <div
-          style={{
-            background: 'rgba(24, 24, 30, 0.9)',
-            border: '1px solid rgba(255,255,255,0.09)',
-            borderRadius: '16px',
-            padding: '16px',
-            marginBottom: '16px',
-          }}
-        >
-          <div style={{ fontSize: '14px', fontWeight: 850, color: '#fff', marginBottom: '4px' }}>
-            {isEn
-              ? `Full Candidate Ranking & AI Track Roles (${rankedList.length} Tracks)`
-              : `전체 후보곡 비교 순위 & AI 포지션 배정 (${rankedList.length}곡)`}
+        {/* 탭 2: AI 프로듀서 선정 근거 전체 */}
+        {resultTab === 'reasons' && (
+          <div className="title-section-card">
+            <div className="title-reason-list">
+              {winnerReasons.map((r, idx) => (
+                <div key={idx} className="title-reason-card">
+                  <div className="title-reason-head">
+                    <span className="title-reason-idx">0{idx + 1}</span>
+                    <span className="title-hero-hl-tag">{r.tag}</span>
+                  </div>
+                  <div className="title-reason-title">{r.title}</div>
+                  <div className="title-reason-desc">{r.desc}</div>
+                </div>
+              ))}
+            </div>
           </div>
-          <div style={{ fontSize: '11.5px', color: '#a1a1aa', marginBottom: '12px' }}>
-            {isEn
-              ? 'Click any track to inspect its Sound Doctor takeaways & reference match.'
-              : '각 곡을 클릭하면 해당 곡의 사운드 닥터 요약과 레퍼런스 상세를 볼 수 있습니다.'}
-          </div>
+        )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
-            {rankedList.map((t, idx) => {
-              const roleInfo = assignAlbumRole(t, idx, winner, isEn);
-              const isOpen = expandedTrack === t.fileName;
-              return (
-                <div
-                  key={t.fileName}
-                  onClick={() => setExpandedTrack(isOpen ? null : t.fileName)}
-                  style={{
-                    background: idx === 0 ? 'rgba(30, 215, 96, 0.07)' : 'rgba(255,255,255,0.03)',
-                    border: idx === 0 ? '1px solid rgba(30, 215, 96, 0.4)' : '1px solid rgba(255,255,255,0.07)',
-                    borderRadius: '12px',
-                    padding: '12px 14px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <span
-                        style={{
-                          fontSize: '12px',
-                          fontWeight: 900,
-                          color: idx === 0 ? '#09090b' : '#fff',
-                          background: idx === 0 ? '#1ed760' : 'rgba(255,255,255,0.12)',
-                          padding: '2px 8px',
-                          borderRadius: '6px',
-                        }}
-                      >
-                        {isEn ? `#${idx + 1}` : `${idx + 1}위`}
-                      </span>
-                      <strong style={{ fontSize: '14px', color: '#fff' }}>{t.cleanName}</strong>
-                      <span
-                        style={{
-                          fontSize: '10.5px',
-                          fontWeight: 800,
-                          color: roleInfo.roleColor,
-                          background: 'rgba(0,0,0,0.4)',
-                          border: `1px solid ${roleInfo.roleColor}`,
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                        }}
-                      >
-                        {roleInfo.roleBadge}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '14px', fontWeight: 900, color: idx === 0 ? '#1ed760' : '#e4e4e7' }}>
-                      {isEn ? `${t.strategyScores[strategyMode]} pts` : `${t.strategyScores[strategyMode]}점`}{' '}
-                      <span style={{ fontSize: '11px', color: '#a1a1aa' }}>{isOpen ? '▲' : '▼'}</span>
-                    </div>
-                  </div>
+        {/* 탭 3: AI 추천 앨범 트랙리스트 배치 */}
+        {resultTab === 'tracklist' && (
+          <div className="title-section-card">
+            <div className="title-sec-hint">
+              {isEn
+                ? 'Sequenced for optimal flow: Opener → Lead Climax → Bridge → Finale.'
+                : '감상 몰입도를 높이는 오프닝 → 메인 타이틀 → 브릿지 → 피날레 배치 순서입니다.'}
+            </div>
+            <div className="title-flow-list">
+              {recommendedOrder.map((t, i) => {
+                const isMain = t.fileName === winner.fileName;
+                let flowLabel = isEn ? 'Album Track (B-Side)' : '수록곡 (B-Side)';
+                if (i === 0 && !isMain) flowLabel = isEn ? 'Opener · Pre-Release' : '오프닝 · 선공개 추천';
+                if (isMain) flowLabel = isEn ? 'Lead Title (Climax)' : '메인 타이틀 (Climax)';
+                else if (i === recommendedOrder.length - 1) flowLabel = isEn ? 'Closing Finale' : '여운 마무리 피날레';
+                else if (i > 0) flowLabel = isEn ? 'Mood & Groove Bridge' : '무드 전환 브릿지';
 
-                  <div style={{ fontSize: '11.5px', color: '#a1a1aa', marginTop: '6px' }}>
-                    • {roleInfo.roleReason}
-                  </div>
-
-                  {/* 스펙 미니 배지 */}
-                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '8px', fontSize: '11px', color: '#d4d4d8' }}>
-                    <span>{isEn ? 'Genre:' : '장르:'} <strong>{t.genre}</strong> ({isEn ? t.genreScore : `${t.genreScore}점`})</span>
-                    <span>·</span>
-                    <span>{isEn ? 'Global:' : '글로벌:'} <strong>{isEn ? t.globalScore : `${t.globalScore}점`}</strong></span>
-                    <span>·</span>
-                    <span>{isEn ? `Viral (${t.viralLabel}):` : `바이럴(${t.viralLabel}):`} <strong>{isEn ? t.viralScore : `${t.viralScore}점`}</strong></span>
-                    <span>·</span>
-                    <span>{isEn ? 'Mix Quality:' : '음질:'} <strong>{isEn ? t.dlScore : `${t.dlScore}점`}</strong></span>
-                    <span>·</span>
-                    <span>{t.tempo}BPM / {t.loudness}dB / {isEn ? `Groove ${t.groovePct}%` : `그루브 ${t.groovePct}%`}</span>
-                  </div>
-
-                  {isOpen && (
-                    <div
-                      style={{
-                        marginTop: '10px',
-                        paddingTop: '10px',
-                        borderTop: '1px solid rgba(255,255,255,0.08)',
-                        fontSize: '11.5px',
-                        color: '#d4d4d8',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '5px',
-                      }}
-                    >
-                      <div>
-                        • <strong>{isEn ? 'Right-Brain Deep Scan:' : '우뇌 딥러닝 총평:'}</strong>{' '}
-                        {isEn
-                          ? `Audio fidelity ${t.dlScore} · ${t.goodCount}/${t.totalFb} commercial mix targets aligned.`
-                          : t.raw.dual_brain?.right_brain_dl?.comment}
+                return (
+                  <div key={t.fileName} className={`title-flow-row${isMain ? ' is-main' : ''}`}>
+                    <div className="title-flow-num">0{i + 1}</div>
+                    <div className="title-flow-body">
+                      <div className="title-flow-top">
+                        <strong className="title-flow-name">{t.cleanName}</strong>
+                        <span className={`title-flow-role${isMain ? ' is-main' : ''}`}>{flowLabel}</span>
                       </div>
-                      {t.raw.similar_tracks?.[0] && (
-                        <div>
-                          • <strong>{isEn ? 'Closest Reference Hit:' : '유사 히트곡:'}</strong> {t.raw.similar_tracks[0].title} - {t.raw.similar_tracks[0].artist} ({t.raw.similar_tracks[0].similarity}%)
-                        </div>
-                      )}
-                      <div>
-                        • <strong>{isEn ? 'Sound Doctor Diagnostics:' : '사운드 닥터 요약:'}</strong>{' '}
-                        {(t.raw.feedback || [])
-                          .map((fb) => (isEn ? localizeFeedbackItemEn(fb, t.raw)?.category : fb.category))
-                          .join(' / ')}
+                      <div className="title-flow-meta">
+                        {t.genre} · {t.tempo} BPM · {isEn ? `Energy ${t.energyPct}%` : `에너지 ${t.energyPct}%`}
                       </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* AI 추천 앨범 트랙리스트 배치 순서 */}
-        <div
-          style={{
-            background: 'rgba(24, 24, 30, 0.9)',
-            border: '1px solid rgba(255,255,255,0.09)',
-            borderRadius: '16px',
-            padding: '16px',
-          }}
-        >
-          <div style={{ fontSize: '14px', fontWeight: 850, color: '#fff', marginBottom: '4px' }}>
-            {isEn ? 'AI Recommended Album Sequence (Tracklist Flow)' : 'AI 추천 앨범 트랙리스트 배치 (Tracklist Flow)'}
-          </div>
-          <div style={{ fontSize: '11.5px', color: '#a1a1aa', marginBottom: '12px' }}>
-            {isEn
-              ? 'Sequenced for optimal listener arc: Opening Hook → Lead Title Climax → Groove Bridge → Emotional Finale.'
-              : '음반 전체 감상 흐름(오프닝 환기 → 메인 타이틀 폭발 → 그루브 전환 → 감성 여운 마무리)을 고려한 추천 트랙 순서입니다.'}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {recommendedOrder.map((t, i) => {
-              const isMain = t.fileName === winner.fileName;
-              let flowLabel = isEn ? 'Album Track (B-Side)' : '수록곡 (B-Side)';
-              if (i === 0 && !isMain) flowLabel = isEn ? 'Track 1 · Opener & Pre-Release' : 'Track 1 · 오프닝 & 리스너 유입 (Intro/Pre-Release)';
-              if (isMain) flowLabel = isEn ? `Track ${i + 1} · Lead Title (Album Climax)` : `Track ${i + 1} · 메인 타이틀 (Album Climax)`;
-              else if (i === recommendedOrder.length - 1) flowLabel = isEn ? `Track ${i + 1} · Closing Finale` : `Track ${i + 1} · 여운을 남기는 피날레 (Finale)`;
-              else if (i > 0) flowLabel = isEn ? `Track ${i + 1} · Groove & Mood Bridge` : `Track ${i + 1} · 무드 & 그루브 브릿지`;
-
-              return (
-                <div
-                  key={t.fileName}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '9px 12px',
-                    borderRadius: '9px',
-                    background: isMain ? 'rgba(30, 215, 96, 0.12)' : 'rgba(255,255,255,0.03)',
-                    border: isMain ? '1px solid rgba(30,215,96,0.4)' : '1px solid rgba(255,255,255,0.05)',
-                    fontSize: '12px',
-                  }}
-                >
-                  <div>
-                    <span style={{ color: isMain ? '#1ed760' : '#a1a1aa', fontWeight: 800, marginRight: '8px' }}>
-                      {flowLabel}
-                    </span>
-                    <strong style={{ color: '#fff' }}>{t.cleanName}</strong>
                   </div>
-                  <span style={{ fontSize: '11px', color: '#a1a1aa' }}>
-                    {t.tempo} BPM · {isEn ? `Energy ${t.energyPct}%` : `에너지 ${t.energyPct}%`}
-                  </span>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     );
   }

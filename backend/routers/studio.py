@@ -217,22 +217,28 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         skip_b = skip_before.strip() == "1"
 
         if pid_clean and file is None:
-            async with _MASTER_CONCURRENCY_SEM:
-                cached_preview = await asyncio.to_thread(
-                    render_master_preview_from_cache,
-                    pid_clean,
-                    style_norm,
-                    inten_norm,
-                    skip_b,
-                )
-            if cached_preview is None:
-                raise HTTPException(status_code=404, detail="PREVIEW_CACHE_EXPIRED")
-            return {
-                "status": "success",
-                "style": style_norm,
-                "intensity": inten_norm,
-                **cached_preview,
-            }
+            try:
+                async with audio_concurrency_slot("fast"):
+                    cached_preview = await asyncio.to_thread(
+                        render_master_preview_from_cache,
+                        pid_clean,
+                        style_norm,
+                        inten_norm,
+                        skip_b,
+                    )
+                if cached_preview is None:
+                    raise HTTPException(status_code=404, detail="PREVIEW_CACHE_EXPIRED")
+                return {
+                    "status": "success",
+                    "style": style_norm,
+                    "intensity": inten_norm,
+                    **cached_preview,
+                }
+            except HTTPException:
+                raise
+            except Exception as e:
+                print(f"[master_preview] 캐시 프리뷰 오류: {e}")
+                raise HTTPException(status_code=500, detail="마스터링 미리듣기 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
 
         if file is None:
             raise HTTPException(status_code=400, detail="마스터링할 음원 파일을 업로드해 주세요.")

@@ -330,6 +330,30 @@ class BillingTests(unittest.TestCase):
 
         asyncio.run(_scenario())
 
+    def test_cached_master_preview_route_succeeds_without_name_error(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from routers import studio
+
+        app = FastAPI()
+        app.include_router(studio.build_studio_router(lambda *args, **kwargs: None))
+        client = TestClient(app)
+
+        mock_cached = {
+            "preview_id": "test-pid",
+            "clip_duration": 30.0,
+            "after_audio_url": "data:audio/mp3;base64,AAA",
+        }
+        with patch.object(studio, "render_master_preview_from_cache", return_value=mock_cached):
+            resp = client.post(
+                "/api/master-preview",
+                data={"preview_id": "test-pid", "style": "balanced", "intensity": "standard"},
+            )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(body["preview_id"], "test-pid")
+
 
 if __name__ == "__main__":
     unittest.main()

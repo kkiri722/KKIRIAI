@@ -12,6 +12,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [displayName, setDisplayName] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [noticeMsg, setNoticeMsg] = useState('');
   const [gsiReady, setGsiReady] = useState(false);
   const googleBtnRef = useRef(null);
 
@@ -125,6 +126,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
     }
 
     setErrorMsg('');
+    setNoticeMsg('');
     setLoading(true);
 
     try {
@@ -140,9 +142,11 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         });
         if (error) throw error;
 
-        if (data?.user) {
+        if (data?.user && data?.session) {
           if (onAuthSuccess) onAuthSuccess(data.user);
           onClose();
+        } else if (data?.user) {
+          setNoticeMsg('가입 확인 메일을 발송했습니다. 메일함에서 인증을 완료한 뒤 로그인해 주세요.');
         }
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -219,6 +223,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             onClick={() => {
               setMode('login');
               setErrorMsg('');
+              setNoticeMsg('');
             }}
           >
             이메일 로그인
@@ -229,6 +234,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             onClick={() => {
               setMode('signup');
               setErrorMsg('');
+              setNoticeMsg('');
             }}
           >
             3초 이메일 가입
@@ -273,6 +279,22 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             />
           </div>
 
+          {noticeMsg && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '10px',
+                background: 'rgba(30, 215, 96, 0.12)',
+                border: '1px solid rgba(30, 215, 96, 0.42)',
+                color: '#86efac',
+                fontSize: '12px',
+                fontWeight: 700,
+                lineHeight: 1.45,
+              }}
+            >
+              ✅ {noticeMsg}
+            </div>
+          )}
           {errorMsg && <div className="auth-error-box">⚠️ {errorMsg}</div>}
 
           <button type="submit" className="auth-submit-btn" disabled={loading}>

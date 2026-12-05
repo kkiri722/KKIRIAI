@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import hmac
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel
 
-from runtime import DEEP_COACH_GUARD, TITLE_SHELL_COST, extract_bearer_token
+from runtime import (
+    DEEP_COACH_GUARD,
+    TITLE_SHELL_COST,
+    extract_bearer_token,
+    get_client_ip,
+    hash_claim_token,
+)
 
 from billing import (
     fetch_purchase_history as _fetch_billing_history,
@@ -72,6 +78,23 @@ async def sync_google_play_voided_endpoint(
     if not provided or not hmac.compare_digest(expected, provided):
         raise HTTPException(status_code=403, detail="Forbidden")
     return _sync_voided_purchases(max_results=max_results)
+
+
+@router.post("/api/analysis-reward")
+async def claim_analysis_reward_endpoint(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    x_kkiri_device: str | None = Header(default=None),
+):
+    bearer = extract_bearer_token(authorization)
+    if not bearer:
+        return {"status": "skipped", "daily_analysis_reward": None}
+    reward = DEEP_COACH_GUARD.reward_daily_analysis_shell(
+        bearer,
+        device_hash=hash_claim_token(x_kkiri_device),
+        ip_hash=hash_claim_token(get_client_ip(request)),
+    )
+    return {"status": "success", "daily_analysis_reward": reward}
 
 
 @router.post("/api/verify-title-shells")

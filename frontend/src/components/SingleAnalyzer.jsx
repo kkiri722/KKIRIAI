@@ -883,6 +883,31 @@ export default function SingleAnalyzer({
     const cached = getCachedPrediction(cacheKey);
     if (cached) {
       await runWithStepperPacing(Promise.resolve(cached));
+      if (supabase && user) {
+        try {
+          const { data: sessData } = await supabase.auth.getSession();
+          const accessToken = sessData?.session?.access_token;
+          if (accessToken) {
+            const rewardHeaders = { Authorization: `Bearer ${accessToken}` };
+            const devId = getOrCreateKkiriDeviceId();
+            if (devId) rewardHeaders['X-KKIRI-Device'] = devId;
+            const rRes = await fetch(`${API_BASE_URL}/api/analysis-reward`, {
+              method: 'POST',
+              headers: rewardHeaders,
+            });
+            const rData = await rRes.json().catch(() => ({}));
+            const dailyReward = rData?.daily_analysis_reward;
+            if (dailyReward && typeof dailyReward === 'object') {
+              if (dailyReward.tokens !== undefined && dailyReward.tokens !== null) {
+                onSyncShellTokens?.(dailyReward.tokens);
+              }
+              if (dailyReward.awarded) {
+                onAnalysisShellReward?.(dailyReward);
+              }
+            }
+          }
+        } catch { /* ignore cached reward errors */ }
+      }
       return;
     }
 
