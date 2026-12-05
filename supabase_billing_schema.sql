@@ -284,7 +284,7 @@ AS $$
 DECLARE
   v_uid UUID := auth.uid();
   v_email TEXT := LOWER(COALESCE(auth.jwt() ->> 'email', p_email, ''));
-  v_today TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM-DD');
+  v_today DATE := (NOW() AT TIME ZONE 'Asia/Seoul')::date;
   v_is_new BOOLEAN := FALSE;
   v_already BOOLEAN := FALSE;
   v_welcome_granted BOOLEAN := FALSE;
@@ -353,7 +353,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid UUID := auth.uid();
-  v_today TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM-DD');
+  v_today DATE := (NOW() AT TIME ZONE 'Asia/Seoul')::date;
   v_ym TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM');
   v_already BOOLEAN := FALSE;
   v_awarded BOOLEAN := FALSE;
@@ -419,9 +419,13 @@ BEGIN
         VALUES ('ip', v_ip_hash, v_uid);
       END IF;
 
-      INSERT INTO public.attendance_logs (user_id, attend_date, year_month)
-      VALUES (v_uid, v_today, v_ym)
-      ON CONFLICT DO NOTHING;
+      IF NOT EXISTS (
+        SELECT 1 FROM public.attendance_logs
+        WHERE user_id = v_uid AND attend_date = v_today
+      ) THEN
+        INSERT INTO public.attendance_logs (user_id, attend_date, year_month)
+        VALUES (v_uid, v_today, v_ym);
+      END IF;
 
       UPDATE public.user_wallets
       SET tokens = COALESCE(tokens, 0) + 6
