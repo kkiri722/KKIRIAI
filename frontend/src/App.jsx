@@ -118,7 +118,7 @@ const GUIDE_STEPS_KO = [
     tab: 'cover',
     title: 'STEP 4 · AI 앨범 커버 스튜디오',
     bullets: [
-      '마켓 → 장르·스타일 → 타이틀·장면 4단계 선택만으로 고해상도 앨범 아트워크 3종을 생성하고 유통사용(3000px) 및 릴스용(9:16) PNG로 저장하세요.',
+      '마켓 → 장르·스타일 → 타이틀·장면 4단계 선택만으로 고해상도 앨범 아트워크 3종을 생성하고, 결과 화면에서 실시간 3000px 타이포·필름 마감 필터를 적용해 유통사용(3000px) 및 릴스용(9:16) PNG로 저장하세요.',
     ],
   },
   {
@@ -164,7 +164,7 @@ const GUIDE_STEPS_EN = [
     tab: 'cover',
     title: 'STEP 4 · AI Cover Art Studio',
     bullets: [
-      'Step through Market → Style → Title & Scene to generate 3 high-resolution album covers and export in 3000px square or 9:16 PNG.',
+      'Step through Market → Style → Title & Scene to generate 3 high-resolution album covers, customize 3000px lossless typography and film finishing live, and export 3000px square or 9:16 PNG.',
     ],
   },
   {
@@ -1335,7 +1335,7 @@ export default function App() {
         <WhatsNewModal
           forceOpen={whatsNewOpen}
           onCloseForce={() => setWhatsNewOpen(false)}
-          suspendAutoOpen={splashState !== 'done'}
+          suspendAutoOpen={splashState !== 'done' || Boolean(welcomeModal)}
           lang={lang}
         />
 
@@ -1470,7 +1470,7 @@ export default function App() {
                 {/* 2) 새소식 다시보기 미니 배너 */}
                 <div className="mypage-news-banner">
                   <span style={{ fontSize: '12px', fontWeight: 700, color: '#e4e4e7' }}>
-                    {isEn ? "[What's New] KKIRI AI Studio Release Notes" : '[새소식] KKIRI AI 업데이트 노트 다시보기'}
+                    {isEn ? '[Guide] KKIRI AI Official Launch & Overview' : '[안내] KKIRI AI 정식 출시 & 앱 소개 다시보기'}
                   </span>
                   <button
                     type="button"

@@ -10,6 +10,7 @@ function computeConfigHash(cfg) {
     title: cfg.title,
     subtitle: cfg.subtitle,
     items: cfg.items,
+    info: cfg.info,
   });
   let h = 5381;
   for (let i = 0; i < str.length; i++) {
@@ -250,6 +251,56 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
             );
           })}
         </div>
+
+        {/* 스튜디오 기본 정보란 */}
+        {cfg.info && (
+          <div
+            style={{
+              padding: '13px 14px',
+              borderRadius: '13px',
+              background: 'rgba(255, 255, 255, 0.03)',
+              border: '1px solid rgba(255, 255, 255, 0.09)',
+              marginBottom: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}
+          >
+            <div style={{ fontSize: '11.5px', fontWeight: 900, color: '#e4e4e7', letterSpacing: '0.2px' }}>
+              {cfg.info.heading}
+            </div>
+            {(cfg.info.rows || []).map((row, rIdx) => (
+              <div key={rIdx} style={{ fontSize: '11.5px', lineHeight: 1.5, color: '#a1a1aa' }}>
+                <strong style={{ color: '#e4e4e7', fontWeight: 800, marginRight: '6px' }}>{row.label}</strong>
+                <span>{row.text}</span>
+              </div>
+            ))}
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: '10px',
+                paddingTop: '6px',
+                borderTop: '1px solid rgba(255, 255, 255, 0.07)',
+                fontSize: '11px',
+                color: '#71717a',
+              }}
+            >
+              <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#a1a1aa', textDecoration: 'none' }}>
+                {isEn ? 'Terms & Refund' : '이용약관·환불규정'}
+              </a>
+              <span>·</span>
+              <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#a1a1aa', textDecoration: 'none' }}>
+                {isEn ? 'Privacy Policy' : '개인정보처리방침'}
+              </a>
+              <span>·</span>
+              <a href="mailto:436dus@gmail.com" style={{ color: '#1ed760', textDecoration: 'none', fontWeight: 700 }}>
+                436dus@gmail.com
+              </a>
+            </div>
+          </div>
+        )}
 
         {/* 하단 버튼 (오늘 그만보기 + 확인) */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
