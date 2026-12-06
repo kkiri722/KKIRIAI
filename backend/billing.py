@@ -262,9 +262,10 @@ def _mint_google_play_access_token(sa_json_str: str) -> str:
         )
         creds.refresh(GoogleAuthRequest())
     except Exception as e:
+        print(f"[billing] Google Play OAuth token error: {e}")
         raise HTTPException(
             status_code=502,
-            detail=f"Google Play OAuth 인증 토큰 발급에 실패했습니다: {e}",
+            detail="Google Play 인증 토큰 발급 중 오류가 발생했습니다.",
         ) from e
 
     token = str(getattr(creds, "token", "") or "")
@@ -344,7 +345,8 @@ def verify_google_play_receipt(product_id: str, purchase_token: str) -> dict[str
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Google Play 서버 연결 오류: {e}") from e
+        print(f"[billing] Google Play receipt connect error: {e}")
+        raise HTTPException(status_code=502, detail="Google Play 서버 연결 중 오류가 발생했습니다.") from e
 
     if not isinstance(raw_resp, dict):
         raise HTTPException(status_code=502, detail="Google Play 영수증 응답 형식이 올바르지 않습니다.")
@@ -450,12 +452,14 @@ def credit_shells_atomic(
             err_txt = e.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
+        print(f"[billing] credit_purchased_shells HTTP {e.code}: {err_txt[:200]}")
         raise HTTPException(
             status_code=502,
-            detail=f"조개 충전 DB 처리 오류 (HTTP {e.code}): {err_txt[:200]}",
+            detail=f"조개 충전 DB 처리 오류가 발생했습니다. (HTTP {e.code})",
         ) from e
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"조개 충전 DB 연결 오류: {e}") from e
+        print(f"[billing] credit_purchased_shells connect error: {e}")
+        raise HTTPException(status_code=502, detail="조개 충전 DB 연결 중 오류가 발생했습니다.") from e
 
     if isinstance(res, dict) and res.get("blocked"):
         raise HTTPException(
@@ -556,7 +560,8 @@ def fetch_purchase_history(bearer_token: str, limit: int = 20) -> list[dict[str,
             raise HTTPException(status_code=401, detail="세션이 만료되었습니다. 다시 로그인해 주세요.") from e
         raise HTTPException(status_code=502, detail=f"충전 내역 조회 오류 (HTTP {e.code})") from e
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"충전 내역 조회 연결 오류: {e}") from e
+        print(f"[billing] fetch_purchase_history connect error: {e}")
+        raise HTTPException(status_code=502, detail="충전 내역 조회 연결 중 오류가 발생했습니다.") from e
 
     return rows if isinstance(rows, list) else []
 
@@ -586,7 +591,8 @@ def revoke_purchase_in_supabase(purchase_token: str, status: str = "refunded") -
     except urllib.error.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"환불 회수 DB 처리 오류 (HTTP {e.code})") from e
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"환불 회수 DB 연결 오류: {e}") from e
+        print(f"[billing] revoke_purchased_shells connect error: {e}")
+        raise HTTPException(status_code=502, detail="환불 회수 DB 연결 중 오류가 발생했습니다.") from e
 
     return res if isinstance(res, dict) else {"ok": False}
 
@@ -617,7 +623,8 @@ def sync_google_play_voided_purchases(max_results: int = 100) -> dict[str, Any]:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Google Play 연결 오류: {e}") from e
+        print(f"[billing] voidedpurchases connect error: {e}")
+        raise HTTPException(status_code=502, detail="Google Play 연결 중 오류가 발생했습니다.") from e
 
     voided_list = raw_resp.get("voidedPurchases") if isinstance(raw_resp, dict) else None
     if not isinstance(voided_list, list):

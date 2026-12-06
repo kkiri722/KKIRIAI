@@ -401,6 +401,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         except ValueError as ve:
             raise HTTPException(status_code=400, detail=str(ve))
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"라임 분석 중 오류가 발생했습니다: {exc}")
+            print(f"[analyze_rhyme] 오류: {exc}")
+            raise HTTPException(status_code=500, detail="라임 분석 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
 
     return router

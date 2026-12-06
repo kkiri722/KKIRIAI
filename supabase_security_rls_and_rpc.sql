@@ -27,74 +27,10 @@ CREATE POLICY "history_all_own"
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
--- 3) 서버(DB) 측에서 안전하게 하루 1회 🐚 조개 +1을 지급하는 SECURITY DEFINER 함수
---    (날짜는 클라이언트 입력을 믿지 않고 서버 KST 시간 기준으로 고정)
-CREATE OR REPLACE FUNCTION public.claim_daily_shell_reward(
-  p_email TEXT DEFAULT NULL,
-  p_display_name TEXT DEFAULT 'Producer',
-  p_provider TEXT DEFAULT 'email'
-)
-RETURNS JSONB
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_uid UUID := auth.uid();
-  v_email TEXT := LOWER(COALESCE(auth.jwt() ->> 'email', p_email, ''));
-  v_today TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM-DD');
-  v_ym TEXT := TO_CHAR((NOW() AT TIME ZONE 'Asia/Seoul'), 'YYYY-MM');
-  v_already BOOLEAN := FALSE;
-  v_is_new BOOLEAN := FALSE;
-  v_tokens INTEGER := 0;
-  v_awarded BOOLEAN := FALSE;
-BEGIN
-  IF v_uid IS NULL THEN
-    RAISE EXCEPTION 'Not authenticated';
-  END IF;
-
-  SELECT NOT EXISTS (
-    SELECT 1 FROM public.user_wallets WHERE user_id = v_uid
-  ) INTO v_is_new;
-
-  INSERT INTO public.user_wallets (user_id, email, display_name, provider, tokens)
-  VALUES (v_uid, p_email, COALESCE(p_display_name, 'Producer'), COALESCE(p_provider, 'email'), 2)
-  ON CONFLICT (user_id) DO NOTHING;
-
-  SELECT EXISTS (
-    SELECT 1 FROM public.attendance_logs
-    WHERE user_id = v_uid AND attend_date = v_today
-  ) INTO v_already;
-
-  IF NOT v_already THEN
-    INSERT INTO public.attendance_logs (user_id, attend_date, year_month)
-    VALUES (v_uid, v_today, v_ym);
-
-    UPDATE public.user_wallets
-    SET tokens = COALESCE(tokens, 0) + 1
-    WHERE user_id = v_uid
-    RETURNING tokens INTO v_tokens;
-    v_awarded := TRUE;
-  ELSE
-    SELECT COALESCE(tokens, 0) INTO v_tokens
-    FROM public.user_wallets
-    WHERE user_id = v_uid;
-  END IF;
-
-  -- 관리자 계정(436dus@gmail.com) 로그인 시 최소 100개 조개 보장
-  IF v_email = '436dus@gmail.com' AND COALESCE(v_tokens, 0) < 100 THEN
-    UPDATE public.user_wallets
-    SET tokens = 100
-    WHERE user_id = v_uid
-    RETURNING tokens INTO v_tokens;
-  END IF;
-
-  RETURN jsonb_build_object('awarded', v_awarded, 'welcome_bonus', v_is_new, 'tokens', COALESCE(v_tokens, 0));
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.claim_daily_shell_reward(TEXT, TEXT, TEXT) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.claim_daily_shell_reward(TEXT, TEXT, TEXT) TO authenticated;
+-- 3) 구형 로그인 일일 보상 RPC(claim_daily_shell_reward) 폐기 및 제거
+--    (현재는 supabase_billing_schema.sql의 sync_studio_wallet + reward_daily_analysis_shell 사용)
+DROP FUNCTION IF EXISTS public.claim_daily_shell_reward(TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.claim_daily_shell_reward();
 
 -- 4) AI 앨범 커버 · 앨범 다중 분석 등 조개 차감 시 안전하게 🐚 조개 차감하는 함수
 CREATE OR REPLACE FUNCTION public.consume_shells(p_cost INTEGER DEFAULT 3)

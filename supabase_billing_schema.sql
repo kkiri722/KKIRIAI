@@ -553,3 +553,154 @@ $$;
 
 REVOKE ALL ON FUNCTION public.consume_shells(INTEGER, TEXT, JSONB) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.consume_shells(INTEGER, TEXT, JSONB) TO authenticated;
+
+-- 9) 구형 출석 보상 RPC 정리 + 서버 측 로그인 5회 연속 실패 시 10분 잠금 테이블/RPC
+DROP FUNCTION IF EXISTS public.claim_daily_shell_reward(TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS public.claim_daily_shell_reward();
+
+CREATE TABLE IF NOT EXISTS public.auth_login_lockouts (
+  email_hash TEXT PRIMARY KEY,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  locked_until TIMESTAMPTZ,
+  last_failed_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.auth_login_lockouts ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.check_auth_login_lock(p_email_hash TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_hash TEXT := BTRIM(COALESCE(p_email_hash, ''));
+  v_row public.auth_login_lockouts%ROWTYPE;
+  v_retry INTEGER := 0;
+BEGIN
+  IF v_hash = '' THEN
+    RETURN jsonb_build_object('locked', FALSE, 'failed_count', 0, 'retry_after_sec', 0);
+  END IF;
+
+  SELECT * INTO v_row
+  FROM public.auth_login_lockouts
+  WHERE email_hash = v_hash;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('locked', FALSE, 'failed_count', 0, 'retry_after_sec', 0);
+  END IF;
+
+  IF v_row.locked_until IS NOT NULL AND v_row.locked_until > NOW() THEN
+    v_retry := GREATEST(1, CEIL(EXTRACT(EPOCH FROM (v_row.locked_until - NOW())))::INTEGER);
+    RETURN jsonb_build_object(
+      'locked', TRUE,
+      'failed_count', COALESCE(v_row.failed_count, 5),
+      'retry_after_sec', v_retry
+    );
+  END IF;
+
+  IF v_row.locked_until IS NOT NULL OR (v_row.last_failed_at IS NOT NULL AND v_row.last_failed_at < NOW() - INTERVAL '30 minutes') THEN
+    UPDATE public.auth_login_lockouts
+    SET failed_count = 0, locked_until = NULL, updated_at = NOW()
+    WHERE email_hash = v_hash;
+    RETURN jsonb_build_object('locked', FALSE, 'failed_count', 0, 'retry_after_sec', 0);
+  END IF;
+
+  RETURN jsonb_build_object(
+    'locked', FALSE,
+    'failed_count', COALESCE(v_row.failed_count, 0),
+    'retry_after_sec', 0
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.check_auth_login_lock(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.check_auth_login_lock(TEXT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.record_auth_login_attempt(
+  p_email_hash TEXT,
+  p_success BOOLEAN,
+  p_max_attempts INTEGER DEFAULT 5,
+  p_lock_minutes INTEGER DEFAULT 10
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_hash TEXT := BTRIM(COALESCE(p_email_hash, ''));
+  v_max INTEGER := GREATEST(1, COALESCE(p_max_attempts, 5));
+  v_mins INTEGER := GREATEST(1, COALESCE(p_lock_minutes, 10));
+  v_row public.auth_login_lockouts%ROWTYPE;
+  v_prev INTEGER := 0;
+  v_new INTEGER := 0;
+  v_retry INTEGER := 0;
+  v_until TIMESTAMPTZ;
+BEGIN
+  IF v_hash = '' THEN
+    RETURN jsonb_build_object('locked', FALSE, 'failed_count', 0, 'remaining_attempts', v_max, 'retry_after_sec', 0);
+  END IF;
+
+  INSERT INTO public.auth_login_lockouts (email_hash, failed_count)
+  VALUES (v_hash, 0)
+  ON CONFLICT (email_hash) DO NOTHING;
+
+  SELECT * INTO v_row
+  FROM public.auth_login_lockouts
+  WHERE email_hash = v_hash
+  FOR UPDATE;
+
+  IF p_success THEN
+    UPDATE public.auth_login_lockouts
+    SET failed_count = 0, locked_until = NULL, last_failed_at = NULL, updated_at = NOW()
+    WHERE email_hash = v_hash;
+    RETURN jsonb_build_object('locked', FALSE, 'failed_count', 0, 'remaining_attempts', v_max, 'retry_after_sec', 0);
+  END IF;
+
+  IF v_row.locked_until IS NOT NULL AND v_row.locked_until > NOW() THEN
+    v_retry := GREATEST(1, CEIL(EXTRACT(EPOCH FROM (v_row.locked_until - NOW())))::INTEGER);
+    RETURN jsonb_build_object(
+      'locked', TRUE,
+      'failed_count', COALESCE(v_row.failed_count, v_max),
+      'remaining_attempts', 0,
+      'retry_after_sec', v_retry
+    );
+  END IF;
+
+  IF v_row.locked_until IS NULL AND v_row.last_failed_at IS NOT NULL AND v_row.last_failed_at >= NOW() - INTERVAL '30 minutes' THEN
+    v_prev := COALESCE(v_row.failed_count, 0);
+  ELSE
+    v_prev := 0;
+  END IF;
+
+  v_new := v_prev + 1;
+  IF v_new >= v_max THEN
+    v_until := NOW() + make_interval(mins => v_mins);
+    UPDATE public.auth_login_lockouts
+    SET failed_count = v_new, locked_until = v_until, last_failed_at = NOW(), updated_at = NOW()
+    WHERE email_hash = v_hash;
+    RETURN jsonb_build_object(
+      'locked', TRUE,
+      'failed_count', v_new,
+      'remaining_attempts', 0,
+      'retry_after_sec', v_mins * 60
+    );
+  END IF;
+
+  UPDATE public.auth_login_lockouts
+  SET failed_count = v_new, locked_until = NULL, last_failed_at = NOW(), updated_at = NOW()
+  WHERE email_hash = v_hash;
+
+  RETURN jsonb_build_object(
+    'locked', FALSE,
+    'failed_count', v_new,
+    'remaining_attempts', GREATEST(0, v_max - v_new),
+    'retry_after_sec', 0
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.record_auth_login_attempt(TEXT, BOOLEAN, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_auth_login_attempt(TEXT, BOOLEAN, INTEGER, INTEGER) TO service_role;

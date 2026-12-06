@@ -1323,10 +1323,12 @@ async def predict_hit(
             os.remove(temp_path)
 
 
+from routers.auth import router as auth_router  # noqa: E402
 from routers.billing import router as billing_router  # noqa: E402
 from routers.cover import router as cover_router  # noqa: E402
 from routers.studio import build_studio_router  # noqa: E402
 
+app.include_router(auth_router)
 app.include_router(billing_router)
 app.include_router(cover_router)
 app.include_router(build_studio_router(extract_full_audio_features))

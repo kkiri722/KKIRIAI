@@ -106,6 +106,8 @@ async def audio_concurrency_slot(lane: str = "fast", wait_sec: float | None = No
 
 _PREDICT_LIMIT_LOCK = threading.Lock()
 _PREDICT_IP_LOG: dict[str, list[float]] = {}
+_BILLING_LIMIT_LOCK = threading.Lock()
+_BILLING_IP_LOG: dict[str, list[float]] = {}
 
 
 def get_client_ip(request: Request | None) -> str:
@@ -150,6 +152,26 @@ def check_predict_quota(ip: str) -> None:
         if len(_PREDICT_IP_LOG) > 5000:
             for k in [k for k, v in _PREDICT_IP_LOG.items() if not v or now - v[-1] > 60]:
                 _PREDICT_IP_LOG.pop(k, None)
+
+
+def check_billing_quota(ip: str) -> None:
+    """결제·보상 엔드포인트 과도한 연속 호출 방지 (기본 IP당 분당 30회)."""
+    per_min = int(os.environ.get("BILLING_LIMIT_PER_IP_MIN", "30"))
+    if per_min <= 0:
+        return
+    now = time.time()
+    with _BILLING_LIMIT_LOCK:
+        recent = [t for t in _BILLING_IP_LOG.get(ip, []) if now - t < 60]
+        if len(recent) >= per_min:
+            raise HTTPException(
+                status_code=429,
+                detail="요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+            )
+        recent.append(now)
+        _BILLING_IP_LOG[ip] = recent
+        if len(_BILLING_IP_LOG) > 5000:
+            for k in [k for k, v in _BILLING_IP_LOG.items() if not v or now - v[-1] > 60]:
+                _BILLING_IP_LOG.pop(k, None)
 
 
 DEFAULT_CHART_DNA = {

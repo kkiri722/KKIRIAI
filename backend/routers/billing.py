@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from runtime import (
     DEEP_COACH_GUARD,
     TITLE_SHELL_COST,
+    check_billing_quota,
     extract_bearer_token,
     get_client_ip,
     hash_claim_token,
@@ -42,8 +43,10 @@ async def get_billing_catalog():
 @router.post("/api/billing/google-play/verify")
 async def verify_google_play_purchase_endpoint(
     payload: GooglePlayVerifyRequest,
+    request: Request,
     authorization: str | None = Header(default=None),
 ):
+    check_billing_quota(get_client_ip(request))
     bearer = extract_bearer_token(authorization)
     return _verify_and_credit_google_play(
         bearer_token=bearer,
@@ -57,9 +60,11 @@ async def verify_google_play_purchase_endpoint(
 
 @router.get("/api/billing/history")
 async def get_billing_history(
+    request: Request,
     limit: int = 20,
     authorization: str | None = Header(default=None),
 ):
+    check_billing_quota(get_client_ip(request))
     bearer = extract_bearer_token(authorization)
     items = _fetch_billing_history(bearer_token=bearer, limit=limit)
     return {"status": "success", "items": items}
@@ -86,6 +91,7 @@ async def claim_analysis_reward_endpoint(
     authorization: str | None = Header(default=None),
     x_kkiri_device: str | None = Header(default=None),
 ):
+    check_billing_quota(get_client_ip(request))
     bearer = extract_bearer_token(authorization)
     if not bearer:
         return {"status": "skipped", "daily_analysis_reward": None}
@@ -98,14 +104,22 @@ async def claim_analysis_reward_endpoint(
 
 
 @router.post("/api/verify-title-shells")
-async def verify_title_shells(authorization: str | None = Header(default=None)):
+async def verify_title_shells(
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    check_billing_quota(get_client_ip(request))
     bearer = extract_bearer_token(authorization)
     wallet = DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=TITLE_SHELL_COST)
     return {"status": "ok", "tokens": wallet["tokens"]}
 
 
 @router.post("/api/consume-title-shells")
-async def consume_title_shells(authorization: str | None = Header(default=None)):
+async def consume_title_shells(
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    check_billing_quota(get_client_ip(request))
     bearer = extract_bearer_token(authorization)
     DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=TITLE_SHELL_COST)
     deduct = DEEP_COACH_GUARD.consume_user_shells(

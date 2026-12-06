@@ -308,7 +308,7 @@ export default function App() {
 
   const handleOpenMasterWithTrack = (trackPayload) => {
     if (trackPayload?.file) {
-      setMasterIncomingTrack({ ...trackPayload, ts: Date.now() });
+      setMasterIncomingTrack((prev) => ({ ...trackPayload, ts: (prev?.ts || 0) + 1 }));
     }
     setActiveStudioTab('master');
   };
@@ -743,7 +743,7 @@ export default function App() {
     syncedUserIdRef.current = currentUser.id;
 
     try {
-      // 서버 측 보안 RPC (claim_daily_shell_reward)로 출석·지갑 동기화
+      // 서버 측 보안 RPC (sync_studio_wallet)로 지갑·웰컴 상태 동기화
       const fallbackName =
         currentUser.user_metadata?.full_name ||
         currentUser.email?.split('@')[0] ||
@@ -1324,6 +1324,8 @@ export default function App() {
         {authModalOpen && (
           <AuthModal
             isOpen={authModalOpen}
+            apiBaseUrl={API_BASE_URL}
+            lang={lang}
             onClose={() => setAuthModalOpen(false)}
             onAuthSuccess={(loggedInUser) => {
               setUser(loggedInUser);
