@@ -39,6 +39,105 @@ from deep_coach import _resolve_ffmpeg_binary
 
 VALID_STYLES = ("balanced", "punch", "bright")
 VALID_INTENSITIES = ("soft", "standard", "loud")
+VALID_GENRES = ("auto", "k-pop", "hip-hop", "r-n-b", "edm", "rock", "acoustic")
+
+_GENRE_ALIASES = {
+    "auto": "auto",
+    "k-pop": "k-pop",
+    "kpop": "k-pop",
+    "pop": "k-pop",
+    "hip-hop": "hip-hop",
+    "hiphop": "hip-hop",
+    "rap": "hip-hop",
+    "trap": "hip-hop",
+    "r-n-b": "r-n-b",
+    "rnb": "r-n-b",
+    "soul": "r-n-b",
+    "edm": "edm",
+    "electronic": "edm",
+    "dance": "edm",
+    "house": "edm",
+    "rock": "rock",
+    "band": "rock",
+    "metal": "rock",
+    "acoustic": "acoustic",
+    "ballad": "acoustic",
+    "indie": "acoustic",
+    "jazz": "acoustic",
+    "folk": "acoustic",
+    "singer-songwriter": "acoustic",
+}
+
+_GENRE_CONFIG = {
+    "auto": {
+        "bass_bias_db": 0.0,
+        "mud_bias_db": 0.0,
+        "vocal_bias_db": 0.0,
+        "air_bias_db": 0.0,
+        "width_bias_db": 0.0,
+        "lufs_offset_db": 0.0,
+        "low_ratio_add": 0.0,
+    },
+    "k-pop": {
+        "bass_bias_db": 0.15,
+        "mud_bias_db": -0.25,
+        "vocal_bias_db": 0.35,
+        "air_bias_db": 0.40,
+        "width_bias_db": 0.15,
+        "lufs_offset_db": 0.0,
+        "low_ratio_add": 0.0,
+    },
+    "hip-hop": {
+        "bass_bias_db": 0.65,
+        "mud_bias_db": -0.20,
+        "vocal_bias_db": 0.15,
+        "air_bias_db": 0.10,
+        "width_bias_db": 0.0,
+        "lufs_offset_db": 0.20,
+        "low_ratio_add": 0.20,
+    },
+    "r-n-b": {
+        "bass_bias_db": 0.30,
+        "mud_bias_db": 0.0,
+        "vocal_bias_db": 0.30,
+        "air_bias_db": -0.15,
+        "width_bias_db": 0.20,
+        "lufs_offset_db": -0.30,
+        "low_ratio_add": 0.0,
+    },
+    "edm": {
+        "bass_bias_db": 0.55,
+        "mud_bias_db": -0.30,
+        "vocal_bias_db": -0.15,
+        "air_bias_db": 0.45,
+        "width_bias_db": 0.30,
+        "lufs_offset_db": 0.35,
+        "low_ratio_add": 0.25,
+    },
+    "rock": {
+        "bass_bias_db": 0.20,
+        "mud_bias_db": -0.25,
+        "vocal_bias_db": 0.20,
+        "air_bias_db": 0.15,
+        "width_bias_db": 0.10,
+        "lufs_offset_db": 0.0,
+        "low_ratio_add": 0.10,
+    },
+    "acoustic": {
+        "bass_bias_db": -0.20,
+        "mud_bias_db": -0.10,
+        "vocal_bias_db": 0.25,
+        "air_bias_db": 0.20,
+        "width_bias_db": 0.15,
+        "lufs_offset_db": -0.80,
+        "low_ratio_add": -0.15,
+    },
+}
+
+
+def normalize_master_genre(raw: str | None) -> str:
+    clean = str(raw or "").strip().lower()
+    return _GENRE_ALIASES.get(clean, "auto")
 
 _INTENSITY_CONFIG = {
     "soft": {
@@ -390,12 +489,15 @@ def process_master_dsp(
     style: str = "balanced",
     intensity: str = "standard",
     sr: int = 48000,
+    genre: str = "auto",
 ) -> tuple[np.ndarray, dict[str, Any]]:
     t0 = time.perf_counter()
     style_k = style if style in VALID_STYLES else "balanced"
     inten_k = intensity if intensity in VALID_INTENSITIES else "standard"
+    genre_k = normalize_master_genre(genre)
     st_cfg = _STYLE_CONFIG[style_k]
     in_cfg = _INTENSITY_CONFIG[inten_k]
+    gn_cfg = _GENRE_CONFIG[genre_k]
 
     y = pro_dsp._normalize_channels_48k(y_in_48k, sr).astype(np.float64)
     if y.shape[0] == 1:
@@ -415,6 +517,7 @@ def process_master_dsp(
     eff_target_lufs = float(in_cfg["target_lufs"])
     if inten_k == "standard" and before_lra >= 12.0:
         eff_target_lufs = -10.3
+    eff_target_lufs = float(np.clip(eff_target_lufs + float(gn_cfg["lufs_offset_db"]), -12.5, -7.8))
     if before_lufs >= eff_target_lufs + 0.5:
         eff_target_lufs = min(before_lufs - 0.2, -7.8)
 
@@ -428,21 +531,21 @@ def process_master_dsp(
 
     # --- STAGE 2: Adaptive Studio Parametric Mastering EQ (Safety-Clamped) ---
     bass_err = (-5.0) - bands["bass"]
-    bass_gain = float(np.clip(bass_err * 0.35 + st_cfg["bass_bias_db"], -1.5, 2.8))
+    bass_gain = float(np.clip(bass_err * 0.35 + st_cfg["bass_bias_db"] + gn_cfg["bass_bias_db"], -1.5, 2.8))
 
     mud_excess = bands["mud"] - (-8.2)
-    mud_raw = -(mud_excess * 0.45 + max(0.0, (-3.0 - before_mud) * 0.25)) + st_cfg["mud_bias_db"]
+    mud_raw = -(mud_excess * 0.45 + max(0.0, (-3.0 - before_mud) * 0.25)) + st_cfg["mud_bias_db"] + gn_cfg["mud_bias_db"]
     mud_cut = float(np.clip(mud_raw, -3.2, -0.2))
 
     pres_err = (-11.2) - bands["presence"]
-    voc_raw = pres_err * 0.35 + max(0.0, (5.0 - before_voc) * 0.20) + st_cfg["vocal_bias_db"]
+    voc_raw = pres_err * 0.35 + max(0.0, (5.0 - before_voc) * 0.20) + st_cfg["vocal_bias_db"] + gn_cfg["vocal_bias_db"]
     voc_lift = float(np.clip(voc_raw, 0.0, 2.6))
 
     harsh_excess = bands["harsh"] - (-16.2)
     harsh_cut = -float(np.clip(harsh_excess * 0.40, 0.0, 1.8))
 
     air_err = (-22.5) - bands["air"]
-    air_gain = float(np.clip(air_err * 0.32 + 0.55 + st_cfg["air_bias_db"], 0.0, 3.2))
+    air_gain = float(np.clip(air_err * 0.32 + 0.55 + st_cfg["air_bias_db"] + gn_cfg["air_bias_db"], 0.0, 3.2))
 
     # Mid-channel vocal pocket lift
     mid = signal.sosfilt(_rbj_peaking_sos(48000, 2900.0, voc_lift, q=0.95), mid)
@@ -450,7 +553,7 @@ def process_master_dsp(
     # Stage 4: Phase-guarded M/S Stereo Polish above 420Hz
     side_width_db = 0.0
     if before_phase > 0.65:
-        side_width_db = float(np.clip((before_phase - 0.63) * 5.8 + st_cfg["width_bias_db"], 0.4, 2.4))
+        side_width_db = float(np.clip((before_phase - 0.63) * 5.8 + st_cfg["width_bias_db"] + gn_cfg["width_bias_db"], 0.4, 2.4))
         side = signal.sosfilt(_rbj_highshelf_sos(48000, 420.0, side_width_db, slope=0.65), side)
 
     y = np.vstack([mid + side, mid - side])
@@ -481,7 +584,13 @@ def process_master_dsp(
 
     r_sc = float(in_cfg["mb_ratio_scale"])
     b_low_c, gr_low = _compress_stereo_band(
-        b_low, 48000, _band_thresh(b_low, 1.4), ratio=max(1.2, (2.1 + st_cfg["low_ratio_add"]) * r_sc), att_ms=26.0, rel_ms=145.0, makeup_ratio=0.55
+        b_low,
+        48000,
+        _band_thresh(b_low, 1.4),
+        ratio=max(1.2, (2.1 + st_cfg["low_ratio_add"] + gn_cfg["low_ratio_add"]) * r_sc),
+        att_ms=26.0,
+        rel_ms=145.0,
+        makeup_ratio=0.55,
     )
     b_mid_c, gr_mid = _compress_stereo_band(
         b_mid, 48000, _band_thresh(b_mid, 2.0), ratio=max(1.2, 1.8 * r_sc), att_ms=18.0, rel_ms=115.0, makeup_ratio=0.55
@@ -518,6 +627,7 @@ def process_master_dsp(
     metrics = {
         "style": style_k,
         "intensity": inten_k,
+        "genre": genre_k,
         "elapsed_sec": elapsed_sec,
         "target_lufs": round(eff_target_lufs, 2),
         "limiter_max_gr_db": lim_max_gr,
@@ -572,7 +682,7 @@ def _make_loudness_matched_before(y_orig_48k: np.ndarray, target_lufs: float) ->
 
 
 def _encode_audio_bytes(y_2ch_48k: np.ndarray, fmt: str = "mp3", bitrate: str = "192k") -> tuple[bytes, str]:
-    """Encode 48kHz stereo float array to MP3 (via ffmpeg) or 16-bit WAV (Zero-Retention temp)."""
+    """Encode 48kHz stereo float array to MP3 (via ffmpeg) or 24-bit WAV (Zero-Retention temp)."""
     fmt_norm = "wav" if str(fmt).lower() == "wav" else "mp3"
     y_clamped = np.clip(y_2ch_48k, -1.0, 1.0).astype(np.float32)
 
@@ -581,7 +691,7 @@ def _encode_audio_bytes(y_2ch_48k: np.ndarray, fmt: str = "mp3", bitrate: str = 
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as f_wav:
             tmp_wav = f_wav.name
-        sf.write(tmp_wav, y_clamped.T, 48000, subtype="PCM_16")
+        sf.write(tmp_wav, y_clamped.T, 48000, subtype="PCM_24")
 
         if fmt_norm == "wav":
             with open(tmp_wav, "rb") as f:
@@ -802,8 +912,9 @@ def _render_preview_payload_from_clip(
     intensity: str = "standard",
     preview_id: str = "",
     skip_before: bool = False,
+    genre: str = "auto",
 ) -> dict[str, Any]:
-    y_master, metrics = process_master_dsp(y_clip, style=style, intensity=intensity, sr=48000)
+    y_master, metrics = process_master_dsp(y_clip, style=style, intensity=intensity, sr=48000, genre=genre)
     y_after_f = _apply_edge_fades(y_master, sr=48000, fade_ms=25.0)
 
     if skip_before:
@@ -870,6 +981,7 @@ def render_master_preview(
     intensity: str = "standard",
     highlight_offset: float | None = None,
     clip_seconds: float = 30.0,
+    genre: str = "auto",
 ) -> dict[str, Any]:
     """
     Free 30-second A/B preview mastering (~1.5-2.5s CPU, ~11MB RAM).
@@ -887,6 +999,7 @@ def render_master_preview(
         intensity=intensity,
         preview_id=preview_id,
         skip_before=False,
+        genre=genre,
     )
 
 
@@ -895,6 +1008,7 @@ def render_master_preview_from_cache(
     style: str = "balanced",
     intensity: str = "standard",
     skip_before: bool = False,
+    genre: str = "auto",
 ) -> dict[str, Any] | None:
     """Fast-path 30s preview re-master using cached 48kHz clip (0 upload / 0 decode)."""
     entry = _get_cached_preview_clip(preview_id)
@@ -908,6 +1022,7 @@ def render_master_preview_from_cache(
         intensity=intensity,
         preview_id=preview_id,
         skip_before=skip_before,
+        genre=genre,
     )
 
 
@@ -916,9 +1031,10 @@ def render_master_full(
     style: str = "balanced",
     intensity: str = "standard",
     output_format: str = "mp3",
+    genre: str = "auto",
 ) -> tuple[bytes, str, str, dict[str, Any]]:
     """
-    Paid full-track mastering render (WAV 16-bit/48kHz or MP3 320kbps).
+    Paid full-track mastering render (WAV 24-bit/48kHz or MP3 320kbps).
     Returns (audio_bytes, media_type, ext, metrics).
     """
     y_raw, sr = librosa.load(source_audio_path, sr=48000, mono=False)
@@ -926,7 +1042,7 @@ def render_master_full(
     if y_full.shape[0] == 1:
         y_full = np.vstack([y_full, y_full])
 
-    y_master, metrics = process_master_dsp(y_full, style=style, intensity=intensity, sr=48000)
+    y_master, metrics = process_master_dsp(y_full, style=style, intensity=intensity, sr=48000, genre=genre)
     fmt = "wav" if str(output_format).lower() == "wav" else "mp3"
     audio_bytes, media_type = _encode_audio_bytes(y_master, fmt=fmt, bitrate="320k")
     ext = "wav" if media_type == "audio/wav" else "mp3"

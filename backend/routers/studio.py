@@ -20,6 +20,7 @@ from deep_coach import generate_deep_audio_coaching, slice_highlight_mp3_bytes
 from mastering_engine import (
     VALID_INTENSITIES as _MASTER_INTENSITIES,
     VALID_STYLES as _MASTER_STYLES,
+    normalize_master_genre as _normalize_master_genre,
     render_master_full,
     render_master_preview,
     render_master_preview_from_cache,
@@ -206,6 +207,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         file: UploadFile | None = File(default=None),
         style: str = Form("balanced"),
         intensity: str = Form("standard"),
+        genre: str = Form("auto"),
         highlight_offset: str = Form(""),
         preview_id: str = Form(""),
         skip_before: str = Form("0"),
@@ -213,6 +215,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         _check_master_preview_quota(get_client_ip(request))
         style_norm = style.strip().lower() if style.strip().lower() in _MASTER_STYLES else "balanced"
         inten_norm = intensity.strip().lower() if intensity.strip().lower() in _MASTER_INTENSITIES else "standard"
+        genre_norm = _normalize_master_genre(genre)
         pid_clean = preview_id.strip()
         skip_b = skip_before.strip() == "1"
 
@@ -225,6 +228,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                         style_norm,
                         inten_norm,
                         skip_b,
+                        genre_norm,
                     )
                 if cached_preview is None:
                     raise HTTPException(status_code=404, detail="PREVIEW_CACHE_EXPIRED")
@@ -232,6 +236,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                     "status": "success",
                     "style": style_norm,
                     "intensity": inten_norm,
+                    "genre": genre_norm,
                     **cached_preview,
                 }
             except HTTPException:
@@ -281,6 +286,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                     inten_norm,
                     parsed_hl,
                     30.0,
+                    genre_norm,
                 )
 
             return {
@@ -288,6 +294,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                 "file_name": file.filename or "track.mp3",
                 "style": style_norm,
                 "intensity": inten_norm,
+                "genre": genre_norm,
                 **preview,
             }
         except HTTPException:
@@ -305,6 +312,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         file: UploadFile = File(...),
         style: str = Form("balanced"),
         intensity: str = Form("standard"),
+        genre: str = Form("auto"),
         output_format: str = Form("mp3"),
         authorization: str | None = Header(default=None),
     ):
@@ -321,6 +329,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
 
         style_norm = style.strip().lower() if style.strip().lower() in _MASTER_STYLES else "balanced"
         inten_norm = intensity.strip().lower() if intensity.strip().lower() in _MASTER_INTENSITIES else "standard"
+        genre_norm = _normalize_master_genre(genre)
 
         suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
         if suffix not in ALLOWED_AUDIO_EXTS:
@@ -351,13 +360,14 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                     style_norm,
                     inten_norm,
                     fmt_norm,
+                    genre_norm,
                 )
 
             deduct = DEEP_COACH_GUARD.consume_user_shells(
                 bearer,
                 cost=master_cost,
                 feature=f"master_{fmt_norm}",
-                meta={"style": style_norm, "intensity": inten_norm, "format": fmt_norm},
+                meta={"style": style_norm, "intensity": inten_norm, "genre": genre_norm, "format": fmt_norm},
             )
             tokens_rem = deduct.get("tokens")
 

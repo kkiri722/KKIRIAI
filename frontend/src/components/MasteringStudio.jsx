@@ -37,6 +37,16 @@ const INTENSITY_OPTIONS = [
   { id: 'loud', ko: '강하게', en: 'Loud', lufs: '-8.2 LUFS' },
 ];
 
+const GENRE_OPTIONS = [
+  { id: 'auto', ko: '자동', en: 'Auto', recStyle: 'balanced' },
+  { id: 'k-pop', ko: 'K-POP·팝', en: 'K-Pop / Pop', recStyle: 'bright' },
+  { id: 'hip-hop', ko: '힙합·트랩', en: 'Hip-Hop', recStyle: 'punch' },
+  { id: 'r-n-b', ko: 'R&B', en: 'R&B', recStyle: 'balanced' },
+  { id: 'edm', ko: 'EDM', en: 'EDM', recStyle: 'punch' },
+  { id: 'rock', ko: '록·밴드', en: 'Rock', recStyle: 'punch' },
+  { id: 'acoustic', ko: '발라드·어쿠스틱', en: 'Acoustic', recStyle: 'balanced' },
+];
+
 const PREVIEW_LOADING_STEPS_KO = [
   '하이라이트 구간의 음압과 저역 밸런스를 살피고 있어요...',
   '먹먹한 대역을 걷어내고 보컬·악기 선명도를 다듬고 있어요...',
@@ -105,6 +115,7 @@ export default function MasteringStudio({
   const [highlightOffset, setHighlightOffset] = useState(null);
   const [style, setStyle] = useState('balanced');
   const [intensity, setIntensity] = useState('standard');
+  const [genre, setGenre] = useState('auto');
   const [outputFormat, setOutputFormat] = useState('mp3');
   const activeMasterCost = outputFormat === 'wav' ? MASTER_WAV_SHELL_COST : MASTER_MP3_SHELL_COST;
 
@@ -195,7 +206,8 @@ export default function MasteringStudio({
     };
     const merged = nextBefore && !data.before_audio_url ? { ...data, before_audio_url: nextBefore } : data;
     if (merged.style && merged.intensity) {
-      previewResultMapRef.current.set(`${merged.style}::${merged.intensity}`, merged);
+      const gKey = merged.genre || 'auto';
+      previewResultMapRef.current.set(`${merged.style}::${merged.intensity}::${gKey}`, merged);
     }
   }, []);
 
@@ -225,7 +237,7 @@ export default function MasteringStudio({
   }, []);
 
   const runPreview = useCallback(
-    async (targetFile, targetStyle, targetIntensity, targetOffset = null) => {
+    async (targetFile, targetStyle, targetIntensity, targetOffset = null, targetGenre = 'auto') => {
       if (!(targetFile instanceof File)) return;
       if (abortRef.current) {
         abortRef.current.abort();
@@ -239,7 +251,8 @@ export default function MasteringStudio({
         previewResultMapRef.current.clear();
       }
 
-      const comboKey = `${targetStyle}::${targetIntensity}`;
+      const genreKey = targetGenre || 'auto';
+      const comboKey = `${targetStyle}::${targetIntensity}::${genreKey}`;
       const localCached = previewResultMapRef.current.get(comboKey);
       if (localCached) {
         stopAllAudio();
@@ -264,6 +277,7 @@ export default function MasteringStudio({
         const fd = new FormData();
         fd.append('style', targetStyle);
         fd.append('intensity', targetIntensity);
+        fd.append('genre', genreKey);
         if (useCachedId && previewClipCacheRef.current.previewId) {
           fd.append('preview_id', previewClipCacheRef.current.previewId);
           if (previewClipCacheRef.current.beforeAudioUrl) {
@@ -334,6 +348,7 @@ export default function MasteringStudio({
     manualOverrideRef.current = false;
     setFile(f);
     setHighlightOffset(hl);
+    setGenre('auto');
     setLastDownload(null);
 
     const matchesPrewarm = prewarmedMaster?.file === f;
@@ -361,7 +376,7 @@ export default function MasteringStudio({
       if (prewarmedMaster?.fileKey) {
         appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
       }
-      runPreview(f, style, intensity, hl);
+      runPreview(f, style, intensity, hl, 'auto');
     }
 
     if (onConsumeIncomingTrack) onConsumeIncomingTrack();
@@ -384,6 +399,7 @@ export default function MasteringStudio({
       setHighlightOffset(prewarmedMaster.highlightOffset ?? null);
       setStyle(prewarmedMaster.style || 'balanced');
       setIntensity(prewarmedMaster.intensity || 'standard');
+      setGenre('auto');
       setLastDownload(null);
       setPreviewError('');
       setFullError('');
@@ -397,6 +413,7 @@ export default function MasteringStudio({
       stopAllAudio();
       setFile(prewarmedMaster.file);
       setHighlightOffset(prewarmedMaster.highlightOffset ?? null);
+      setGenre('auto');
       setLastDownload(null);
       setPreviewError('');
       setFullError('');
@@ -406,8 +423,9 @@ export default function MasteringStudio({
       appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
       setFile(prewarmedMaster.file);
       setHighlightOffset(prewarmedMaster.highlightOffset ?? null);
+      setGenre('auto');
       setLastDownload(null);
-      runPreview(prewarmedMaster.file, style, intensity, prewarmedMaster.highlightOffset ?? null);
+      runPreview(prewarmedMaster.file, style, intensity, prewarmedMaster.highlightOffset ?? null, 'auto');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prewarmedMaster]);
@@ -448,7 +466,7 @@ export default function MasteringStudio({
       alert(isEn ? 'Please select an audio track (.mp3, .wav) first!' : '마스터링할 음원(.mp3, .wav) 파일을 먼저 선택해 주세요!');
       return;
     }
-    runPreview(file, style, intensity, highlightOffset);
+    runPreview(file, style, intensity, highlightOffset, genre);
   };
 
   const handleSelectStyle = (nextStyle) => {
@@ -460,7 +478,7 @@ export default function MasteringStudio({
     setStyle(nextStyle);
     setLastDownload(null);
     if (file instanceof File && previewData) {
-      runPreview(file, nextStyle, intensity, highlightOffset);
+      runPreview(file, nextStyle, intensity, highlightOffset, genre);
     }
   };
 
@@ -473,7 +491,20 @@ export default function MasteringStudio({
     setIntensity(nextInten);
     setLastDownload(null);
     if (file instanceof File && previewData) {
-      runPreview(file, style, nextInten, highlightOffset);
+      runPreview(file, style, nextInten, highlightOffset, genre);
+    }
+  };
+
+  const handleSelectGenre = (nextGenre) => {
+    if (nextGenre === genre) return;
+    manualOverrideRef.current = true;
+    if (prewarmedMaster?.fileKey) {
+      appliedPrewarmKeyRef.current = prewarmedMaster.fileKey;
+    }
+    setGenre(nextGenre);
+    setLastDownload(null);
+    if (file instanceof File && previewData) {
+      runPreview(file, style, intensity, highlightOffset, nextGenre);
     }
   };
 
@@ -591,6 +622,7 @@ export default function MasteringStudio({
       fd.append('file', file);
       fd.append('style', style);
       fd.append('intensity', intensity);
+      fd.append('genre', genre);
       fd.append('output_format', outputFormat);
 
       const res = await fetch(`${API_BASE_URL}/api/master-full`, {
@@ -659,6 +691,8 @@ export default function MasteringStudio({
 
   const activeStyleObj = STYLE_OPTIONS.find((s) => s.id === style) || STYLE_OPTIONS[0];
   const activeIntenObj = INTENSITY_OPTIONS.find((i) => i.id === intensity) || INTENSITY_OPTIONS[1];
+  const activeGenreObj = GENRE_OPTIONS.find((g) => g.id === genre) || GENRE_OPTIONS[0];
+  const recommendedStyleId = activeGenreObj.recStyle || 'balanced';
 
   return (
     <div className="app-stage-container" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -732,7 +766,28 @@ export default function MasteringStudio({
         </div>
       )}
 
-      {/* 3x3 초간단 컨트롤 (장르 의존 0%) */}
+      {/* 컴팩트 장르 선택 (선택 사항 · 기본 자동) */}
+      <div className="master-genre-bar">
+        <span className="master-genre-label">{isEn ? 'Genre' : '장르'}</span>
+        <div className="master-genre-pills" role="group" aria-label={isEn ? 'Genre preset' : '장르 선택'}>
+          {GENRE_OPTIONS.map((gOpt) => {
+            const active = genre === gOpt.id;
+            return (
+              <button
+                key={gOpt.id}
+                type="button"
+                className={`master-genre-pill ${active ? 'active' : ''}`}
+                onClick={() => handleSelectGenre(gOpt.id)}
+                disabled={previewLoading || fullLoading}
+              >
+                {isEn ? gOpt.en : gOpt.ko}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 3x3 사운드 톤 & 음압 컨트롤 */}
       <div className="glass-panel master-controls-card">
         <div className="master-section-head">
           <span>{isEn ? 'Sound Tone' : '사운드 톤'}</span>
@@ -750,8 +805,8 @@ export default function MasteringStudio({
               >
                 <div className="master-style-top">
                   <span>{isEn ? opt.en : opt.ko}</span>
-                  {opt.id === 'balanced' && (
-                    <span className="master-rec-tag">{isEn ? 'AUTO' : '추천'}</span>
+                  {opt.id === recommendedStyleId && (
+                    <span className="master-rec-tag">{isEn ? 'REC' : '추천'}</span>
                   )}
                 </div>
                 <div className="master-style-desc">{isEn ? opt.descEn : opt.descKo}</div>
@@ -975,7 +1030,7 @@ export default function MasteringStudio({
                   onClick={() => setOutputFormat('wav')}
                   disabled={fullLoading}
                 >
-                  {isEn ? `WAV Lossless · 🐚 ${MASTER_WAV_SHELL_COST}` : `WAV 무손실 · 🐚 ${MASTER_WAV_SHELL_COST}`}
+                  {isEn ? `WAV 24-bit · 🐚 ${MASTER_WAV_SHELL_COST}` : `WAV 24-bit · 🐚 ${MASTER_WAV_SHELL_COST}`}
                 </button>
               </div>
             </div>
@@ -1063,8 +1118,8 @@ export default function MasteringStudio({
                         : '⏳ 정밀 마스터링을 위해 약 20~60초 정도 소요돼요'}
                     </strong>
                     {isEn
-                      ? `Unlike the 30s preview, KKIRI processes every sample across the full track with True-Peak safe limiting and ${outputFormat === 'wav' ? 'lossless WAV' : '320kbps MP3'} encoding. It hasn't frozen—please keep this screen open!`
-                      : `30초 미리듣기와 달리 곡 전체를 정밀 연산하고 ${outputFormat === 'wav' ? '무손실 WAV' : '320kbps MP3'}로 인코딩하느라 시간이 걸립니다. 멈춘 것이 아니니 창을 닫지 말고 잠시만 기다려 주세요!`}
+                      ? `Unlike the 30s preview, KKIRI processes every sample across the full track with True-Peak safe limiting and ${outputFormat === 'wav' ? 'lossless 24-bit WAV' : '320kbps MP3'} encoding. It hasn't frozen—please keep this screen open!`
+                      : `30초 미리듣기와 달리 곡 전체를 정밀 연산하고 ${outputFormat === 'wav' ? '무손실 24-bit WAV' : '320kbps MP3'}로 인코딩하느라 시간이 걸립니다. 멈춘 것이 아니니 창을 닫지 말고 잠시만 기다려 주세요!`}
                   </div>
                 </div>
               );
@@ -1137,8 +1192,8 @@ export default function MasteringStudio({
         title={isEn ? 'Create Full-Track Master?' : '이 설정으로 풀버전 마스터를 만들까요?'}
         message={
           isEn
-            ? `Style: ${activeStyleObj.en} · Intensity: ${activeIntenObj.en} (${activeIntenObj.lufs}) · Format: ${outputFormat.toUpperCase()}\n(${activeMasterCost} Shells are deducted only after the file finishes cleanly.)`
-            : `설정: ${activeStyleObj.ko} · 강도: ${activeIntenObj.ko} (${activeIntenObj.lufs}) · 포맷: ${outputFormat.toUpperCase()}\n(완성 파일이 정상 생성된 후에만 조개 ${activeMasterCost}개가 차감됩니다.)`
+            ? `Style: ${activeStyleObj.en}${genre !== 'auto' ? ` (${activeGenreObj.en})` : ''} · Intensity: ${activeIntenObj.en} (${activeIntenObj.lufs}) · Format: ${outputFormat === 'wav' ? 'WAV 24-bit' : 'MP3 320k'}\n(${activeMasterCost} Shells are deducted only after the file finishes cleanly.)`
+            : `설정: ${activeStyleObj.ko}${genre !== 'auto' ? ` (${activeGenreObj.ko})` : ''} · 강도: ${activeIntenObj.ko} (${activeIntenObj.lufs}) · 포맷: ${outputFormat === 'wav' ? 'WAV 24-bit' : 'MP3 320k'}\n(완성 파일이 정상 생성된 후에만 조개 ${activeMasterCost}개가 차감됩니다.)`
         }
         confirmLabel={isEn ? `Create Master (🐚 ${activeMasterCost})` : `마스터 파일 만들기 (🐚 ${activeMasterCost}개)`}
       />
