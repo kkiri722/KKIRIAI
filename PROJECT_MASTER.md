@@ -1,11 +1,11 @@
 # KKIRI AI Sound Producer — 마스터 아키텍처 & 코드베이스 통합 문서
 
-> **최종 통합 기준일:** 2026-12-03 (`v1.4` — 5대 스튜디오 · AI 마스터링 · Deep Coach · Play Billing)  
-> **목적:** 기존에 흩어져 있던 기획서·진화 회고록·코드 의존성 맵·라임체커 정리 문서 6종을 하나로 통합한 **단일 공식 기준 문서**입니다.
+> **최종 통합 기준일:** 2026-12-06 (`v1.5.0 vc7` — 5대 스튜디오 · AI 마스터링 · Deep Coach · Play Billing · 24h 모니터링 · 프로덕션 심사 제출)  
+> **목적:** 기존에 흩어져 있던 기획서·진화 회고록·코드 의존성 맵·라임체커 정리 문서 6종 및 `v1.4 → v1.5` 상용화/트러블슈팅 이력을 하나로 통합한 **단일 공식 기준 문서**입니다.
 
 ---
 
-## 1. 서비스 개요 및 현재 아키텍처 (`v1.4`)
+## 1. 서비스 개요 및 현재 아키텍처 (`v1.5`)
 
 **KKIRI AI Sound Producer**는 73,975곡 차트 빅데이터 ML(`CatBoostRegressor`)과 48kHz 오디오 딥러닝(`LAION-CLAP`), 방송·스트리밍 표준 CPU 음향 계측(`pro_dsp`), 실시간 AI 마스터링(`mastering_engine`), 1:1 청음 코칭(`deep_coach`), 한·영 음운 라임 엔진(`rhyme_engine`), 15,824곡 차트 커버 빅데이터를 결합한 **올인원 모바일 사운드 프로듀싱 & A&R 스튜디오**입니다.
 
@@ -13,24 +13,27 @@
 [Client / Mobile App]
   React 19 + Vite 8 (sourcemap: false) + WaveSurfer.js v8 + Offscreen HTML5 Canvas
   ├─ Web / PWA : Netlify (https://kkiri-ai.netlify.app)
-  └─ Android TWA : com.kkiriai.app (Digital Goods API + Play Billing v1.4.0)
+  └─ Android TWA : com.kkiriai.app (Digital Goods API + Play Billing v1.5.0 / vc7)
           │
-          ▼  HTTPS REST API (ALLOWED_ORIGINS CORS 제한)
+          ▼  HTTPS REST API (ALLOWED_ORIGINS CORS 제한 · 2-Lane Concurrency Shield)
 [AI Backend Server — Hugging Face Spaces / Docker (Port 7860)]
-  FastAPI + Uvicorn
-  ├─ POST /api/predict              : 45s RMS Highlight DSP + CatBoost(55%) + Studio Engine B v2(45%)
-  ├─ POST /api/deep-coach           : 36s Highlight MP3 + Gemini Flash 6-DAW 노브 처방 (🐚 3)
-  ├─ POST /api/master/preview|full  : AI 마스터링 30s 실시간 A/B & -1.0 dBTP 풀버전 MP3/WAV
-  ├─ POST /api/verify|consume-title : 다중 비교 타이틀곡 선정 서버 검증·차감 (🐚 5)
-  ├─ POST /api/generate-cover       : 15,824곡 TF-IDF 컬러 + Gemini 3종 커버 (🐚 10)
+  FastAPI + Uvicorn (runtime.py + routers/billing|studio|cover.py + sound_doctor.py)
+  ├─ GET/HEAD /                     : 24시간 UptimeRobot Keep-Alive & 헬스체크 (200 OK)
+  ├─ POST /api/predict              : [Fast Lane] 45s RMS Highlight DSP + CatBoost + Studio Engine B v2
+  ├─ POST /api/deep-coach           : 36s Highlight MP3 + Gemini Flash 쉬운 말 & 6-DAW 노브 처방 (🐚 3)
+  ├─ POST /api/master-preview|full  : [Fast/Heavy Lane] 30s 고속 A/B & -1.0 dBTP MP3(🐚 3)/WAV(🐚 5)
+  ├─ POST /api/verify|consume-title-shells : 다중 비교 타이틀곡 선정 서버 검증·차감 (🐚 5)
+  ├─ POST /api/generate-cover       : 15,824곡 TF-IDF 컬러 + Gemini Art Director 3종 커버 (🐚 10)
   ├─ POST /api/analyze-rhyme        : 16마디 한·영 G2P + 32D 임베딩 + CatBoost 라임 맵
+  ├─ POST /api/analysis-reward      : 가입 웰컴(4) + 첫 1곡 분석 런칭(+6) + 일일 분석(+1) 리워드
   ├─ GET  /api/chart-trends         : 월간 KR/Global YouTube Music 차트 & DNA 타겟
   ├─ GET  /api/cover-trends-stats   : 21개국 9개 장르 커버 시그니처 컬러 통계
-  └─ /api/billing/*                 : Google Play 영수증 검증·소비·내역·환불 동기화
+  └─ /api/billing/*                 : Google Play 영수증 검증·소비·내역·부정 환불 동기화
           │
           ▼
 [Auth / Ledger / Static & Monthly-Delta DB]
-  ├─ Supabase : Auth (Email / Google GSI Nonce), user_wallets, attendance_logs, analysis_history, shell_purchases
+  ├─ Supabase : Auth (Email / Google GSI Nonce), user_wallets, attendance_logs,
+  │             analysis_history, shell_purchases, shell_usage_logs, launch_bonus_claims
   └─ Static/Monthly DB : musicdata.csv (73,975곡), cover_trends.csv (15,824곡),
      best_catboost_regressor.cbm, dual_score_benchmarks.json, monthly_chart_benchmark.json,
      doctor_qa_kb.json (44.8KB), rhyme_models/ (4종 약 2.5MB)
@@ -39,10 +42,10 @@
 ### 5대 스튜디오 탭 (`frontend/src/App.jsx`)
 | 탭 | 컴포넌트 | 핵심 기능 |
 | :---: | :--- | :--- |
-| **1. 1곡 분석** | `SingleAnalyzer.jsx` | Studio Pro Metering (`LUFS`, `LRA`, `4× True Peak dBTP`, `M/S 위상`, `보컬 포켓`), 무료 `AI 사운드 닥터`(21모듈), 유료 `Deep Coach`(초 단위 청음 + 6종 DAW 즉시 전환), 20곡 성장 트래킹(`historyGrowth.js`), Canvas+QR 리포트 PNG 저장 |
-| **2. 마스터링** | `MasteringStudio.jsx` | 톤(밸런스·펀치·선명) × 음압(부드럽게·표준·강하게) 조합, 30초 고속 탐색·클립 캐싱 실시간 A/B 비교, `-1.0 dBTP` 트루 피크 리미팅, 풀버전 MP3/WAV 다운로드 |
-| **3. 타이틀** | `TitleSelector.jsx` | 최대 10곡 순차 분석 큐(OOM 방지), 4대 전략(종합·숏폼 바이럴·글로벌·사운드 완성도) 실시간 랭킹 전환, 6대 선정 근거 및 트랙 역할 배정 |
-| **4. 커버** | `AlbumCoverStudio.jsx` | KR 국내 K-차트 vs GLOBAL 21개국 4단계 커버 제작, 3종 동시 생성, Canvas 기반 유통사용 `3000×3000` & 숏폼 `1080×1920 (9:16)` PNG 저장 |
+| **1. 1곡 분석** | `SingleAnalyzer.jsx` | Studio Pro Metering (`LUFS`, `LRA`, `4× True Peak dBTP`, `M/S 위상`, `보컬 포켓`), 무료 `AI 사운드 닥터`(21모듈), 유료 `Deep Coach`(🐚 3 · 쉬운 말 처방 + 6종 DAW 즉시 전환), 20곡 성장 트래킹(`historyGrowth.js`), 동적 Canvas+QR 리포트 PNG 저장 |
+| **2. 마스터링** | `MasteringStudio.jsx` | 톤(밸런스·펀치·선명) × 음압(부드럽게·표준·강하게) 조합, 분석 직후 자동 30초 프리워밍 + 12곡/15분 캐싱 실시간 A/B 비교, `-1.0 dBTP` 풀버전 MP3(🐚 3)/WAV(🐚 5) 다운로드 |
+| **3. 타이틀** | `TitleSelector.jsx` | 최대 10곡 순차 분석 큐(OOM 방지), 4대 전략(종합·숏폼 바이럴·글로벌·사운드 완성도) 실시간 랭킹 전환, 6대 선정 근거 및 트랙 역할 배정(🐚 5) |
+| **4. 커버** | `AlbumCoverStudio.jsx` | KR 국내 K-차트 vs GLOBAL 21개국 4단계 커버 제작, Stage-1 Gemini 아트 디렉터 3종 동시 생성(🐚 10), 실시간 Result Finishing Studio(3000px 타이포그래피·256×256 타일 필름 그레인·`Parental Advisory`) & `3000×3000` / `1080×1920 (9:16)` PNG 저장 |
 | **5. 라임** | `RhymeChecker.jsx` | 최대 16마디 한·영 교차 모음 운율 맵, `?` 빈칸 라임 단어 추천, 조사 보존 스마트 치환·인라인 편집, 1탭 복사 & 지우기 |
 | *(마이페이지)* | `TrendAnalyzer.jsx` | 마이페이지 `KKIRI TREND LAB` 서브뷰 — 장르별 최신 차트 설계도, TOP 5 사운드 해부, BPM 맞춤 DAW(ms) 계산기 |
 
@@ -69,6 +72,16 @@
 
 ### 2-3. AI 앨범 커버 스튜디오 (`build_cover_trends.py`, `cover_trends.csv`)
 * **15,824곡 (21개국 9개 장르)** 차트 커버 양자화 DB에서 TF-IDF Lift($(\frac{p_g}{p_{\text{all}}})^{0.65} \times p_g^{0.35}$)로 장르별 시그니처 컬러 3종을 추출하고, 매월 `refresh_cover_trends_delta()`로 최신 차트 자켓을 증분 갱신.
+* **`v1.5` 4단 품질 고도화 (`routers/cover.py`, `AlbumCoverStudio.jsx`):** Stage-1 Gemini Flash 아트 디렉터(한글 입력 보존 + 전 시안 스타일 반영 + No-Text 가드) · `aspectRatio: "1:1"` 400 재시도 폴백 · JPEG `quality=94, subsampling=0` + 실시간 `Result Finishing Studio`(Playfair Display / Noto Serif KR 타이포그래피, `256×256` 타일 필름 그레인, `Parental Advisory`, `3000×3000` & `9:16` PNG 동기화).
+
+### 2-4. `v1.4 → v1.5.0` 상용화 고도화 및 실전 트러블슈팅 (`2026-12-03 ~ 2026-12-06`)
+1. **백엔드 모듈화 & 2-라인 오디오 동시성 보호막 (`runtime.py`, `sound_doctor.py`, `routers/`, `e703341`, `f9a0547`):** 거대 단일 `main.py`를 역할별 모듈·라우터로 분리하고, 무료 CPU 서버(`2 vCPU / 16GB RAM`) 다중 접속 OOM을 막기 위해 `fast`(동시 3건/대기 35s) · `heavy`(동시 2건/대기 45s) 세마포어 + 초과 시 HTTP `503` 안전 방어를 적용.
+2. **AI 마스터링 고속화 & 캐시 프리뷰 `500` 장애 복구 (`514c86c`, `2fdb4f8`, `c66a2f6`):** 30초 고속 탐색 디코딩·12곡/15분 클립 캐싱·단일 패스 `4×` 리미터·중복 HPSS 제거로 응답 속도를 대폭 단축하고 분석 직후 순차 프리워밍을 연동. 캐시된 마스터 프리뷰(`render_master_preview_from_cache`) 경로의 `NameError` **500 에러**를 즉시 수정하고 회귀 테스트를 추가.
+3. **Deep Coach 쉬운 말 처방 & `4+6` 런칭 보너스 SQL/어뷰징 패치 (`cb2a674`, `b5ea52e`, `4a4b711`):** 전문 DSP 용어를 직관적 한국어 처방으로 순화하고 동적 리포트 카드에 연동. Supabase `sync_studio_wallet` / `reward_daily_analysis_shell`의 KST 날짜(`attend_date = v_today`) `DATE` 타입 캐스팅 오류를 교정(`b5ea52e`)하고, `launch_bonus_claims`(기기 영구 1회 · IP 24h 2회) 어뷰징 차단 및 첫 가입 환영 모달 적용.
+4. **Google Play `v1.5.0 (vc7)` 정식 프로덕션 빌드 · 약관 동기화 · 24h 모니터링 `HEAD 405` 해결 (`91bb017`, `28dd4f7`, `20906c4`):**
+   - `twa_build/build_aab.js` 하드코딩 경로 수정 후 서명 `.aab`(`4,269,037 bytes`) 빌드, 데이터 보안·로그인 세부정보(`testgoogle@naver.com`)·177개국 프로덕션 심사 제출(`2026-12-05`).
+   - `WhatsNewModal` `GRAND OPEN · v1.5` 3카드·스튜디오 정보란 개편(`91bb017`), `terms.html` 웰컴 `4+6=10개` 문구 동기화(`20906c4`), `supabase_billing_schema.sql` 멱등성 재적용 완료.
+   - **UptimeRobot 감시 함정 적발 및 패치 (`28dd4f7`):** 기존 `huggingface.co/spaces/...` 허브 페이지 모니터링으로 실제 백엔드 컨테이너 상태를 감지하지 못하던 문제와 `.hf.space/` 전환 시 FastAPI `@app.get("/")`의 `HEAD 405` 거부 문제를 검증(`GET 200 / HEAD 405`)으로 규명하고 `@app.head("/", include_in_schema=False)` 추가 후 라이브 `GET/HEAD 200 OK` 확인 완료.
 
 ---
 
@@ -77,14 +90,19 @@
 ### 3-1. Backend (`backend/`)
 | 파일 | 핵심 역할 |
 | :--- | :--- |
-| `main.py` | FastAPI 메인 서버, CORS(`ALLOWED_ORIGINS`), 분석·코칭·마스터링·커버·라임·결제 엔드포인트, 월간 차트/커버 자동 갱신 워커 |
+| `main.py` | FastAPI 메인 서버, CORS(`ALLOWED_ORIGINS`), `GET/HEAD /` 헬스체크, `/api/predict`, `/api/chart-trends`, Startup JIT/CLAP 예열 |
+| `runtime.py` | 공용 설정, 조개 비용/제한 상수, 2-라인 동시성 세마포어(`fast`/`heavy`), IP/디바이스 해시, `SupabaseShellGuard` 인스턴스 |
+| `sound_doctor.py` | 1위 레퍼런스 1:1 델타 비교 및 21모듈 동적 AI Sound Doctor 진단/처방 생성 |
+| `routers/studio.py` | `/api/deep-coach`, `/api/master-preview`, `/api/master-full`, `/api/analyze-rhyme`, `/api/analysis-reward` 엔드포인트 |
+| `routers/cover.py` | `/api/cover-trends-stats`, `/api/generate-cover` — 15,824곡 TF-IDF 컬러 + Stage-1 Gemini Art Director & `aspectRatio` 400 폴백 |
+| `routers/billing.py` | `/api/billing/*` — Google Play 카탈로그, 영수증 검증/적립, 타이틀 🐚 차감, 구매 내역, 무효 결제 동기화 |
 | `pro_dsp.py` | CPU 스튜디오 물리 계측(`LUFS`, `LRA`, `4× dBTP`, `M/S`, `120Hz` 모노, 보컬 포켓) |
 | `deep_coach.py` | `ffmpeg` 자동 탐색, 36초 하이라이트 인코딩, Gemini 청음 JSON + 6종 DAW 처방, Supabase JWT/RPC 차감 |
-| `mastering_engine.py` | AI 마스터링 DSP (30초 프리뷰 고속 탐색/캐시 & 풀버전 `-1.0 dBTP` 리미팅) |
+| `mastering_engine.py` | AI 마스터링 DSP (30초 고속 탐색 + 12곡/15분 LRU 클립 캐시 & 풀버전 단일 패스 `4×` `-1.0 dBTP` 리미팅) |
 | `rhyme_engine.py` | 한·영 통합 G2P, 16마디 라임 그룹 맵, `?` 단어 추천, 1줄 `subtle_hint` |
 | `billing.py` | Google Play SKU 카탈로그(`kkiri_shells_10/30/100/300`), `androidpublisher v3` 영수증 검증·소비·환불 동기화, `service_role` RPC 적립 |
 | `build_cover_trends.py` / `update_monthly_chart_db.py` | 월간 차트(`monthly_chart_benchmark.json`) 및 차트 커버(`cover_trends.csv`) 증분 갱신 |
-| `test_billing.py` | Google Play 인앱결제 검증·멱등성·환불 차단 단위 테스트 |
+| `test_billing.py` / `test_cover.py` | Google Play 인앱결제·동시성·캐시 프리뷰 & 앨범 커버 아트 디렉터 단위 테스트 (18/18 통과) |
 | `dev_cover_server.py` / `dev_rhyme_server.py` | 로컬 경량 단독 테스트 서버 (`7861`, `7862`) |
 
 ### 3-2. Frontend (`frontend/src/` & `frontend/public/`)
@@ -104,6 +122,7 @@
 ## 4. 배포 · DB · 브랜치 운영 규칙
 
 * **프론트엔드 (Netlify):** `kkiri-ai.netlify.app` (`netlify.toml`, `build.sourcemap: false`)
-* **백엔드 (Hugging Face Spaces):** `KKIRI722/kkiri722-hit-backend` — `.github/workflows/sync-hf.yml`이 **`main` 브랜치의 `backend/**` 변경 푸시 시에만** `HfApi.upload_folder`로 자동 동기화 (`backend/.env` 제외).
-* **브랜치 격리 원칙:** `main`(안정 프로덕션) ↔ `dev`(인앱결제 통합 개발)를 엄격히 분리하며, `dev → main` 병합 직전에만 Supabase SQL Editor에서 **`supabase_billing_schema.sql`**을 1회 실행하고 HF Spaces Secrets(`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, `SUPABASE_SERVICE_ROLE_KEY`, `BILLING_ADMIN_SECRET`)를 확인합니다.
+* **백엔드 (Hugging Face Spaces):** `KKIRI722/kkiri722-hit-backend` (`https://kkiri722-kkiri722-hit-backend.hf.space`) — `.github/workflows/sync-hf.yml`이 **`main` 브랜치의 `backend/**` 변경 푸시 시에만** `HfApi.upload_folder`로 자동 동기화 (`backend/.env` 제외).
+* **24시간 Keep-Alive 모니터링 (UptimeRobot):** `https://kkiri722-kkiri722-hit-backend.hf.space/`(`GET`/`HEAD` `200 OK`) 및 `https://kkiri-ai.netlify.app/` 5분 주기 감시 및 이메일 알림 연동.
+* **브랜치 운영 원칙 (`main` 고정):** 정식 출시(`v1.5.0`) 이후 주 작업 브랜치를 **`main`으로 고정**하고 `dev`도 동일 커밋으로 동기화 유지합니다. DB 스키마(`supabase_billing_schema.sql`)는 멱등(`IF NOT EXISTS` / `CREATE OR REPLACE`)으로 작성되어 재실행이 안전하며, HF Spaces Secrets(`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, `SUPABASE_SERVICE_ROLE_KEY`, `BILLING_ADMIN_SECRET`, `GEMINI_API_KEY`)를 관리합니다.
 * **로컬 보안 파일 관리:** `signing.keystore`, `signing-key-info.txt`, `KKIRI AI - Google Play package/kkiri-billing-*.json`, `backend/.env`는 `.gitignore` 및 `.dockerignore`로 Git/Docker 업로드를 전면 차단합니다.
