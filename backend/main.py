@@ -737,6 +737,7 @@ def recommend_vocal_match(features: dict, genre: str, is_instrumental: bool = Fa
 
 
 @app.get("/")
+@app.head("/", include_in_schema=False)
 def health_check():
     return {"status": "ok", "service": "KKIRI AI Sound Producer Dual-Brain v4.3 (Dynamic Sound Doctor)"}
 
