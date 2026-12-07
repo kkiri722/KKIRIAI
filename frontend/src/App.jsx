@@ -199,6 +199,10 @@ export default function App() {
   const [openFaqId, setOpenFaqId] = useState('q1');
   const [copyNotice, setCopyNotice] = useState('');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
+  const [deleteAccountChecked, setDeleteAccountChecked] = useState(false);
+  const [deleteAccountLoading, setDeleteAccountLoading] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState('');
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [welcomeModal, setWelcomeModal] = useState(null);
   const [pendingTrackAction, setPendingTrackAction] = useState(null);
@@ -588,18 +592,27 @@ export default function App() {
 
   const openMyPage = () => {
     setConfirmClearAll(false);
+    setDeleteAccountOpen(false);
+    setDeleteAccountChecked(false);
+    setDeleteAccountError('');
     setMyPageView('home');
     setMyPageOpen(true);
   };
 
   const openMyPageTracks = () => {
     setConfirmClearAll(false);
+    setDeleteAccountOpen(false);
+    setDeleteAccountChecked(false);
+    setDeleteAccountError('');
     setMyPageView('tracks');
     setMyPageOpen(true);
   };
 
   const closeMyPage = () => {
     setConfirmClearAll(false);
+    setDeleteAccountOpen(false);
+    setDeleteAccountChecked(false);
+    setDeleteAccountError('');
     setMyPageOpen(false);
     setMyPageView('home');
   };
@@ -854,6 +867,74 @@ export default function App() {
     setWallet(null);
     setWelcomeModal(null);
     setShellToast('');
+    setDeleteAccountOpen(false);
+    setDeleteAccountChecked(false);
+    setDeleteAccountError('');
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!supabase || !user || !deleteAccountChecked || deleteAccountLoading) return;
+    setDeleteAccountLoading(true);
+    setDeleteAccountError('');
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token || '';
+      if (!token) {
+        setDeleteAccountError(
+          isEn
+            ? 'Your login session has expired. Please sign in again and retry.'
+            : '로그인 세션이 만료되었습니다. 다시 로그인한 뒤 시도해 주세요.'
+        );
+        return;
+      }
+
+      const res = await fetch(`${API_BASE_URL}/api/auth/delete-account`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ lang }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDeleteAccountError(
+          data?.detail ||
+            (isEn
+              ? 'Failed to delete account. Please try again shortly.'
+              : '회원 탈퇴 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.')
+        );
+        return;
+      }
+
+      try {
+        localStorage.removeItem(HISTORY_STORAGE_KEY);
+        localStorage.removeItem('anr_last_active_result');
+        localStorage.removeItem(`kkiri_welcome_seen_${user.id}`);
+      } catch { /* ignore */ }
+      historyRef.current = [];
+      setHistory([]);
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      syncedUserIdRef.current = null;
+      setUser(null);
+      setWallet(null);
+      setWelcomeModal(null);
+      closeMyPage();
+      setShellToast(
+        isEn
+          ? 'Your account and data have been permanently deleted.'
+          : '회원 탈퇴 및 계정 데이터 삭제가 완료되었습니다.'
+      );
+      setTimeout(() => setShellToast(''), 5000);
+    } catch {
+      setDeleteAccountError(
+        isEn
+          ? 'Network error while deleting account. Please check your connection.'
+          : '네트워크 오류로 탈퇴 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+      );
+    } finally {
+      setDeleteAccountLoading(false);
+    }
   };
 
   const userDisplayName =
@@ -1600,12 +1681,81 @@ export default function App() {
                   )}
                 </div>
 
+                {user && deleteAccountOpen && (
+                  <div className="mypage-delete-confirm-box" role="region" aria-label={isEn ? 'Delete account confirmation' : '회원 탈퇴 확인'}>
+                    <div className="mypage-delete-confirm-title">
+                      {isEn ? 'Delete your account permanently?' : '정말 회원 탈퇴하시겠어요?'}
+                    </div>
+                    <div className="mypage-delete-confirm-desc">
+                      {isEn
+                        ? `Your profile, check-ins, saved reports (${history.length}), and remaining ${wallet?.tokens ?? 0} Shells will be permanently deleted right away. Paid purchase records are kept anonymized for 5 years per law.`
+                        : `프로필·출석 기록·저장된 분석 곡(${history.length}곡)과 잔여 조개(${wallet?.tokens ?? 0}개)가 즉시 영구 삭제되며 복구할 수 없습니다. 유료 결제 기록만 전자상거래법에 따라 익명화 분리 후 5년 보관됩니다.`}
+                    </div>
+                    <label className="mypage-delete-check-label">
+                      <input
+                        type="checkbox"
+                        checked={deleteAccountChecked}
+                        disabled={deleteAccountLoading}
+                        onChange={(e) => setDeleteAccountChecked(e.target.checked)}
+                      />
+                      <span>
+                        {isEn
+                          ? 'I understand that remaining Shells and account data cannot be recovered.'
+                          : '잔여 조개 소멸 및 계정 데이터 영구 삭제(복구 불가)에 동의합니다.'}
+                      </span>
+                    </label>
+                    {deleteAccountError && (
+                      <div className="mypage-delete-err">{deleteAccountError}</div>
+                    )}
+                    <div className="mypage-delete-actions">
+                      <button
+                        type="button"
+                        className="mypage-track-btn"
+                        disabled={deleteAccountLoading}
+                        onClick={() => {
+                          setDeleteAccountOpen(false);
+                          setDeleteAccountChecked(false);
+                          setDeleteAccountError('');
+                        }}
+                      >
+                        {isEn ? 'Cancel' : '취소'}
+                      </button>
+                      <button
+                        type="button"
+                        className="mypage-delete-submit-btn"
+                        disabled={!deleteAccountChecked || deleteAccountLoading}
+                        onClick={handleDeleteAccount}
+                      >
+                        {deleteAccountLoading
+                          ? (isEn ? 'Deleting...' : '삭제 중...')
+                          : (isEn ? 'Delete Permanently' : '영구 탈퇴하기')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div style={{ paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11px', color: '#71717a' }}>
                   <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Privacy Policy' : '개인정보처리방침'}</a>
                   <span>·</span>
                   <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Terms & Refunds' : '이용약관·환불규정'}</a>
                   <span>·</span>
                   <a href="/delete-account.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Account & Data Deletion' : '계정 및 데이터 삭제 안내'}</a>
+                  {user && (
+                    <>
+                      <span>·</span>
+                      <button
+                        type="button"
+                        className="mypage-delete-account-link"
+                        onClick={() => {
+                          setDeleteAccountError('');
+                          setDeleteAccountChecked(false);
+                          setDeleteAccountOpen((prev) => !prev);
+                        }}
+                      >
+                        {isEn ? 'Delete Account' : '회원 탈퇴'}
+                      </button>
+                    </>
+                  )}
                 </div>
               </>
             )}

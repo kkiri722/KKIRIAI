@@ -159,6 +159,82 @@ class SecurityTests(unittest.TestCase):
             )
             self.assertEqual(bad_resp.status_code, 403)
 
+    def test_delete_account_requires_valid_bearer_token(self):
+        resp = self.client.post("/api/auth/delete-account", json={"lang": "ko"})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_delete_account_cleans_personal_tables_and_deletes_auth_user(self):
+        uid = "11111111-2222-3333-4444-555555555555"
+        deleted_paths: list[str] = []
+
+        def fake_delete(sb_url: str, service_key: str, path: str, *, allow_not_found: bool = False) -> int:
+            deleted_paths.append(path)
+            return 204
+
+        with (
+            patch.object(
+                auth_router,
+                "verify_supabase_user",
+                return_value={"user_id": uid, "email": "delete.me@example.com"},
+            ),
+            patch.object(
+                auth_router,
+                "load_billing_config",
+                return_value={
+                    "supabase_url": "https://example.supabase.co",
+                    "supabase_service_role_key": "service-role-secret",
+                },
+            ),
+            patch.object(auth_router, "_supabase_service_delete", side_effect=fake_delete),
+        ):
+            resp = self.client.post(
+                "/api/auth/delete-account",
+                headers={"Authorization": "Bearer dummy.jwt.token"},
+                json={"lang": "ko"},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True, "status": "deleted"})
+        self.assertIn(f"/rest/v1/analysis_history?user_id=eq.{uid}", deleted_paths)
+        self.assertIn(f"/rest/v1/attendance_logs?user_id=eq.{uid}", deleted_paths)
+        self.assertIn(f"/rest/v1/user_wallets?user_id=eq.{uid}", deleted_paths)
+        self.assertTrue(any(p.startswith("/rest/v1/auth_login_lockouts?email_hash=eq.") for p in deleted_paths))
+        self.assertEqual(deleted_paths[-1], f"/auth/v1/admin/users/{uid}")
+        self.assertFalse(any("shell_purchases" in p or "launch_bonus_claims" in p for p in deleted_paths))
+
+    def test_delete_account_sanitizes_upstream_error(self):
+        uid = "11111111-2222-3333-4444-555555555555"
+
+        def fake_delete(sb_url: str, service_key: str, path: str, *, allow_not_found: bool = False) -> int:
+            if path.startswith("/auth/v1/admin/users/"):
+                raise RuntimeError("INTERNAL_SECRET_KEY_999")
+            return 204
+
+        with (
+            patch.object(
+                auth_router,
+                "verify_supabase_user",
+                return_value={"user_id": uid, "email": "fail@example.com"},
+            ),
+            patch.object(
+                auth_router,
+                "load_billing_config",
+                return_value={
+                    "supabase_url": "https://example.supabase.co",
+                    "supabase_service_role_key": "service-role-secret",
+                },
+            ),
+            patch.object(auth_router, "_supabase_service_delete", side_effect=fake_delete),
+        ):
+            resp = self.client.post(
+                "/api/auth/delete-account",
+                headers={"Authorization": "Bearer dummy.jwt.token"},
+                json={"lang": "ko"},
+            )
+
+        self.assertEqual(resp.status_code, 502)
+        self.assertNotIn("INTERNAL_SECRET_KEY_999", resp.text)
+
 
 if __name__ == "__main__":
     unittest.main()

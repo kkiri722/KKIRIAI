@@ -11,12 +11,12 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from billing import load_billing_config
-from runtime import get_client_ip, hash_claim_token
+from billing import load_billing_config, verify_supabase_user
+from runtime import check_billing_quota, extract_bearer_token, get_client_ip, hash_claim_token
 
 router = APIRouter(tags=["auth"])
 
@@ -27,6 +27,7 @@ STALE_ATTEMPT_WINDOW_SEC = 1800.0  # Reset non-locked fail counter after 30 min 
 IP_LOGIN_LIMIT_10MIN = int(os.environ.get("AUTH_LOGIN_LIMIT_PER_IP_10MIN", "20"))
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 _MEM_LOCK = threading.Lock()
 _MEM_LOCKOUTS: dict[str, dict[str, float | int]] = {}
@@ -36,6 +37,10 @@ _IP_LOGIN_LOG: dict[str, list[float]] = {}
 class EmailLoginRequest(BaseModel):
     email: str
     password: str
+    lang: str = "ko"
+
+
+class DeleteAccountRequest(BaseModel):
     lang: str = "ko"
 
 
@@ -419,5 +424,102 @@ async def login_with_lockout_endpoint(payload: EmailLoginRequest, request: Reque
     return JSONResponse(
         status_code=502,
         content={"detail": msg, "code": "AUTH_UPSTREAM_ERROR"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _supabase_service_delete(
+    sb_url: str,
+    service_key: str,
+    path: str,
+    *,
+    allow_not_found: bool = False,
+) -> int:
+    url = f"{sb_url.rstrip('/')}{path}"
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    req = urllib.request.Request(url, headers=headers, method="DELETE")
+    try:
+        with urllib.request.urlopen(req, timeout=12.0) as resp:
+            return int(resp.status)
+    except urllib.error.HTTPError as e:
+        if allow_not_found and int(e.code) == 404:
+            return 404
+        raise
+
+
+@router.post("/api/auth/delete-account")
+async def delete_account_endpoint(
+    request: Request,
+    payload: DeleteAccountRequest | None = None,
+    authorization: str | None = Header(default=None),
+):
+    is_en = ((payload.lang if payload else "ko") or "ko").strip().lower().startswith("en")
+    check_billing_quota(get_client_ip(request))
+    bearer = extract_bearer_token(authorization)
+    user_info = verify_supabase_user(bearer)
+
+    user_id = str(user_info.get("user_id") or "").strip()
+    if not _UUID_RE.match(user_id):
+        msg = "Invalid user identifier." if is_en else "유효하지 않은 사용자 식별자입니다."
+        return JSONResponse(status_code=400, content={"detail": msg}, headers={"Cache-Control": "no-store"})
+
+    cfg = load_billing_config()
+    sb_url = (cfg.get("supabase_url") or "").strip()
+    service_key = (cfg.get("supabase_service_role_key") or "").strip()
+    if not sb_url or not service_key:
+        msg = (
+            "Account deletion service is temporarily unavailable."
+            if is_en
+            else "계정 삭제 서버 설정이 아직 완료되지 않았습니다."
+        )
+        return JSONResponse(status_code=503, content={"detail": msg}, headers={"Cache-Control": "no-store"})
+
+    email_norm = str(user_info.get("email") or "").strip().lower()
+    email_hash = hash_claim_token(f"login:{email_norm}") if email_norm else ""
+
+    try:
+        # Delete personal profile/activity rows; keep shell_purchases, launch_bonus_claims,
+        # and shell_usage_logs untouched so ON DELETE SET NULL anonymizes them cleanly.
+        for path in (
+            f"/rest/v1/analysis_history?user_id=eq.{user_id}",
+            f"/rest/v1/attendance_logs?user_id=eq.{user_id}",
+            f"/rest/v1/user_wallets?user_id=eq.{user_id}",
+        ):
+            _supabase_service_delete(sb_url, service_key, path, allow_not_found=True)
+
+        if email_hash:
+            with _MEM_LOCK:
+                _MEM_LOCKOUTS.pop(email_hash, None)
+            try:
+                _supabase_service_delete(
+                    sb_url,
+                    service_key,
+                    f"/rest/v1/auth_login_lockouts?email_hash=eq.{email_hash}",
+                    allow_not_found=True,
+                )
+            except Exception:
+                pass
+
+        _supabase_service_delete(
+            sb_url,
+            service_key,
+            f"/auth/v1/admin/users/{user_id}",
+            allow_not_found=False,
+        )
+    except Exception as e:
+        print(f"[auth_delete_account] failed: {type(e).__name__}")
+        msg = (
+            "Failed to delete account due to a temporary server error. Please try again shortly or contact support."
+            if is_en
+            else "계정 삭제 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도하거나 고객센터로 문의해 주세요."
+        )
+        return JSONResponse(status_code=502, content={"detail": msg}, headers={"Cache-Control": "no-store"})
+
+    return JSONResponse(
+        status_code=200,
+        content={"ok": True, "status": "deleted"},
         headers={"Cache-Control": "no-store"},
     )

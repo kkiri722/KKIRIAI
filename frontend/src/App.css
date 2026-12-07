@@ -2950,6 +2950,79 @@ body {
   font-size: 11.5px;
   color: #fecaca;
 }
+.mypage-delete-account-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 11px;
+  color: #71717a;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.mypage-delete-account-link:hover {
+  color: #f87171;
+  text-decoration: underline;
+}
+.mypage-delete-confirm-box {
+  margin-top: 8px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: rgba(239, 68, 68, 0.09);
+  border: 1px solid rgba(248, 113, 113, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mypage-delete-confirm-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #fecaca;
+}
+.mypage-delete-confirm-desc {
+  font-size: 11px;
+  line-height: 1.5;
+  color: #fca5a5;
+}
+.mypage-delete-check-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #fde68a;
+  cursor: pointer;
+}
+.mypage-delete-check-label input {
+  margin-top: 2px;
+  accent-color: #ef4444;
+  flex-shrink: 0;
+}
+.mypage-delete-err {
+  font-size: 11px;
+  color: #fda4af;
+  font-weight: 700;
+}
+.mypage-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 2px;
+}
+.mypage-delete-submit-btn {
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  background: rgba(239, 68, 68, 0.85);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.mypage-delete-submit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
 .mypage-empty-tracks {
   padding: 26px 14px;
