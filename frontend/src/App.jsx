@@ -9,7 +9,7 @@ const WhatsNewModal = lazy(() => import('./components/WhatsNewModal'));
 const ShellShopModal = lazy(() => import('./components/ShellShopModal'));
 import { supabase } from './supabaseClient';
 import { getInitialLang, setStoredLang } from './utils/i18n';
-import { recoverUnconsumedPlayPurchases } from './utils/playBilling';
+import { isPlayBillingPlatform, recoverUnconsumedPlayPurchases } from './utils/playBilling';
 import {
   HISTORY_STORAGE_KEY,
   MAX_HISTORY_ITEMS,
@@ -327,6 +327,7 @@ export default function App() {
   };
   const [lang, setLang] = useState(() => getInitialLang());
   const isEn = lang === 'en';
+  const showBillingUi = isPlayBillingPlatform();
   const langRef = useRef(lang);
   const syncingRef = useRef(false);
   const syncedUserIdRef = useRef(null);
@@ -1094,10 +1095,12 @@ export default function App() {
                 type="button"
                 className="header-shell-pill"
                 onClick={() => openShellShop()}
-                title={isEn ? 'Top up Shells' : '조개 충전하기'}
+                title={showBillingUi ? (isEn ? 'Top up Shells' : '조개 충전하기') : (isEn ? 'My Shell Wallet' : '내 조개 지갑 안내')}
               >
                 <span className="header-shell-count">🐚 {wallet?.tokens ?? 0}</span>
-                <span className="header-shell-charge">{isEn ? '+ Top Up' : '+ 충전'}</span>
+                {showBillingUi && (
+                  <span className="header-shell-charge">{isEn ? '+ Top Up' : '+ 충전'}</span>
+                )}
               </button>
               <button
                 type="button"

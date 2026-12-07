@@ -1,4 +1,5 @@
 import React from 'react';
+import { isPlayBillingPlatform } from '../utils/playBilling';
 
 export default function ShellConfirmModal({
   isOpen,
@@ -15,6 +16,7 @@ export default function ShellConfirmModal({
 }) {
   if (!isOpen) return null;
   const isEn = lang === 'en';
+  const showBillingUi = isPlayBillingPlatform();
   const isShort = Number(currentBalance) < Number(cost);
   const remaining = Math.max(0, Number(currentBalance) - Number(cost));
 
@@ -151,7 +153,9 @@ export default function ShellConfirmModal({
             }}
           >
             {isShort && onOpenShop
-              ? (isEn ? '🐚 Get Shells' : '🐚 조개 충전하기')
+              ? (showBillingUi
+                  ? (isEn ? '🐚 Get Shells' : '🐚 조개 충전하기')
+                  : (isEn ? '🐚 How to Get Shells' : '🐚 조개 안내 보기'))
               : (confirmLabel || (isEn ? `Spend 🐚 ${cost}` : `🐚 ${cost}개 사용하기`))}
           </button>
         </div>

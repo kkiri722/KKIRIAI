@@ -51,6 +51,20 @@ export function isDigitalGoodsSupported() {
   return typeof window !== 'undefined' && typeof window.getDigitalGoodsService === 'function';
 }
 
+export function isPlayBillingPlatform() {
+  if (typeof window === 'undefined') return false;
+  if (isDigitalGoodsSupported()) return true;
+  try {
+    const ref = typeof document !== 'undefined' ? String(document.referrer || '') : '';
+    if (ref.startsWith('android-app://')) return true;
+    const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+    if (/Android/i.test(ua)) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 export async function getPlayBillingService() {
   if (!isDigitalGoodsSupported()) return null;
   try {
