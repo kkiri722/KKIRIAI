@@ -330,13 +330,13 @@ export default function ShellShopModal({
               </div>
               <div style={{ fontSize: '11px', color: '#a1a1aa' }}>
                 {showBillingUi
-                  ? (isEn ? 'Unlock Deep Coach, Full Masters & AI Covers' : '정밀 청음 코칭 · 풀버전 마스터링 · AI 커버')
+                  ? (isEn ? 'Deep Coach · Mastering · AI Covers' : '청음 코칭 · AI 마스터링 · 앨범 커버')
                   : (isEn ? 'Free Shell rewards & synced account wallet' : '무료 조개 적립 및 계정 지갑 안내')}
               </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
             <span
               style={{
                 padding: '5px 10px',
@@ -346,6 +346,8 @@ export default function ShellShopModal({
                 color: '#1ed760',
                 fontSize: '12px',
                 fontWeight: 900,
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
               }}
             >
               {user ? (isEn ? `🐚 ${shellTokens}` : `🐚 ${shellTokens}개`) : (isEn ? 'Guest' : '비로그인')}
@@ -578,12 +580,24 @@ export default function ShellShopModal({
                 lineHeight: 1.5,
               }}
             >
-              <div>
-                {isEn
-                  ? 'Usage: Deep Coach (3) · Master MP3 (3) / WAV (5) · Title (5) · Cover (10)'
-                  : '사용처: Deep Coach (3) · 마스터링 MP3 (3) / WAV (5) · 타이틀 (5) · 커버 (10)'}
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                <span style={{ color: '#a1a1aa', fontWeight: 700, flexShrink: 0 }}>
+                  {isEn ? 'Usage:' : '사용처:'}
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                  <div>
+                    {isEn
+                      ? 'Deep Coach (3) · Master MP3 (3) / WAV (5)'
+                      : 'Deep Coach (3) · 마스터링 MP3 (3) / WAV (5)'}
+                  </div>
+                  <div>
+                    {isEn
+                      ? 'Title Picker (5) · Album Cover (10)'
+                      : '타이틀 선정 (5) · 앨범 커버 3종 (10)'}
+                  </div>
+                </div>
               </div>
-              <div style={{ color: '#7dd3fc', marginTop: '2px', fontWeight: 700 }}>
+              <div style={{ color: '#7dd3fc', marginTop: '5px', fontWeight: 700 }}>
                 {isEn
                   ? 'Tip: Analyze 1 track daily and KKIRI gifts you +1 Shell!'
                   : '꿀팁: 매일 1곡 분석을 완료하면 끼리가 조개 +1개를 선물해 드려요!'}
