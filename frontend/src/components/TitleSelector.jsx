@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import { getFreshAccessToken } from '../supabaseClient';
 import { API_BASE_URL, GENRE_LIST, GENRE_LIST_EN, getKeyName } from './SingleAnalyzer';
 import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '../utils/predictCache';
 import ShellConfirmModal from './ShellConfirmModal';
@@ -732,8 +732,7 @@ export default function TitleSelector({
     const collected = [];
 
     try {
-      const { data: sessionData } = supabase ? await supabase.auth.getSession() : { data: null };
-      const accessToken = sessionData?.session?.access_token || '';
+      const accessToken = await getFreshAccessToken();
       if (!accessToken) {
         onOpenAuth?.();
         throw new Error(isEn ? 'Session expired. Please sign in again.' : '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');

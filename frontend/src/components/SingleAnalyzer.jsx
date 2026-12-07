@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import { supabase, getFreshAccessToken } from '../supabaseClient';
 import ShellConfirmModal from './ShellConfirmModal';
 import {
   makePredictCacheKey,
@@ -714,8 +714,7 @@ export default function SingleAnalyzer({
     try {
       let accessToken = '';
       if (supabase) {
-        const { data: sData } = await supabase.auth.getSession();
-        accessToken = sData?.session?.access_token || '';
+        accessToken = await getFreshAccessToken();
       }
       if (!accessToken) {
         if (onOpenAuth) onOpenAuth();
@@ -885,8 +884,7 @@ export default function SingleAnalyzer({
       await runWithStepperPacing(Promise.resolve(cached));
       if (supabase && user) {
         try {
-          const { data: sessData } = await supabase.auth.getSession();
-          const accessToken = sessData?.session?.access_token;
+          const accessToken = await getFreshAccessToken();
           if (accessToken) {
             const rewardHeaders = { Authorization: `Bearer ${accessToken}` };
             const devId = getOrCreateKkiriDeviceId();
@@ -923,8 +921,7 @@ export default function SingleAnalyzer({
     }
     if (supabase && user) {
       try {
-        const { data: sessData } = await supabase.auth.getSession();
-        const accessToken = sessData?.session?.access_token;
+        const accessToken = await getFreshAccessToken();
         if (accessToken) {
           headers.Authorization = `Bearer ${accessToken}`;
         }

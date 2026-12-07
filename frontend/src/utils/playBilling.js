@@ -179,17 +179,38 @@ function extractPurchaseToken(details) {
   return String(details.purchaseToken || details.purchase_token || '').trim();
 }
 
+async function consumePlayPurchase(service, purchaseToken) {
+  if (!service || !purchaseToken) return;
+  if (typeof service.consume === 'function') {
+    try {
+      await service.consume(purchaseToken);
+      return;
+    } catch {
+      /* fallback or already consumed server-side */
+    }
+  }
+  if (typeof service.acknowledge === 'function') {
+    try {
+      await service.acknowledge(purchaseToken, 'repeatable');
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 export async function purchaseShellPack({
   sku,
   apiBaseUrl,
-  accessToken,
+  accessToken = '',
+  getAccessToken = null,
   lang = 'ko',
   priceAmountMicros = null,
   currencyCode = null,
   termsVersion = null,
 }) {
   const isEn = lang === 'en';
-  if (!accessToken) {
+  const initialToken = accessToken || (getAccessToken ? await getAccessToken(false) : '');
+  if (!initialToken) {
     throw new Error(isEn ? 'Please sign in first.' : '먼저 로그인해 주세요.');
   }
   if (typeof window === 'undefined' || typeof window.PaymentRequest !== 'function') {
@@ -209,6 +230,83 @@ export async function purchaseShellPack({
     );
   }
 
+  const verifyTokenOnServer = async (targetPurchaseToken, fallbackBearer, includeConsent = false) => {
+    const verifyWithToken = async (bearer) =>
+      fetch(`${apiBaseUrl}/api/billing/google-play/verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify(
+          includeConsent
+            ? {
+                product_id: sku,
+                purchase_token: targetPurchaseToken,
+                price_amount_micros: priceAmountMicros,
+                currency_code: currencyCode,
+                terms_version: termsVersion,
+              }
+            : {
+                product_id: sku,
+                purchase_token: targetPurchaseToken,
+              }
+        ),
+      });
+
+    let activeToken = getAccessToken
+      ? (await getAccessToken(false)) || fallbackBearer
+      : fallbackBearer;
+    let resp = await verifyWithToken(activeToken);
+    if (resp.status === 401 && getAccessToken) {
+      const retryToken = await getAccessToken(true);
+      if (retryToken) {
+        activeToken = retryToken;
+        resp = await verifyWithToken(activeToken);
+      }
+    }
+    const data = await resp.json().catch(() => ({}));
+    return { resp, data };
+  };
+
+  // Clear any stuck unconsumed purchase for this SKU before opening Play checkout
+  if (typeof service.listPurchases === 'function') {
+    try {
+      const pendingList = (await service.listPurchases()) || [];
+      const stuckItem = Array.isArray(pendingList)
+        ? pendingList.find(
+            (item) =>
+              String(item?.itemId || '').trim() === sku &&
+              String(item?.purchaseToken || '').trim()
+          )
+        : null;
+      if (stuckItem) {
+        const pendingToken = String(stuckItem.purchaseToken).trim();
+        const { resp: pResp, data: pData } = await verifyTokenOnServer(
+          pendingToken,
+          initialToken,
+          false
+        );
+        if (pResp.ok && pData?.ok) {
+          await consumePlayPurchase(service, pendingToken);
+          if (!pData.already_credited && Number(pData.shells_added ?? 0) > 0) {
+            return {
+              ok: true,
+              canceled: false,
+              productId: pData.product_id || sku,
+              orderId: pData.order_id || '',
+              shellsAdded: Number(pData.shells_added ?? 0),
+              tokensRemaining: Number(pData.tokens_remaining ?? 0),
+              alreadyCredited: false,
+            };
+          }
+        }
+      }
+    } catch {
+      /* proceed to normal checkout */
+    }
+  }
+
   const request = new window.PaymentRequest(
     [{ supportedMethods: PLAY_BILLING_METHOD, data: { sku } }],
     {
@@ -226,8 +324,41 @@ export async function purchaseShellPack({
     if (err?.name === 'AbortError') {
       return { canceled: true };
     }
+    const errMsg = String(err?.message || '');
+    if (err?.name === 'SecurityError' || /gesture|activation/i.test(errMsg)) {
+      throw new Error(
+        isEn
+          ? 'Previous purchase state has been cleared. Please tap Buy once more.'
+          : '이전 결제 잔여 상태를 정리했습니다. 결제 버튼을 한 번 더 눌러 주세요.',
+        { cause: err }
+      );
+    }
+    if (/already\s*own|ITEM_ALREADY_OWNED|보유/i.test(errMsg)) {
+      const rec = await recoverUnconsumedPlayPurchases({
+        apiBaseUrl,
+        accessToken: initialToken,
+        getAccessToken,
+      });
+      if (rec.recoveredCount > 0 && rec.latestTokens !== null) {
+        return {
+          ok: true,
+          canceled: false,
+          productId: sku,
+          orderId: '',
+          shellsAdded: rec.totalShellsAdded,
+          tokensRemaining: rec.latestTokens,
+          alreadyCredited: false,
+        };
+      }
+      throw new Error(
+        isEn
+          ? 'Cleared a previous completed item. Please tap Buy one more time.'
+          : '이전 완료된 상품의 잔여 상태를 정리했습니다. 결제 버튼을 한 번 더 눌러 주세요.',
+        { cause: err }
+      );
+    }
     throw new Error(
-      err?.message ||
+      errMsg ||
         (isEn ? 'Could not open Google Play checkout.' : 'Google Play 결제창을 열지 못했습니다.'),
       { cause: err }
     );
@@ -244,21 +375,7 @@ export async function purchaseShellPack({
   }
 
   try {
-    const resp = await fetch(`${apiBaseUrl}/api/billing/google-play/verify`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        product_id: sku,
-        purchase_token: purchaseToken,
-        price_amount_micros: priceAmountMicros,
-        currency_code: currencyCode,
-        terms_version: termsVersion,
-      }),
-    });
-    const data = await resp.json().catch(() => ({}));
+    const { resp, data } = await verifyTokenOnServer(purchaseToken, initialToken, true);
     if (!resp.ok || !data?.ok) {
       throw new Error(
         data?.detail ||
@@ -267,11 +384,7 @@ export async function purchaseShellPack({
     }
 
     await paymentResponse.complete('success');
-    if (typeof service.consume === 'function') {
-      try {
-        await service.consume(purchaseToken);
-      } catch { /* Server-side consume already runs as well */ }
-    }
+    await consumePlayPurchase(service, purchaseToken);
 
     return {
       ok: true,
@@ -290,8 +403,13 @@ export async function purchaseShellPack({
   }
 }
 
-export async function recoverUnconsumedPlayPurchases({ apiBaseUrl, accessToken }) {
-  if (!accessToken) {
+export async function recoverUnconsumedPlayPurchases({
+  apiBaseUrl,
+  accessToken = '',
+  getAccessToken = null,
+}) {
+  let activeToken = accessToken || (getAccessToken ? await getAccessToken(false) : '');
+  if (!activeToken) {
     return { recoveredCount: 0, totalShellsAdded: 0, latestTokens: null };
   }
   const service = await getPlayBillingService();
@@ -318,14 +436,24 @@ export async function recoverUnconsumedPlayPurchases({ apiBaseUrl, accessToken }
     const token = String(item?.purchaseToken || '').trim();
     if (!sku || !token) continue;
     try {
-      const resp = await fetch(`${apiBaseUrl}/api/billing/google-play/verify`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ product_id: sku, purchase_token: token }),
-      });
+      const verifyPurchase = async (bearer) =>
+        fetch(`${apiBaseUrl}/api/billing/google-play/verify`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${bearer}`,
+          },
+          body: JSON.stringify({ product_id: sku, purchase_token: token }),
+        });
+
+      let resp = await verifyPurchase(activeToken);
+      if (resp.status === 401 && getAccessToken) {
+        const retryToken = await getAccessToken(true);
+        if (retryToken) {
+          activeToken = retryToken;
+          resp = await verifyPurchase(activeToken);
+        }
+      }
       if (!resp.ok) continue;
       const data = await resp.json().catch(() => null);
       if (data?.ok) {
@@ -336,11 +464,7 @@ export async function recoverUnconsumedPlayPurchases({ apiBaseUrl, accessToken }
         if (data.tokens_remaining !== undefined && data.tokens_remaining !== null) {
           latestTokens = Number(data.tokens_remaining);
         }
-        if (typeof service.consume === 'function') {
-          try {
-            await service.consume(token);
-          } catch { /* ignore */ }
-        }
+        await consumePlayPurchase(service, token);
       }
     } catch {
       // Continue attempting remaining pending purchases
@@ -350,11 +474,21 @@ export async function recoverUnconsumedPlayPurchases({ apiBaseUrl, accessToken }
   return { recoveredCount, totalShellsAdded, latestTokens };
 }
 
-export async function fetchPurchaseHistory({ apiBaseUrl, accessToken }) {
-  if (!accessToken) return [];
-  const resp = await fetch(`${apiBaseUrl}/api/billing/history`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
+export async function fetchPurchaseHistory({ apiBaseUrl, accessToken = '', getAccessToken = null }) {
+  let activeToken = accessToken || (getAccessToken ? await getAccessToken(false) : '');
+  if (!activeToken) return [];
+  let resp = await fetch(`${apiBaseUrl}/api/billing/history`, {
+    headers: { Authorization: `Bearer ${activeToken}` },
   });
+  if (resp.status === 401 && getAccessToken) {
+    const retryToken = await getAccessToken(true);
+    if (retryToken) {
+      activeToken = retryToken;
+      resp = await fetch(`${apiBaseUrl}/api/billing/history`, {
+        headers: { Authorization: `Bearer ${activeToken}` },
+      });
+    }
+  }
   if (!resp.ok) return [];
   const data = await resp.json().catch(() => null);
   return Array.isArray(data?.items) ? data.items : [];

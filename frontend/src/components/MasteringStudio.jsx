@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { supabase } from '../supabaseClient';
+import { getFreshAccessToken } from '../supabaseClient';
 import ShellConfirmModal from './ShellConfirmModal';
 
 const API_BASE_URL =
@@ -610,8 +610,7 @@ export default function MasteringStudio({
     setFullError('');
 
     try {
-      const { data: sessData } = await supabase.auth.getSession();
-      const accessToken = sessData?.session?.access_token;
+      const accessToken = await getFreshAccessToken();
       if (!accessToken) {
         if (onOpenAuth) onOpenAuth();
         setFullError(isEn ? 'Session expired. Please sign in again.' : '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');

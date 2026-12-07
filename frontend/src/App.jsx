@@ -7,7 +7,7 @@ const AlbumCoverStudio = lazy(() => import('./components/AlbumCoverStudio'));
 const AuthModal = lazy(() => import('./components/AuthModal'));
 const WhatsNewModal = lazy(() => import('./components/WhatsNewModal'));
 const ShellShopModal = lazy(() => import('./components/ShellShopModal'));
-import { supabase } from './supabaseClient';
+import { supabase, getFreshAccessToken } from './supabaseClient';
 import { getInitialLang, setStoredLang } from './utils/i18n';
 import { isPlayBillingPlatform, recoverUnconsumedPlayPurchases } from './utils/playBilling';
 import {
@@ -765,10 +765,13 @@ export default function App() {
 
       const recoverPendingPurchases = async () => {
         try {
-          const { data: sessData } = await supabase.auth.getSession();
-          const accessToken = sessData?.session?.access_token;
+          const accessToken = await getFreshAccessToken();
           if (!accessToken) return;
-          const rec = await recoverUnconsumedPlayPurchases({ apiBaseUrl: API_BASE_URL, accessToken });
+          const rec = await recoverUnconsumedPlayPurchases({
+            apiBaseUrl: API_BASE_URL,
+            accessToken,
+            getAccessToken: getFreshAccessToken,
+          });
           if (rec.recoveredCount > 0 && rec.latestTokens !== null) {
             setWallet((prev) => ({
               ...(prev || { user_id: currentUser.id, display_name: fallbackName }),
@@ -878,8 +881,7 @@ export default function App() {
     setDeleteAccountLoading(true);
     setDeleteAccountError('');
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token || '';
+      const token = await getFreshAccessToken();
       if (!token) {
         setDeleteAccountError(
           isEn

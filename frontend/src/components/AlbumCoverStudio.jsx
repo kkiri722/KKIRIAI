@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { supabase } from '../supabaseClient';
+import { getFreshAccessToken } from '../supabaseClient';
 import ShellConfirmModal from './ShellConfirmModal';
 
 const API_BASE_URL =
@@ -678,8 +678,7 @@ export default function AlbumCoverStudio({
       fd.append('art_style', artStyle);
       fd.append('market', market);
 
-      const { data: sessionData } = supabase ? await supabase.auth.getSession() : { data: null };
-      const accessToken = sessionData?.session?.access_token || '';
+      const accessToken = await getFreshAccessToken();
       if (!accessToken) {
         onOpenAuth?.();
         throw new Error(isEn ? 'Session expired. Please sign in again.' : '로그인 세션이 만료되었습니다. 다시 로그인해 주세요.');
