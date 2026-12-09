@@ -866,7 +866,6 @@ export default function MasteringStudio({
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <div className="kkiri-loading-stage sm" style={{ flexShrink: 0 }}>
                 <img src="/kkiri-loading.webp" alt="KKIRI" />
-                <span className="kkiri-live-dot" />
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>

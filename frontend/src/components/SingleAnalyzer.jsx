@@ -2801,7 +2801,6 @@ export default function SingleAnalyzer({
                     <div className="deep-coach-loading-head">
                       <div className="kkiri-loading-stage sm" style={{ flexShrink: 0 }}>
                         <img src="/kkiri-loading.webp" alt="KKIRI" />
-                        <span className="kkiri-live-dot" />
                       </div>
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div className="deep-coach-loading-title-row">
