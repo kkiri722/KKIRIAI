@@ -100,6 +100,21 @@ export function extractMetrics(reportData) {
   const lowMud =
     lowMudRaw !== undefined && lowMudRaw !== null ? round1(lowMudRaw) : null;
 
+  const numOrNull = (v) => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const meter = reportData?.studio_metering || feat?.studio_metering || {};
+  const truePeakDb = numOrNull(meter?.true_peak?.true_peak_dbtp);
+  const integratedLufs =
+    numOrNull(meter?.loudness_standard?.integrated_lufs) ?? numOrNull(feat.loudness);
+  const low120Phase = numOrNull(meter?.stereo_phase?.low_120hz_phase_corr);
+  const monoStatus = meter?.stereo_phase?.mono_status || null;
+  const vocalToMudDb = numOrNull(meter?.vocal_pocket?.vocal_to_mud_db);
+  const vocalPocketStatus = meter?.vocal_pocket?.vocal_pocket_status || null;
+  const crestDb = numOrNull(feat?.spectral_profile?.crest_factor_db);
+
   return {
     overall,
     globalScore,
@@ -113,6 +128,122 @@ export function extractMetrics(reportData) {
     energy,
     groove,
     lowMud,
+    truePeakDb,
+    integratedLufs,
+    low120Phase,
+    monoStatus,
+    vocalToMudDb,
+    vocalPocketStatus,
+    crestDb,
+    isInstrumental: Boolean(reportData?.is_instrumental),
+  };
+}
+
+function buildRevisionChecklist(cur, prev, isEn) {
+  const fmtDb = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+  const items = [];
+
+  if (prev.truePeakDb !== null && prev.truePeakDb > -1.0 && cur.truePeakDb !== null) {
+    const solved = cur.truePeakDb <= -1.0;
+    const improved = cur.truePeakDb <= prev.truePeakDb - 0.25;
+    items.push({
+      id: 'true_peak',
+      solved,
+      improved,
+      label: isEn ? 'True-Peak Clipping Guard' : '트루피크 클리핑 해소',
+      detail: isEn
+        ? `${fmtDb(prev.truePeakDb)} → ${fmtDb(cur.truePeakDb)} dBTP (${solved ? 'Passed ≤ -1.0' : 'Target ≤ -1.0'})`
+        : `${fmtDb(prev.truePeakDb)} → ${fmtDb(cur.truePeakDb)} dBTP (${solved ? '-1.0 이하 통과' : '권장 -1.0 이하'})`,
+    });
+  }
+
+  const mudThreshold = prev.isInstrumental ? 32.0 : 30.0;
+  const hasVocalMudIssue =
+    (!prev.isInstrumental &&
+      (prev.vocalPocketStatus === 'LOW_MID_MUD_MASKING' ||
+        prev.vocalPocketStatus === 'VOCAL_MASKED_BY_SIDES')) ||
+    (prev.lowMud !== null && prev.lowMud > mudThreshold);
+
+  if (hasVocalMudIssue) {
+    if (prev.lowMud !== null && cur.lowMud !== null) {
+      const diff = round1(cur.lowMud - prev.lowMud);
+      const solved =
+        cur.lowMud <= mudThreshold ||
+        diff <= -2.0 ||
+        (!cur.isInstrumental && cur.vocalPocketStatus === 'FORWARD_CLEAR_POCKET');
+      const improved = diff <= -0.8;
+      items.push({
+        id: 'low_mud',
+        solved,
+        improved,
+        label: isEn ? 'Low-Mid Mud & Vocal Pocket' : '저중역(200~500Hz) 먹먹함',
+        detail: isEn
+          ? `${prev.lowMud.toFixed(1)}% → ${cur.lowMud.toFixed(1)}% (${diff > 0 ? `+${diff}` : diff}%p)`
+          : `${prev.lowMud.toFixed(1)}% → ${cur.lowMud.toFixed(1)}% (${diff > 0 ? `+${diff}` : diff}%p)`,
+      });
+    } else if (prev.vocalToMudDb !== null && cur.vocalToMudDb !== null) {
+      const diff = round1(cur.vocalToMudDb - prev.vocalToMudDb);
+      const solved = cur.vocalPocketStatus === 'FORWARD_CLEAR_POCKET' || diff >= 1.2;
+      items.push({
+        id: 'vocal_pocket',
+        solved,
+        improved: diff >= 0.4,
+        label: isEn ? 'Vocal Pocket Clarity' : '보컬 포켓 선명도',
+        detail: `${prev.vocalToMudDb.toFixed(1)} → ${cur.vocalToMudDb.toFixed(1)} dB (${diff > 0 ? `+${diff}` : diff}dB)`,
+      });
+    }
+  }
+
+  if (
+    prev.low120Phase !== null &&
+    (prev.low120Phase < 0.7 || prev.monoStatus === 'CRITICAL_PHASE_CANCEL') &&
+    cur.low120Phase !== null
+  ) {
+    const solved = cur.low120Phase >= 0.7 && cur.monoStatus !== 'CRITICAL_PHASE_CANCEL';
+    const improved = cur.low120Phase - prev.low120Phase >= 0.06;
+    items.push({
+      id: 'low_phase',
+      solved,
+      improved,
+      label: isEn ? 'Sub-120Hz Mono Phase' : '120Hz 이하 저역 위상',
+      detail: isEn
+        ? `${prev.low120Phase.toFixed(2)} → ${cur.low120Phase.toFixed(2)} (${solved ? 'Mono-safe' : 'Target 0.70+'})`
+        : `${prev.low120Phase.toFixed(2)} → ${cur.low120Phase.toFixed(2)} (${solved ? '모노 호환 안정' : '권장 0.70+'})`,
+    });
+  }
+
+  if (prev.integratedLufs !== null && cur.integratedLufs !== null) {
+    if (prev.integratedLufs < -13.0) {
+      const solved = cur.integratedLufs >= -13.0 && cur.integratedLufs <= -6.0;
+      const improved = cur.integratedLufs - prev.integratedLufs >= 0.8;
+      items.push({
+        id: 'loudness_low',
+        solved,
+        improved,
+        label: isEn ? 'Streaming Loudness Boost' : '스트리밍 음압 보정',
+        detail: isEn
+          ? `${prev.integratedLufs.toFixed(1)} → ${cur.integratedLufs.toFixed(1)} LUFS (${solved ? 'Stream-ready' : 'Target ≥ -13'})`
+          : `${prev.integratedLufs.toFixed(1)} → ${cur.integratedLufs.toFixed(1)} LUFS (${solved ? '기준 진입' : '목표 -13 이상'})`,
+      });
+    } else if (prev.integratedLufs > -6.5) {
+      const solved = cur.integratedLufs <= -7.0 || (cur.crestDb !== null && cur.crestDb >= 7.0);
+      items.push({
+        id: 'loudness_crush',
+        solved,
+        improved: cur.integratedLufs < prev.integratedLufs - 0.5,
+        label: isEn ? 'Ease Over-Limiting Punch' : '과도한 리미팅 완화',
+        detail: `${prev.integratedLufs.toFixed(1)} → ${cur.integratedLufs.toFixed(1)} LUFS`,
+      });
+    }
+  }
+
+  const trimmed = items.slice(0, 3);
+  const resolvedCount = trimmed.filter((i) => i.solved).length;
+  return {
+    items: trimmed,
+    totalCount: trimmed.length,
+    resolvedCount,
+    remainingCount: trimmed.length - resolvedCount,
   };
 }
 
@@ -251,7 +382,7 @@ export function findBestPreviousMatch(
 /**
  * Builds metric deltas and a KKIRI producer growth comment comparing current vs. previous entry.
  */
-export function buildGrowthComparison(currentData, prevEntry, lang = 'ko') {
+export function buildGrowthComparison(currentData, prevEntry, lang = 'ko', options = {}) {
   if (!currentData || !prevEntry?.data) return null;
 
   const cur = extractMetrics(currentData);
@@ -270,6 +401,8 @@ export function buildGrowthComparison(currentData, prevEntry, lang = 'ko') {
       : null;
 
   const isEn = lang === 'en';
+  const includeChecklist = options?.includeChecklist !== false;
+  const revisionChecklist = includeChecklist ? buildRevisionChecklist(cur, prev, isEn) : null;
   let kkiriComment;
 
   if (overallDelta >= 3) {
@@ -348,6 +481,7 @@ export function buildGrowthComparison(currentData, prevEntry, lang = 'ko') {
     energyDelta,
     grooveDelta,
     lowMudDelta,
+    revisionChecklist,
     kkiriComment,
   };
 }

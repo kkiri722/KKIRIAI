@@ -371,6 +371,7 @@ export default function SingleAnalyzer({
   const latestFileRef = useRef(null);
   const fileSelectSeqRef = useRef(0);
   const reportTabsRef = useRef(null);
+  const deepCoachSectionRef = useRef(null);
   const waveformRef = useRef(null);
   const wavesurferRef = useRef(null);
   const activeAudioUrlRef = useRef(null);
@@ -2259,7 +2260,13 @@ export default function SingleAnalyzer({
           matchSource = activeMatch?.matchReason || 'auto';
         }
 
-        const growth = activeMatch?.entry ? buildGrowthComparison(result, activeMatch.entry, lang) : null;
+        const growth = activeMatch?.entry
+          ? buildGrowthComparison(result, activeMatch.entry, lang, {
+              includeChecklist: matchSource !== 'manual',
+            })
+          : null;
+        const checklist = growth?.revisionChecklist || null;
+        const hasRevisionChecklist = Boolean(checklist && checklist.totalCount > 0);
         const selectValue = activeMatch?.entry ? String(activeMatch.entry.id) : 'none';
 
         const formatOptionLabel = (item) => {
@@ -2308,9 +2315,11 @@ export default function SingleAnalyzer({
         const badgeText =
           matchSource === 'manual'
             ? (isEn ? '📌 Selected Comparison' : '📌 직접 선택 비교')
-            : matchSource === 'audio_dna'
-              ? (isEn ? '🧬 Audio Skeleton Match' : '🧬 오디오 골격 자동 매칭')
-              : (isEn ? '📈 AI Auto Growth Match' : '📈 AI 이전 버전 자동 감지');
+            : hasRevisionChecklist
+              ? (isEn ? '🔄 v1 → v2 Mix Revision' : '🔄 v1 → v2 리비전 체크')
+              : matchSource === 'audio_dna'
+                ? (isEn ? '🧬 Audio Skeleton Match' : '🧬 오디오 골격 자동 매칭')
+                : (isEn ? '📈 AI Auto Growth Match' : '📈 AI 이전 버전 자동 감지');
 
         const deltaClass = growth.overallDelta > 0 ? 'up' : growth.overallDelta < 0 ? 'down' : 'same';
         const overallBadge =
@@ -2362,38 +2371,124 @@ export default function SingleAnalyzer({
               <span className={`growth-delta-pill ${deltaClass}`}>{overallBadge}</span>
             </div>
 
-            <div className="growth-metrics-grid">
-              <div className="growth-metric-box">
-                <span className="growth-metric-label">{isEn ? 'Composition' : '작곡·편곡'}</span>
-                <span className="growth-metric-vals">{growth.prev.structure} → {growth.cur.structure}</span>
-                <span className="growth-metric-delta" style={{ color: structD.color }}>{structD.text}</span>
-              </div>
-              <div className="growth-metric-box">
-                <span className="growth-metric-label">{isEn ? 'Mix Quality' : '사운드 완성도'}</span>
-                <span className="growth-metric-vals">{growth.prev.sound} → {growth.cur.sound}</span>
-                <span className="growth-metric-delta" style={{ color: soundD.color }}>{soundD.text}</span>
-              </div>
-              <div className="growth-metric-box">
-                <span className="growth-metric-label">{isEn ? 'Loudness' : '평균 음압'}</span>
-                <span className="growth-metric-vals">{growth.prev.loudness} → {growth.cur.loudness}dB</span>
-                <span className="growth-metric-delta" style={{ color: loudD.color }}>{loudD.text}</span>
-              </div>
-              <div className="growth-metric-box">
-                <span className="growth-metric-label">{isEn ? 'Energy' : '트랙 에너지'}</span>
-                <span className="growth-metric-vals">{growth.prev.energy}% → {growth.cur.energy}%</span>
-                <span className="growth-metric-delta" style={{ color: energyD.color }}>{energyD.text}</span>
-              </div>
-            </div>
+            {hasRevisionChecklist ? (
+              <div className="growth-revision-box">
+                <div className="growth-compact-strip">
+                  <span>
+                    {isEn ? 'Mix Quality' : '사운드 완성도'}{' '}
+                    <strong>{growth.prev.sound} → {growth.cur.sound}</strong>{' '}
+                    <span style={{ color: soundD.color }}>({soundD.text})</span>
+                  </span>
+                  <span style={{ opacity: 0.45 }}>·</span>
+                  <span>
+                    {isEn ? 'Loudness' : '음압'}{' '}
+                    <strong>{growth.prev.loudness} → {growth.cur.loudness}dB</strong>
+                  </span>
+                </div>
 
-            <div className="growth-kkiri-note">
-              <div className="kkiri-holo-avatar sm" style={{ flexShrink: 0 }}>
-                <img src="/icon-192.png" alt="KKIRI" />
+                <div className="growth-revision-head">
+                  <span className="growth-revision-title">
+                    {isEn ? '🎯 Mix Prescription Check' : '🎯 직전 처방 해결 리포트'}
+                  </span>
+                  <span
+                    className={`growth-revision-summary ${
+                      checklist.remainingCount === 0 ? 'clear' : 'progress'
+                    }`}
+                  >
+                    {checklist.remainingCount === 0
+                      ? (isEn ? `All ${checklist.totalCount} fixed ✓` : `${checklist.totalCount}건 모두 해결 ✓`)
+                      : (isEn
+                          ? `${checklist.resolvedCount}/${checklist.totalCount} Fixed`
+                          : `${checklist.totalCount}건 중 ${checklist.resolvedCount}건 해결`)}
+                  </span>
+                </div>
+
+                <div className="growth-revision-list">
+                  {checklist.items.map((item) => {
+                    const stateClass = item.solved
+                      ? 'solved'
+                      : item.improved
+                        ? 'improved'
+                        : 'pending';
+                    const pillText = item.solved
+                      ? (isEn ? '✓ Fixed' : '✓ 해결')
+                      : item.improved
+                        ? (isEn ? '↗ Better' : '↗ 개선중')
+                        : (isEn ? '⏳ Left' : '⏳ 남음');
+                    return (
+                      <div key={item.id} className={`growth-revision-row ${stateClass}`}>
+                        <span className={`growth-revision-pill ${stateClass}`}>{pillText}</span>
+                        <div className="growth-revision-copy">
+                          <div className="growth-revision-label">{item.label}</div>
+                          <div className="growth-revision-detail">{item.detail}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {checklist.remainingCount > 0 ? (
+                  <button
+                    type="button"
+                    className="growth-revision-cta"
+                    onClick={() => {
+                      setReportTab('doctor');
+                      setTimeout(() => {
+                        deepCoachSectionRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'center',
+                        });
+                      }, 80);
+                    }}
+                  >
+                    {isEn
+                      ? `🎛️ Fix remaining ${checklist.remainingCount} in your DAW · Deep Coach (🐚 ${DEEP_COACH_SHELL_COST}) →`
+                      : `🎛️ 남은 ${checklist.remainingCount}건 DAW 노브 처방 받기 · Deep Coach (🐚 ${DEEP_COACH_SHELL_COST}) →`}
+                  </button>
+                ) : (
+                  <div className="growth-revision-clear-note">
+                    {isEn
+                      ? '🏆 Every prior mix check passed! Ready for AI Mastering & Cover Art below.'
+                      : '🏆 직전 믹스 처방을 모두 해결했어요! 이제 AI 마스터링·앨범 커버로 마무리해 보세요.'}
+                  </div>
+                )}
               </div>
-              <div>
-                <strong style={{ color: '#c4b5fd', marginRight: '5px' }}>KKIRI:</strong>
-                {growth.kkiriComment}
-              </div>
-            </div>
+            ) : (
+              <>
+                <div className="growth-metrics-grid">
+                  <div className="growth-metric-box">
+                    <span className="growth-metric-label">{isEn ? 'Composition' : '작곡·편곡'}</span>
+                    <span className="growth-metric-vals">{growth.prev.structure} → {growth.cur.structure}</span>
+                    <span className="growth-metric-delta" style={{ color: structD.color }}>{structD.text}</span>
+                  </div>
+                  <div className="growth-metric-box">
+                    <span className="growth-metric-label">{isEn ? 'Mix Quality' : '사운드 완성도'}</span>
+                    <span className="growth-metric-vals">{growth.prev.sound} → {growth.cur.sound}</span>
+                    <span className="growth-metric-delta" style={{ color: soundD.color }}>{soundD.text}</span>
+                  </div>
+                  <div className="growth-metric-box">
+                    <span className="growth-metric-label">{isEn ? 'Loudness' : '평균 음압'}</span>
+                    <span className="growth-metric-vals">{growth.prev.loudness} → {growth.cur.loudness}dB</span>
+                    <span className="growth-metric-delta" style={{ color: loudD.color }}>{loudD.text}</span>
+                  </div>
+                  <div className="growth-metric-box">
+                    <span className="growth-metric-label">{isEn ? 'Energy' : '트랙 에너지'}</span>
+                    <span className="growth-metric-vals">{growth.prev.energy}% → {growth.cur.energy}%</span>
+                    <span className="growth-metric-delta" style={{ color: energyD.color }}>{energyD.text}</span>
+                  </div>
+                </div>
+
+                <div className="growth-kkiri-note">
+                  <div className="kkiri-holo-avatar sm" style={{ flexShrink: 0 }}>
+                    <img src="/icon-192.png" alt="KKIRI" />
+                  </div>
+                  <div>
+                    <strong style={{ color: '#c4b5fd', marginRight: '5px' }}>KKIRI:</strong>
+                    {growth.kkiriComment}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         );
       })()}
@@ -2780,7 +2875,7 @@ export default function SingleAnalyzer({
             </div>
 
             {/* STEP 2. 다음 단계 선택지: 직접 DAW 믹싱(Deep Coach) vs 자동 해결(AI 마스터링) */}
-            <div className="deep-coach-wrap">
+            <div ref={deepCoachSectionRef} className="deep-coach-wrap">
               {!coaching && deepCoachLoading ? (() => {
                 const coachPct = Math.min(94, Math.round(14 + 80 * (1 - Math.exp(-deepCoachElapsedSec / 11))));
                 const coachTimeLabel = `${Math.floor(deepCoachElapsedSec / 60)}:${String(deepCoachElapsedSec % 60).padStart(2, '0')}`;
