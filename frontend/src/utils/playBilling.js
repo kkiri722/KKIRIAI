@@ -53,7 +53,6 @@ export function isDigitalGoodsSupported() {
 
 export function isPlayBillingPlatform() {
   if (typeof window === 'undefined') return false;
-  if (isDigitalGoodsSupported()) return true;
   try {
     const ref = typeof document !== 'undefined' ? String(document.referrer || '') : '';
     if (ref.startsWith('android-app://')) return true;
@@ -66,7 +65,7 @@ export function isPlayBillingPlatform() {
 }
 
 export async function getPlayBillingService() {
-  if (!isDigitalGoodsSupported()) return null;
+  if (!isPlayBillingPlatform() || !isDigitalGoodsSupported()) return null;
   try {
     const service = await window.getDigitalGoodsService(PLAY_BILLING_METHOD);
     return service || null;
