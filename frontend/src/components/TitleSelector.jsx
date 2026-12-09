@@ -4,6 +4,7 @@ import { API_BASE_URL, GENRE_LIST, GENRE_LIST_EN, getKeyName } from './SingleAna
 import { makePredictCacheKey, getCachedPrediction, setCachedPrediction } from '../utils/predictCache';
 import ShellConfirmModal from './ShellConfirmModal';
 import { localizeVocalMatchEn, localizeFeedbackItemEn } from '../utils/localizeCoachingEn';
+import { validateAudioFileClient } from '../utils/audioValidation';
 
 const ALBUM_SHELL_COST = 5;
 
@@ -656,7 +657,7 @@ export default function TitleSelector({
     };
   }, [analyzing]);
 
-  const handleAddFiles = (fileList) => {
+  const handleAddFiles = async (fileList) => {
     if (!fileList || fileList.length === 0) return;
     const incoming = Array.from(fileList).filter((f) =>
       /\.(mp3|wav|m4a|flac|ogg)$/i.test(f.name) || f.type.startsWith('audio/')
@@ -669,9 +670,30 @@ export default function TitleSelector({
       );
       return;
     }
+
+    const checks = await Promise.all(
+      incoming.map(async (f) => ({ file: f, ...(await validateAudioFileClient(f, { isEn })) }))
+    );
+    const rejected = checks.filter((c) => !c.ok);
+    const validFiles = checks.filter((c) => c.ok).map((c) => c.file);
+    if (rejected.length > 0) {
+      const previewMsgs = rejected
+        .slice(0, 3)
+        .map((r) => `• ${r.file.name}: ${r.message.replace(/^⚠️\s*/, '')}`)
+        .join('\n');
+      const moreLine =
+        rejected.length > 3
+          ? isEn
+            ? `\n...and ${rejected.length - 3} more rejected.`
+            : `\n...외 ${rejected.length - 3}곡이 제한을 초과해 제외되었습니다.`
+          : '';
+      alert(`${previewMsgs}${moreLine}`);
+    }
+    if (validFiles.length === 0) return;
+
     setFiles((prev) => {
       const existingNames = new Set(prev.map((p) => p.name));
-      const deduped = incoming.filter((f) => !existingNames.has(f.name));
+      const deduped = validFiles.filter((f) => !existingNames.has(f.name));
       const merged = [...prev, ...deduped];
       if (merged.length > 10) {
         alert(
@@ -1360,8 +1382,8 @@ export default function TitleSelector({
         </div>
         <div className="dropzone-sub-text">
           {isEn
-            ? '2 to 10 tracks (.mp3 / .wav / .m4a) · On mobile, long-press to multi-select or add one by one'
-            : '최소 2곡 ~ 최대 10곡 (.mp3 / .wav / .m4a) · 모바일은 길게 눌러 여러 곡 선택 또는 1곡씩 추가 가능'}
+            ? '2 to 10 tracks (.mp3 / .wav / .m4a · max 6 min, 25MB each)'
+            : '최소 2곡 ~ 최대 10곡 (.mp3 / .wav / .m4a · 곡당 최대 6분, 25MB 이하)'}
         </div>
       </div>
 

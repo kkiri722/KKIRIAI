@@ -449,7 +449,7 @@ function Badge({ children, color = '#1ed760' }) {
   );
 }
 
-const COVER_SHELL_COST = 10;
+const COVER_SHELL_COST = 15;
 
 export default function AlbumCoverStudio({
   isPro: isProProp = false,

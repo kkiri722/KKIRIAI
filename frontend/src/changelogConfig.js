@@ -41,9 +41,9 @@ export const CHANGELOG_CONFIG = {
       tag: '커버 · 타이틀 · 라임',
       color: '#f472b6',
       title: '곡 분위기로 앨범 커버 3종 + 타이틀 선정 & 라임',
-      desc: '분석한 곡 무드와 차트 색감을 반영해 3000px 자켓 3종(🐚 10개)을 제작하고, 후보곡 10곡 타이틀 비교(🐚 5개)와 한·영 라임(무료)도 바로 쓸 수 있습니다.',
+      desc: '분석한 곡 무드와 차트 색감을 반영해 3000px 자켓 3종(🐚 15개)을 제작하고, 후보곡 10곡 타이틀 비교(🐚 5개)와 한·영 라임(무료)도 바로 쓸 수 있습니다.',
       details: [
-        'AI 앨범 커버(🐚 10개): 결과 화면에서 깨짐 없는 3000px 폰트·필름 마감·9:16 릴스형 실시간 편집',
+        'AI 앨범 커버(🐚 15개): 결과 화면에서 깨짐 없는 3000px 폰트·필름 마감·9:16 릴스형 실시간 편집',
         '타이틀곡 선정(🐚 5개): 2~10곡 동시 비교로 4대 전략별 1위 곡과 추천 트랙 순서 제시',
         '한·영 라임 체커(무료): 최대 16마디 운율 하이라이트 및 ? 빈칸 단어 추천',
       ],
@@ -104,9 +104,9 @@ export const CHANGELOG_CONFIG_EN = {
       tag: 'Cover · Title · Rhyme',
       color: '#f472b6',
       title: 'Cover Art Studio, Title Picker & Rhyme Map',
-      desc: 'Generate 3 custom 3000px covers (10 🐚) matched to your track vibe, rank up to 10 demos for title track (5 🐚), and polish lyrics for free.',
+      desc: 'Generate 3 custom 3000px covers (15 🐚) matched to your track vibe, rank up to 10 demos for title track (5 🐚), and polish lyrics for free.',
       details: [
-        'AI Cover Studio (10 🐚): Live 3000px lossless typography, analog film finishing & 9:16 Reels export',
+        'AI Cover Studio (15 🐚): Live 3000px lossless typography, analog film finishing & 9:16 Reels export',
         'Title Picker (5 🐚): Rank 2–10 tracks across 4 commercial strategies with recommended track order',
         'Rhyme Checker (Free): Bilingual 16-bar rhyme mapping & "?" blank word suggestions',
       ],

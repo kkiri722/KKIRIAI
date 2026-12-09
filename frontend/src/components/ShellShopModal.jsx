@@ -592,8 +592,8 @@ export default function ShellShopModal({
                   </div>
                   <div>
                     {isEn
-                      ? 'Title Picker (5) · Album Cover (10)'
-                      : '타이틀 선정 (5) · 앨범 커버 3종 (10)'}
+                      ? 'Title Picker (5) · Album Cover (15)'
+                      : '타이틀 선정 (5) · 앨범 커버 3종 (15)'}
                   </div>
                 </div>
               </div>

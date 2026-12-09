@@ -22,10 +22,8 @@ if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
 
 from runtime import (  # noqa: E402
-    ALLOWED_AUDIO_EXTS,
     DEEP_COACH_GUARD,
     DEFAULT_CHART_DNA,
-    MAX_AUDIO_BYTES,
     audio_concurrency_slot,
     check_predict_quota,
     ensure_monthly_chart_fresh,
@@ -33,6 +31,7 @@ from runtime import (  # noqa: E402
     get_client_ip,
     get_monthly_chart_db,
     hash_claim_token,
+    save_checked_audio_upload,
 )
 from pro_dsp import extract_studio_pro_metering  # noqa: E402
 from mastering_engine import cache_preview_clip_from_full_48k  # noqa: E402
@@ -1023,26 +1022,14 @@ async def predict_hit(
     client_ip = get_client_ip(request)
     check_predict_quota(client_ip)
     ensure_monthly_chart_fresh()
-    suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
-    if suffix not in ALLOWED_AUDIO_EXTS:
-        raise HTTPException(status_code=400, detail="지원하지 않는 파일 형식입니다. (.mp3, .wav, .m4a, .flac, .ogg, .aac만 가능)")
 
-    total_bytes = 0
     temp_path = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            temp_path = tmp.name
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                total_bytes += len(chunk)
-                if total_bytes > MAX_AUDIO_BYTES:
-                    max_mb = MAX_AUDIO_BYTES // (1024 * 1024)
-                    raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
-                tmp.write(chunk)
-        if total_bytes == 0:
-            raise HTTPException(status_code=400, detail="빈 파일은 분석할 수 없습니다.")
+        temp_path = await save_checked_audio_upload(
+            file,
+            empty_detail="빈 파일은 분석할 수 없습니다.",
+            unsupported_detail="지원하지 않는 파일 형식입니다. (.mp3, .wav, .m4a, .flac, .ogg, .aac만 가능)",
+        )
 
         # 1~2. 오리지널 Librosa 피처 추출 + 우뇌(LAION-CLAP) 청각 분석 (동시성 슬롯으로 서버 과부하 방지)
         def _run_heavy_audio_analysis():

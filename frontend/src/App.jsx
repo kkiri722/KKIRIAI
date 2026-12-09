@@ -43,7 +43,7 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q3',
     q: 'Q3. 음악 파일을 올렸는데 분석이 안 되거나 비음악 안내가 떠요.',
-    a: '쾌적한 분석을 위해 25MB 이하의 .mp3, .wav, .m4a, .flac 파일을 지원합니다. 고용량 WAV 파일은 MP3(320kbps)로 변환해 올려주시고, 악기 반주나 멜로디가 없는 통화 녹음·단순 음성 메모는 AI가 자동으로 필터링합니다. (서버가 절전 상태에서 깨어나는 첫 분석에는 10~20초가 걸릴 수 있습니다.)',
+    a: '쾌적한 분석을 위해 곡 길이 최대 6분 · 용량 25MB 이하의 .mp3, .wav, .m4a, .flac 파일을 지원합니다. 고용량 WAV 파일은 MP3(320kbps)로 변환해 올려주시고, 악기 반주나 멜로디가 없는 통화 녹음·단순 음성 메모는 AI가 자동으로 필터링합니다. (서버가 절전 상태에서 깨어나는 첫 분석에는 10~20초가 걸릴 수 있습니다.)',
   },
   {
     id: 'q4',
@@ -53,7 +53,7 @@ const FAQ_ITEMS_KO = [
   {
     id: 'q5',
     q: 'Q5. 🐚 조개 토큰은 어떻게 모으고 어디에 사용하나요?',
-    a: '정식 런칭 기념으로 가입 시 웰컴 조개 4개 + 첫 1곡 분석 완료 시 +6개(총 10개)를 선물해 드리며, 이후 매일 1곡 분석할 때마다 🐚 조개 1개가 적립됩니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 언제나 자유롭게 이용 가능하며, 1곡 실전 청음 Deep Coach(🐚 3개)·AI 마스터링 MP3 저장(🐚 3개)·AI 마스터링 WAV 저장(🐚 5개)·타이틀곡 선정(🐚 5개)·AI 앨범 커버 3종(🐚 10개)에 조개가 사용됩니다.',
+    a: '정식 런칭 기념으로 가입 시 웰컴 조개 4개 + 첫 1곡 분석 완료 시 +6개(총 10개)를 선물해 드리며, 이후 매일 1곡 분석할 때마다 🐚 조개 1개가 적립됩니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 언제나 자유롭게 이용 가능하며, 1곡 실전 청음 Deep Coach(🐚 3개)·AI 마스터링 MP3 저장(🐚 3개)·AI 마스터링 WAV 저장(🐚 5개)·타이틀곡 선정(🐚 5개)·AI 앨범 커버 3종(🐚 15개)에 조개가 사용됩니다.',
   },
 ];
 
@@ -71,7 +71,7 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q3',
     q: 'Q3. My audio file fails to analyze or triggers a Non-Music notice.',
-    a: 'We support .mp3, .wav, .m4a, and .flac files up to 25MB. Convert heavy WAV files to 320kbps MP3 before uploading. Non-musical recordings without instruments or melody (phone calls, voice memos) are automatically filtered out. (Cold-start server wakeups on the first run may take 10–20 seconds.)',
+    a: 'We support .mp3, .wav, .m4a, and .flac files up to 6 minutes and 25MB. Convert heavy WAV files to 320kbps MP3 before uploading. Non-musical recordings without instruments or melody (phone calls, voice memos) are automatically filtered out. (Cold-start server wakeups on the first run may take 10–20 seconds.)',
   },
   {
     id: 'q4',
@@ -81,7 +81,7 @@ const FAQ_ITEMS_EN = [
   {
     id: 'q5',
     q: 'Q5. How do I earn and spend 🐚 Shell Tokens?',
-    a: 'To celebrate our official launch, new members get 4 Welcome Shells + 6 bonus Shells on their first Single Track analysis (10 total), plus +1 gift Shell every day thereafter. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are always open, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), AI Mastering MP3 Export (3 🐚), AI Mastering WAV Export (5 🐚), Multi-Track Title Picker (5 🐚), and AI Cover 3-Concept Studio (10 🐚).',
+    a: 'To celebrate our official launch, new members get 4 Welcome Shells + 6 bonus Shells on their first Single Track analysis (10 total), plus +1 gift Shell every day thereafter. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are always open, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), AI Mastering MP3 Export (3 🐚), AI Mastering WAV Export (5 🐚), Multi-Track Title Picker (5 🐚), and AI Cover 3-Concept Studio (15 🐚).',
   },
 ];
 

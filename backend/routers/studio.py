@@ -7,7 +7,6 @@ import base64
 import json
 import os
 import re
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -26,16 +25,15 @@ from mastering_engine import (
     render_master_preview_from_cache,
 )
 from runtime import (
-    ALLOWED_AUDIO_EXTS,
     DEEP_COACH_GUARD,
     DEEP_COACH_SHELL_COST,
     MASTER_MP3_SHELL_COST,
     MASTER_WAV_SHELL_COST,
-    MAX_AUDIO_BYTES,
     audio_concurrency_slot,
     check_predict_quota,
     extract_bearer_token,
     get_client_ip,
+    save_checked_audio_upload,
 )
 
 _MASTER_PREVIEW_LOCK = threading.Lock()
@@ -94,27 +92,13 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         if not DEEP_COACH_GUARD.acquire_user_inflight(user_id):
             raise HTTPException(status_code=429, detail="이전 정밀 청음 코칭을 처리 중입니다. 잠시 후 다시 시도해 주세요.")
 
-        suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
-        if suffix not in ALLOWED_AUDIO_EXTS:
-            DEEP_COACH_GUARD.release_user_inflight(user_id)
-            raise HTTPException(status_code=400, detail="지원하지 않는 파일 형식입니다.")
-
-        total_bytes = 0
         temp_path = None
         try:
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                temp_path = tmp.name
-                while True:
-                    chunk = await file.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total_bytes += len(chunk)
-                    if total_bytes > MAX_AUDIO_BYTES:
-                        max_mb = MAX_AUDIO_BYTES // (1024 * 1024)
-                        raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
-                    tmp.write(chunk)
-            if total_bytes == 0:
-                raise HTTPException(status_code=400, detail="빈 파일은 분석할 수 없습니다.")
+            temp_path = await save_checked_audio_upload(
+                file,
+                empty_detail="빈 파일은 분석할 수 없습니다.",
+                unsupported_detail="지원하지 않는 파일 형식입니다.",
+            )
 
             parsed_metering = None
             if studio_metering_json:
@@ -248,10 +232,6 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         if file is None:
             raise HTTPException(status_code=400, detail="마스터링할 음원 파일을 업로드해 주세요.")
 
-        suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
-        if suffix not in ALLOWED_AUDIO_EXTS:
-            raise HTTPException(status_code=400, detail="지원하지 않는 오디오 파일 형식입니다.")
-
         parsed_hl = None
         if highlight_offset != "":
             try:
@@ -261,22 +241,13 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
             except Exception:
                 parsed_hl = None
 
-        total_bytes = 0
         temp_path = None
         try:
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                temp_path = tmp.name
-                while True:
-                    chunk = await file.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total_bytes += len(chunk)
-                    if total_bytes > MAX_AUDIO_BYTES:
-                        max_mb = MAX_AUDIO_BYTES // (1024 * 1024)
-                        raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
-                    tmp.write(chunk)
-            if total_bytes == 0:
-                raise HTTPException(status_code=400, detail="빈 파일은 마스터링할 수 없습니다.")
+            temp_path = await save_checked_audio_upload(
+                file,
+                empty_detail="빈 파일은 마스터링할 수 없습니다.",
+                unsupported_detail="지원하지 않는 오디오 파일 형식입니다.",
+            )
 
             async with audio_concurrency_slot("fast"):
                 preview = await asyncio.to_thread(
@@ -331,27 +302,13 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         inten_norm = intensity.strip().lower() if intensity.strip().lower() in _MASTER_INTENSITIES else "standard"
         genre_norm = _normalize_master_genre(genre)
 
-        suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
-        if suffix not in ALLOWED_AUDIO_EXTS:
-            DEEP_COACH_GUARD.release_user_inflight(user_id)
-            raise HTTPException(status_code=400, detail="지원하지 않는 오디오 파일 형식입니다.")
-
-        total_bytes = 0
         temp_path = None
         try:
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                temp_path = tmp.name
-                while True:
-                    chunk = await file.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total_bytes += len(chunk)
-                    if total_bytes > MAX_AUDIO_BYTES:
-                        max_mb = MAX_AUDIO_BYTES // (1024 * 1024)
-                        raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
-                    tmp.write(chunk)
-            if total_bytes == 0:
-                raise HTTPException(status_code=400, detail="빈 파일은 마스터링할 수 없습니다.")
+            temp_path = await save_checked_audio_upload(
+                file,
+                empty_detail="빈 파일은 마스터링할 수 없습니다.",
+                unsupported_detail="지원하지 않는 오디오 파일 형식입니다.",
+            )
 
             async with audio_concurrency_slot("heavy"):
                 audio_bytes, media_type, ext, metrics = await asyncio.to_thread(

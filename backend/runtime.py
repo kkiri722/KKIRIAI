@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Callable
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, UploadFile
 
 HERE_DIR = os.path.dirname(os.path.abspath(__file__))
 if HERE_DIR not in sys.path:
@@ -35,13 +39,14 @@ def load_dotenv(path: str = os.path.join(HERE_DIR, ".env")) -> None:
 
 load_dotenv()
 
-from deep_coach import SupabaseShellGuard  # noqa: E402
+from deep_coach import SupabaseShellGuard, _resolve_ffmpeg_binary  # noqa: E402
 
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".webm", ".mp4"}
 MAX_AUDIO_BYTES = int(os.environ.get("MAX_AUDIO_MB", "50")) * 1024 * 1024
+MAX_AUDIO_DURATION_SEC = float(os.environ.get("MAX_AUDIO_DURATION_SEC", "360"))
 
 DEEP_COACH_SHELL_COST = 3
-COVER_SHELL_COST = 10
+COVER_SHELL_COST = 15
 TITLE_SHELL_COST = 5
 MASTER_MP3_SHELL_COST = 3
 MASTER_WAV_SHELL_COST = 5
@@ -54,6 +59,139 @@ _LANE_CONFIGS = {
     "fast": ("MAX_CONCURRENT_AUDIO_JOBS", 3, "AUDIO_QUEUE_WAIT_SEC", 35.0),
     "heavy": ("MAX_CONCURRENT_MASTER_FULL", 2, "MASTER_FULL_QUEUE_WAIT_SEC", 45.0),
 }
+
+
+def format_duration_mmss(seconds: float) -> str:
+    """Format seconds cleanly as m:ss."""
+    total_sec = max(0, int(round(float(seconds))))
+    return f"{total_sec // 60}:{total_sec % 60:02d}"
+
+
+def _resolve_ffprobe_binary() -> str:
+    """Locate ffprobe on PATH or alongside the resolved ffmpeg binary."""
+    found = shutil.which("ffprobe")
+    if found:
+        return found
+    try:
+        ffmpeg_bin = _resolve_ffmpeg_binary()
+        if ffmpeg_bin and os.path.isabs(ffmpeg_bin):
+            ext = ".exe" if os.name == "nt" else ""
+            sibling = os.path.join(os.path.dirname(ffmpeg_bin), f"ffprobe{ext}")
+            if os.path.isfile(sibling):
+                return sibling
+    except Exception:
+        pass
+    return ""
+
+
+def probe_audio_duration_sec(file_path: str) -> float | None:
+    """Inspect audio container/header duration in seconds without full PCM decoding."""
+    try:
+        import soundfile as sf
+
+        info = sf.info(file_path)
+        dur = float(getattr(info, "duration", 0.0) or 0.0)
+        if math.isfinite(dur) and dur > 0.0:
+            return dur
+    except Exception:
+        pass
+
+    ffprobe_bin = _resolve_ffprobe_binary()
+    if ffprobe_bin:
+        try:
+            proc = subprocess.run(
+                [
+                    ffprobe_bin,
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    file_path,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if proc.returncode == 0:
+                dur = float((proc.stdout or "").strip())
+                if math.isfinite(dur) and dur > 0.0:
+                    return dur
+        except Exception:
+            pass
+
+    try:
+        import audioread
+
+        with audioread.audio_open(file_path) as af:
+            dur = float(getattr(af, "duration", 0.0) or 0.0)
+            if math.isfinite(dur) and dur > 0.0:
+                return dur
+    except Exception:
+        pass
+
+    return None
+
+
+def validate_audio_duration(file_path: str, max_duration_sec: float | None = None) -> float | None:
+    """Reject excessively long tracks (> MAX_AUDIO_DURATION_SEC) before heavy librosa/DSP decoding."""
+    limit = MAX_AUDIO_DURATION_SEC if max_duration_sec is None else float(max_duration_sec)
+    if limit <= 0.0:
+        return None
+    dur = probe_audio_duration_sec(file_path)
+    if dur is not None and dur > limit + 0.5:
+        max_min = max(1, int(round(limit / 60.0)))
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"음원 길이가 너무 깁니다({format_duration_mmss(dur)}). "
+                f"원활한 분석·마스터링을 위해 최대 {max_min}분 이하 곡만 업로드해 주세요!"
+            ),
+        )
+    return dur
+
+
+async def save_checked_audio_upload(
+    file: UploadFile,
+    *,
+    empty_detail: str = "빈 파일은 분석할 수 없습니다.",
+    unsupported_detail: str = "지원하지 않는 파일 형식입니다.",
+    max_bytes: int | None = None,
+    max_duration_sec: float | None = None,
+) -> str:
+    """Stream UploadFile to a temp path while enforcing extension, byte size, and duration limits."""
+    suffix = os.path.splitext(file.filename or "audio.mp3")[1].lower() or ".mp3"
+    if suffix not in ALLOWED_AUDIO_EXTS:
+        raise HTTPException(status_code=400, detail=unsupported_detail)
+
+    byte_limit = MAX_AUDIO_BYTES if max_bytes is None else int(max_bytes)
+    total_bytes = 0
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            temp_path = tmp.name
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > byte_limit:
+                    max_mb = byte_limit // (1024 * 1024)
+                    raise HTTPException(status_code=413, detail=f"음원 파일 크기가 너무 큽니다. (최대 {max_mb}MB)")
+                tmp.write(chunk)
+        if total_bytes == 0:
+            raise HTTPException(status_code=400, detail=empty_detail)
+
+        await asyncio.to_thread(validate_audio_duration, temp_path, max_duration_sec)
+        return temp_path
+    except Exception:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+        raise
 
 
 def hash_claim_token(raw: str | None) -> str:

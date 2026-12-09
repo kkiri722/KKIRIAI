@@ -23,7 +23,7 @@
   ├─ POST /api/deep-coach           : 36s Highlight MP3 + Gemini Flash 쉬운 말 & 6-DAW 노브 처방 (🐚 3)
   ├─ POST /api/master-preview|full  : [Fast/Heavy Lane] 30s 고속 A/B & -1.0 dBTP MP3(🐚 3)/WAV(🐚 5)
   ├─ POST /api/verify|consume-title-shells : 다중 비교 타이틀곡 선정 서버 검증·차감 (🐚 5)
-  ├─ POST /api/generate-cover       : 15,824곡 TF-IDF 컬러 + Gemini Art Director 3종 커버 (🐚 10)
+  ├─ POST /api/generate-cover       : 15,824곡 TF-IDF 컬러 + Gemini Art Director 3종 커버 (🐚 15)
   ├─ POST /api/analyze-rhyme        : 16마디 한·영 G2P + 32D 임베딩 + CatBoost 라임 맵
   ├─ POST /api/analysis-reward      : 가입 웰컴(4) + 첫 1곡 분석 런칭(+6) + 일일 분석(+1) 리워드
   ├─ GET  /api/chart-trends         : 월간 KR/Global YouTube Music 차트 & DNA 타겟
@@ -45,7 +45,7 @@
 | **1. 1곡 분석** | `SingleAnalyzer.jsx` | Studio Pro Metering (`LUFS`, `LRA`, `4× True Peak dBTP`, `M/S 위상`, `보컬 포켓`), 무료 `AI 사운드 닥터`(21모듈), 유료 `Deep Coach`(🐚 3 · 쉬운 말 처방 + 6종 DAW 즉시 전환), 20곡 성장 트래킹(`historyGrowth.js`), 동적 Canvas+QR 리포트 PNG 저장 |
 | **2. 마스터링** | `MasteringStudio.jsx` | 톤(밸런스·펀치·선명) × 음압(부드럽게·표준·강하게) 조합, 분석 직후 자동 30초 프리워밍 + 12곡/15분 캐싱 실시간 A/B 비교, `-1.0 dBTP` 풀버전 MP3(🐚 3)/WAV(🐚 5) 다운로드 |
 | **3. 타이틀** | `TitleSelector.jsx` | 최대 10곡 순차 분석 큐(OOM 방지), 4대 전략(종합·숏폼 바이럴·글로벌·사운드 완성도) 실시간 랭킹 전환, 6대 선정 근거 및 트랙 역할 배정(🐚 5) |
-| **4. 커버** | `AlbumCoverStudio.jsx` | KR 국내 K-차트 vs GLOBAL 21개국 4단계 커버 제작, Stage-1 Gemini 아트 디렉터 3종 동시 생성(🐚 10), 실시간 Result Finishing Studio(3000px 타이포그래피·256×256 타일 필름 그레인·`Parental Advisory`) & `3000×3000` / `1080×1920 (9:16)` PNG 저장 |
+| **4. 커버** | `AlbumCoverStudio.jsx` | KR 국내 K-차트 vs GLOBAL 21개국 4단계 커버 제작, Stage-1 Gemini 아트 디렉터 3종 동시 생성(🐚 15), 실시간 Result Finishing Studio(3000px 타이포그래피·256×256 타일 필름 그레인·`Parental Advisory`) & `3000×3000` / `1080×1920 (9:16)` PNG 저장 |
 | **5. 라임** | `RhymeChecker.jsx` | 최대 16마디 한·영 교차 모음 운율 맵, `?` 빈칸 라임 단어 추천, 조사 보존 스마트 치환·인라인 편집, 1탭 복사 & 지우기 |
 | *(마이페이지)* | `TrendAnalyzer.jsx` | 마이페이지 `KKIRI TREND LAB` 서브뷰 — 장르별 최신 차트 설계도, TOP 5 사운드 해부, BPM 맞춤 DAW(ms) 계산기 |
 

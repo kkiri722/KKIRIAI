@@ -19,6 +19,7 @@ import {
 import {
   localizeFeedbackItemEn,
 } from '../utils/localizeCoachingEn';
+import { validateAudioFileClient } from '../utils/audioValidation';
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
@@ -368,6 +369,7 @@ export default function SingleAnalyzer({
   const reattachFileInputRef = useRef(null);
   const reattachIntentRef = useRef('play_only');
   const latestFileRef = useRef(null);
+  const fileSelectSeqRef = useRef(0);
   const reportTabsRef = useRef(null);
   const waveformRef = useRef(null);
   const wavesurferRef = useRef(null);
@@ -515,14 +517,13 @@ export default function SingleAnalyzer({
     }
   };
 
-  const handleFileChange = (selectedFile) => {
+  const handleFileChange = async (selectedFile) => {
     if (!selectedFile) return;
-    if (selectedFile.size > 25 * 1024 * 1024) {
-      alert(
-        isEn
-          ? '⚠️ File size exceeds 25MB. Please convert to MP3 or compress below 25MB before uploading.'
-          : '⚠️ 파일 용량이 25MB를 초과합니다. 원활한 AI 분석을 위해 MP3 파일로 변환하거나 용량을 줄여서 업로드해 주세요!'
-      );
+    const seq = ++fileSelectSeqRef.current;
+    const check = await validateAudioFileClient(selectedFile, { isEn });
+    if (seq !== fileSelectSeqRef.current) return;
+    if (!check.ok) {
+      alert(check.message);
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -533,18 +534,17 @@ export default function SingleAnalyzer({
     replaceAudioUrl(URL.createObjectURL(selectedFile));
   };
 
-  const handleReattachAudioFile = (e) => {
+  const handleReattachAudioFile = async (e) => {
     const selectedFile = e.target.files?.[0];
     const intent = reattachIntentRef.current;
     reattachIntentRef.current = 'play_only';
     if (reattachFileInputRef.current) reattachFileInputRef.current.value = '';
     if (!selectedFile) return;
-    if (selectedFile.size > 25 * 1024 * 1024) {
-      alert(
-        isEn
-          ? '⚠️ File size exceeds 25MB. Please convert to MP3 or compress below 25MB before uploading.'
-          : '⚠️ 파일 용량이 25MB를 초과합니다. 원활한 처리를 위해 25MB 이하 파일로 연결해 주세요.'
-      );
+    const seq = ++fileSelectSeqRef.current;
+    const check = await validateAudioFileClient(selectedFile, { isEn });
+    if (seq !== fileSelectSeqRef.current) return;
+    if (!check.ok) {
+      alert(check.message);
       return;
     }
     const targetName = result?.file_name;
@@ -2055,8 +2055,8 @@ export default function SingleAnalyzer({
                 </div>
                 <div className="dropzone-sub-text">
                   {isEn
-                    ? 'Studio Waveform Scan · Full Audio DNA Extraction'
-                    : '고해상도 파형 스캔 · 오디오 DNA 자동 추출'}
+                    ? 'Studio Waveform Scan · Up to 6 min / 25MB (.mp3, .wav, .m4a, .flac)'
+                    : '고해상도 파형 스캔 · 최대 6분 / 25MB 이하 (.mp3, .wav, .m4a, .flac)'}
                 </div>
               </>
             )}
