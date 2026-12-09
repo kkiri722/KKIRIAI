@@ -2556,6 +2556,16 @@ body {
   margin-bottom: 14px;
 }
 
+.kkiri-mascot-hero {
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 8px 20px rgba(30, 215, 96, 0.25));
+  user-select: none;
+  pointer-events: none;
+}
+
 .kkiri-exit-title {
   font-size: 16.5px;
   font-weight: 900;

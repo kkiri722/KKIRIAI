@@ -389,9 +389,25 @@ export default function App() {
   }, [splashState]);
 
   useEffect(() => {
-    if (splashState !== 'done') return;
-    const img = new Image();
-    img.src = '/kkiri-loading.webp';
+    if (splashState !== 'done') return undefined;
+    let cancelled = false;
+    const loadLoadingWebp = () => {
+      if (cancelled) return;
+      const img = new Image();
+      img.src = '/kkiri-loading.webp';
+    };
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(loadLoadingWebp, { timeout: 2500 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = setTimeout(loadLoadingWebp, 1200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [splashState]);
 
   const persistHistoryLocal = (list, latestData = null) => {
@@ -2062,10 +2078,7 @@ export default function App() {
             aria-modal="true"
           >
             <div className="kkiri-exit-avatar-wrap">
-              <div className="kkiri-holo-avatar lg">
-                <img src={MASCOT_URL} alt="KKIRI" />
-                <span className="kkiri-live-dot" />
-              </div>
+              <img src="/kkiri-mascot.webp" alt="KKIRI" className="kkiri-mascot-hero" />
             </div>
             <div className="kkiri-welcome-eyebrow">WELCOME TO KKIRI STUDIO</div>
             <div className="kkiri-exit-title">
@@ -2115,10 +2128,7 @@ export default function App() {
         <div className="kkiri-exit-backdrop" onClick={handleStayInStudio}>
           <div className="kkiri-exit-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             <div className="kkiri-exit-avatar-wrap">
-              <div className="kkiri-holo-avatar lg">
-                <img src={MASCOT_URL} alt="KKIRI" />
-                <span className="kkiri-live-dot" />
-              </div>
+              <img src="/kkiri-mascot.webp" alt="KKIRI" className="kkiri-mascot-hero" />
             </div>
             <div className="kkiri-exit-title">
               {isEn
