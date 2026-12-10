@@ -125,10 +125,96 @@ const loadImage = (src) =>
     img.src = src;
   });
 
-const downloadCanvas = (canvas, filename) => {
-  canvas.toBlob((blob) => {
+const AI_COVER_NOTICE_SESSION_KEY = 'kkiri_ai_cover_notice_ack_v1';
+
+// PNG CRC32 table & IPTC/XMP metadata injector (preserves DigitalSourceType=trainedAlgorithmicMedia on Canvas export)
+let _crcTable = null;
+function getCrcTable() {
+  if (_crcTable) return _crcTable;
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  _crcTable = table;
+  return table;
+}
+
+function crc32(bytes) {
+  const table = getCrcTable();
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    c = table[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildAiCoverXmpPacket() {
+  return (
+    '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>' +
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">' +
+    '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+    '<rdf:Description rdf:about="" ' +
+    'xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" ' +
+    'xmlns:xmp="http://ns.adobe.com/xap/1.0/" ' +
+    'xmlns:dc="http://purl.org/dc/elements/1.1/">' +
+    '<Iptc4xmpExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia</Iptc4xmpExt:DigitalSourceType>' +
+    '<xmp:CreatorTool>KKIRI AI Album Cover Studio</xmp:CreatorTool>' +
+    '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">Generated with Generative AI (KKIRI AI)</rdf:li></rdf:Alt></dc:description>' +
+    '</rdf:Description>' +
+    '</rdf:RDF>' +
+    '</x:xmpmeta>' +
+    '<?xpacket end="w"?>'
+  );
+}
+
+async function injectPngXmpMetadata(pngBlob) {
+  try {
+    const buf = new Uint8Array(await pngBlob.arrayBuffer());
+    const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    if (buf.length < 33 || sig.some((b, i) => buf[i] !== b)) return pngBlob;
+    // Ensure first chunk at offset 12..15 is IHDR (8B sig + 4B len + 4B 'IHDR' + 13B data + 4B CRC = 33)
+    const isIhdr = buf[12] === 0x49 && buf[13] === 0x48 && buf[14] === 0x44 && buf[15] === 0x52;
+    if (!isIhdr) return pngBlob;
+
+    const enc = new TextEncoder();
+    const keyword = enc.encode('XML:com.adobe.xmp');
+    const xmpBytes = enc.encode(buildAiCoverXmpPacket());
+    // iTXt payload: keyword + NUL + compFlag(0) + compMethod(0) + langTag(empty) + NUL + transKeyword(empty) + NUL + text
+    const chunkData = new Uint8Array(keyword.length + 5 + xmpBytes.length);
+    chunkData.set(keyword, 0);
+    let pos = keyword.length;
+    chunkData[pos++] = 0; // NUL after keyword
+    chunkData[pos++] = 0; // compression flag = uncompressed
+    chunkData[pos++] = 0; // compression method = 0
+    chunkData[pos++] = 0; // empty language tag NUL
+    chunkData[pos++] = 0; // empty translated keyword NUL
+    chunkData.set(xmpBytes, pos);
+
+    const typeAndData = new Uint8Array(4 + chunkData.length);
+    typeAndData.set([0x69, 0x54, 0x58, 0x74], 0); // 'iTXt'
+    typeAndData.set(chunkData, 4);
+
+    const fullChunk = new Uint8Array(4 + typeAndData.length + 4);
+    const dv = new DataView(fullChunk.buffer);
+    dv.setUint32(0, chunkData.length, false);
+    fullChunk.set(typeAndData, 4);
+    dv.setUint32(4 + typeAndData.length, crc32(typeAndData), false);
+
+    return new Blob([buf.subarray(0, 33), fullChunk, buf.subarray(33)], { type: 'image/png' });
+  } catch {
+    return pngBlob;
+  }
+}
+
+const downloadCanvas = (canvas, filename, { embedAiXmp = true } = {}) => {
+  canvas.toBlob(async (blob) => {
     if (!blob) return;
-    const url = URL.createObjectURL(blob);
+    const finalBlob = embedAiXmp ? await injectPngXmpMetadata(blob) : blob;
+    const url = URL.createObjectURL(finalBlob);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
@@ -241,7 +327,17 @@ function drawParentalAdvisory(ctx, size) {
   ctx.restore();
 }
 
-function drawFinishedCoverToCanvas(ctx, img, size, { finishPreset = 'original', typoStyle = 'editorial', title = '', artist = '', showExplicit = false } = {}) {
+function hexToRgbTuple(hex, fallback = [30, 215, 96]) {
+  const clean = String(hex || '').replace('#', '').trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return fallback;
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function drawBaseEditionToCanvas(ctx, img, size, edition = 'full', palette = [], filterStr = 'none') {
   const s = Math.min(img.width, img.height);
   const sx = (img.width - s) / 2;
   const sy = (img.height - s) / 2;
@@ -250,20 +346,142 @@ function drawFinishedCoverToCanvas(ctx, img, size, { finishPreset = 'original', 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
+  if (edition === 'framed') {
+    // Edition B: Blurred atmospheric sleeve + centered framed square artwork
+    if ('filter' in ctx) {
+      ctx.filter = `blur(${Math.max(12, Math.round(size * 0.032))}px) brightness(0.42) saturate(1.18)`;
+    }
+    const pad = Math.round(size * 0.06);
+    ctx.drawImage(img, sx, sy, s, s, -pad, -pad, size + pad * 2, size + pad * 2);
+    if ('filter' in ctx) ctx.filter = 'none';
+
+    const p0 = hexToRgbTuple(palette[0], [30, 215, 96]);
+    const glow = ctx.createRadialGradient(size * 0.5, size * 0.45, size * 0.05, size * 0.5, size * 0.5, size * 0.65);
+    glow.addColorStop(0, `rgba(${p0[0]}, ${p0[1]}, ${p0[2]}, 0.22)`);
+    glow.addColorStop(1, 'rgba(6, 6, 10, 0.45)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, size, size);
+
+    const frameSize = Math.round(size * 0.64);
+    const fx = Math.round((size - frameSize) / 2);
+    const fy = Math.round((size - frameSize) / 2);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+    ctx.shadowBlur = Math.max(16, Math.round(size * 0.045));
+    ctx.shadowOffsetY = Math.round(size * 0.016);
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(fx, fy, frameSize, frameSize);
+    ctx.restore();
+
+    ctx.save();
+    if ('filter' in ctx && filterStr !== 'none') ctx.filter = filterStr;
+    ctx.drawImage(img, sx, sy, s, s, fx, fy, frameSize, frameSize);
+    if ('filter' in ctx) ctx.filter = 'none';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = Math.max(1.5, size * 0.0028);
+    ctx.strokeRect(fx, fy, frameSize, frameSize);
+    ctx.restore();
+  } else if (edition === 'duotone') {
+    // Edition C: 1.38x macro zoom crop + chart-palette high-contrast duotone grading
+    const cropS = Math.round(s / 1.38);
+    const csx = Math.round((img.width - cropS) / 2);
+    const csy = Math.round((img.height - cropS) * 0.42);
+    const workSize = Math.min(size, 1080);
+    const off = document.createElement('canvas');
+    off.width = workSize;
+    off.height = workSize;
+    const octx = off.getContext('2d');
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    if ('filter' in octx && filterStr !== 'none') octx.filter = filterStr;
+    octx.drawImage(img, csx, csy, cropS, cropS, 0, 0, workSize, workSize);
+    if ('filter' in octx) octx.filter = 'none';
+
+    const imgData = octx.getImageData(0, 0, workSize, workSize);
+    const d = imgData.data;
+    const c0 = hexToRgbTuple(palette[0], [22, 34, 68]);
+    const c1 = hexToRgbTuple(palette[1] || palette[2], [110, 231, 183]);
+    // Deep shadow anchor & luminous highlight anchor derived from chart signature palette
+    const sh = [Math.round(c0[0] * 0.22), Math.round(c0[1] * 0.22), Math.round(c0[2] * 0.26)];
+    const hi = [
+      Math.min(255, Math.round(c1[0] * 0.62 + 96)),
+      Math.min(255, Math.round(c1[1] * 0.62 + 96)),
+      Math.min(255, Math.round(c1[2] * 0.62 + 96)),
+    ];
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+      // Smooth S-curve contrast boost
+      const t = lum * lum * (3 - 2 * lum);
+      d[i] = Math.round(sh[0] + (hi[0] - sh[0]) * t);
+      d[i + 1] = Math.round(sh[1] + (hi[1] - sh[1]) * t);
+      d[i + 2] = Math.round(sh[2] + (hi[2] - sh[2]) * t);
+    }
+    octx.putImageData(imgData, 0, 0);
+    ctx.drawImage(off, 0, 0, workSize, workSize, 0, 0, size, size);
+  } else {
+    // Edition A: Original full-bleed square artwork
+    if ('filter' in ctx && filterStr !== 'none') ctx.filter = filterStr;
+    ctx.drawImage(img, sx, sy, s, s, 0, 0, size, size);
+    if ('filter' in ctx) ctx.filter = 'none';
+  }
+
+  ctx.restore();
+}
+
+async function buildCoverEditions(masterCover, paletteColors = [], isEn = false) {
+  const img = await loadImage(masterCover.image);
+  const thumbSize = 480;
+  const specs = [
+    {
+      id: 'A',
+      edition: 'full',
+      label: isEn ? 'Concept A · Hero Full' : '시안 A · 차트 트렌드 풀샷',
+    },
+    {
+      id: 'B',
+      edition: 'framed',
+      label: isEn ? 'Concept B · Editorial Frame' : '시안 B · 에디토리얼 액자형',
+    },
+    {
+      id: 'C',
+      edition: 'duotone',
+      label: isEn ? 'Concept C · Duotone Close-up' : '시안 C · 차트 듀오톤 클로즈업',
+    },
+  ];
+  return specs.map((sp) => {
+    if (sp.edition === 'full') {
+      return {
+        ...masterCover,
+        id: sp.id,
+        edition: sp.edition,
+        label: sp.label,
+        baseImage: masterCover.image,
+      };
+    }
+    const c = document.createElement('canvas');
+    c.width = thumbSize;
+    c.height = thumbSize;
+    drawBaseEditionToCanvas(c.getContext('2d'), img, thumbSize, sp.edition, paletteColors, 'none');
+    return {
+      ...masterCover,
+      id: sp.id,
+      edition: sp.edition,
+      label: sp.label,
+      image: c.toDataURL('image/jpeg', 0.9),
+      baseImage: masterCover.image,
+    };
+  });
+}
+
+function drawFinishedCoverToCanvas(ctx, img, size, { finishPreset = 'original', typoStyle = 'editorial', title = '', artist = '', showExplicit = false, edition = 'full', palette = [] } = {}) {
   const filters = {
     original: 'none',
     analog: 'contrast(1.06) saturate(1.04)',
     cinematic: 'contrast(1.12) saturate(1.08) brightness(0.98)',
     crisp: 'contrast(1.08) saturate(1.14) brightness(1.02)',
   };
-  if ('filter' in ctx) {
-    ctx.filter = filters[finishPreset] || 'none';
-  }
-  ctx.drawImage(img, sx, sy, s, s, 0, 0, size, size);
-  if ('filter' in ctx) {
-    ctx.filter = 'none';
-  }
-  ctx.restore();
+  drawBaseEditionToCanvas(ctx, img, size, edition, palette, filters[finishPreset] || 'none');
 
   // Analog/Cinematic tint + radial vignette (works across 100% of mobile WebViews)
   if (finishPreset === 'analog' || finishPreset === 'cinematic') {
@@ -496,6 +714,7 @@ export default function AlbumCoverStudio({
   const [showExplicit, setShowExplicit] = useState(false);
   const [finishedPreviewUrl, setFinishedPreviewUrl] = useState('');
   const [exporting, setExporting] = useState('');
+  const [pendingExportType, setPendingExportType] = useState(''); // '' | 'square' | 'vertical'
 
   const [localPro, setLocalPro] = useState(() => localStorage.getItem('anr_is_pro') === 'true');
   const [showUpgrade, setShowUpgrade] = useState(false);
@@ -644,8 +863,8 @@ export default function AlbumCoverStudio({
     if (Number(shellTokens) < COVER_SHELL_COST) {
       setError(
         isEn
-          ? `Insufficient 🐚 Shells (${shellTokens}/${COVER_SHELL_COST} · Earn +1 daily on check-in)`
-          : `🐚 조개가 부족합니다! (현재 ${shellTokens}개 / 필요 ${COVER_SHELL_COST}개 · 매일 출석 시 +1개 적립)`
+          ? `Insufficient 🐚 Shells (${shellTokens}/${COVER_SHELL_COST} · Earn +1 daily on track analysis)`
+          : `🐚 조개가 부족합니다! (현재 ${shellTokens}개 / 필요 ${COVER_SHELL_COST}개 · 매일 1곡 분석 시 +1개 적립)`
       );
       onOpenShop?.({
         requiredShells: COVER_SHELL_COST,
@@ -716,6 +935,10 @@ export default function AlbumCoverStudio({
           throw new Error(isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.');
         }
       }
+      if (Array.isArray(data.covers) && data.covers.length === 1) {
+        const expanded = await buildCoverEditions(data.covers[0], data.palette || genreTrendInfo.sigColors, isEn);
+        data.covers = expanded;
+      }
       setResult(data);
       setSelectedId('A');
       if (!typography) {
@@ -752,7 +975,8 @@ export default function AlbumCoverStudio({
   const selected = result?.covers?.find((c) => c.id === selectedId);
 
   useEffect(() => {
-    if (!selected?.image) {
+    const srcImg = selected?.baseImage || selected?.image;
+    if (!srcImg) {
       setFinishedPreviewUrl('');
       return undefined;
     }
@@ -762,7 +986,7 @@ export default function AlbumCoverStudio({
         if (document.fonts?.ready) {
           await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 600))]);
         }
-        const img = await loadImage(selected.image);
+        const img = await loadImage(srcImg);
         if (cancelled) return;
         const size = 720;
         const canvas = document.createElement('canvas');
@@ -775,6 +999,8 @@ export default function AlbumCoverStudio({
           title,
           artist,
           showExplicit,
+          edition: selected?.edition || 'full',
+          palette: result?.palette || [],
         });
         if (!cancelled) {
           setFinishedPreviewUrl(canvas.toDataURL('image/jpeg', 0.92));
@@ -786,16 +1012,16 @@ export default function AlbumCoverStudio({
     return () => {
       cancelled = true;
     };
-  }, [selected, finishPreset, typoStyle, title, artist, showExplicit]);
+  }, [selected, result, finishPreset, typoStyle, title, artist, showExplicit]);
 
-  const exportSquare = async () => {
+  const runExportSquare = async () => {
     if (!selected) return;
     setExporting('square');
     try {
       if (document.fonts?.ready) {
         await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 600))]);
       }
-      const img = await loadImage(selected.image);
+      const img = await loadImage(selected.baseImage || selected.image);
       const size = 3000;
       const canvas = document.createElement('canvas');
       canvas.width = size;
@@ -807,8 +1033,10 @@ export default function AlbumCoverStudio({
         title,
         artist,
         showExplicit,
+        edition: selected.edition || 'full',
+        palette: result?.palette || [],
       });
-      downloadCanvas(canvas, `album_cover_${selected.id}_3000x3000.png`);
+      downloadCanvas(canvas, `album_cover_${selected.id}_3000x3000.png`, { embedAiXmp: result?.mode !== 'mock' });
     } catch {
       alert(isEn ? 'Failed to export image.' : '이미지 저장 중 오류가 발생했습니다.');
     } finally {
@@ -816,14 +1044,14 @@ export default function AlbumCoverStudio({
     }
   };
 
-  const exportVertical = async () => {
+  const runExportVertical = async () => {
     if (!selected) return;
     setExporting('vertical');
     try {
       if (document.fonts?.ready) {
         await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 600))]);
       }
-      const img = await loadImage(selected.image);
+      const img = await loadImage(selected.baseImage || selected.image);
       const sqSize = 1080;
       const finishedSquare = document.createElement('canvas');
       finishedSquare.width = sqSize;
@@ -834,6 +1062,8 @@ export default function AlbumCoverStudio({
         title,
         artist,
         showExplicit,
+        edition: selected.edition || 'full',
+        palette: result?.palette || [],
       });
 
       const W = 1080;
@@ -854,12 +1084,36 @@ export default function AlbumCoverStudio({
       ctx.shadowOffsetY = 24;
       ctx.drawImage(finishedSquare, 0, 0, sqSize, sqSize, (W - cs) / 2, 380, cs, cs);
       ctx.shadowColor = 'transparent';
-      downloadCanvas(canvas, `album_cover_${selected.id}_1080x1920.png`);
+      downloadCanvas(canvas, `album_cover_${selected.id}_1080x1920.png`, { embedAiXmp: result?.mode !== 'mock' });
     } catch {
       alert(isEn ? 'Failed to export image.' : '이미지 저장 중 오류가 발생했습니다.');
     } finally {
       setExporting('');
     }
+  };
+
+  const handleRequestExport = (type) => {
+    if (!selected || exporting) return;
+    let acknowledged = false;
+    try {
+      acknowledged = sessionStorage.getItem(AI_COVER_NOTICE_SESSION_KEY) === '1';
+    } catch { /* ignore */ }
+    if (result?.mode !== 'mock' && !acknowledged) {
+      setPendingExportType(type);
+      return;
+    }
+    if (type === 'square') runExportSquare();
+    else runExportVertical();
+  };
+
+  const confirmAiNoticeAndExport = () => {
+    const type = pendingExportType;
+    setPendingExportType('');
+    try {
+      sessionStorage.setItem(AI_COVER_NOTICE_SESSION_KEY, '1');
+    } catch { /* ignore */ }
+    if (type === 'square') runExportSquare();
+    else if (type === 'vertical') runExportVertical();
   };
 
   const activatePro = () => {
@@ -902,6 +1156,23 @@ export default function AlbumCoverStudio({
             ? 'Pick 4 quick steps to generate 3 album cover concepts.'
             : '4단계 선택으로 앨범 커버 3종을 바로 제작합니다.'}
         </p>
+      </div>
+
+      {/* 인공지능기본법 사전 고지 & 저작권 면책 배너 */}
+      <div
+        style={{
+          padding: '9px 12px',
+          borderRadius: '10px',
+          background: 'rgba(56, 189, 248, 0.08)',
+          border: '1px solid rgba(56, 189, 248, 0.28)',
+          fontSize: '11.5px',
+          lineHeight: 1.55,
+          color: '#bae6fd',
+        }}
+      >
+        {isEn
+          ? '🤖 Generative AI Service Notice: Artwork is created using generative AI. Downloaded PNG files embed AI provenance metadata (IPTC/XMP), and pure AI images may have copyright registration limits.'
+          : '🤖 생성형 AI 사전 고지: 본 스튜디오는 생성형 AI를 활용해 앨범 커버를 제작합니다. 저장 파일에는 AI 생성 식별 메타데이터(IPTC/XMP)가 자동 포함되며, 순수 AI 생성물은 단독 저작권 등록이 제한될 수 있습니다.'}
       </div>
 
       {/* 단계형 위자드 진행 바 (생성 중/결과 화면 제외) */}
@@ -1320,13 +1591,13 @@ export default function AlbumCoverStudio({
                     </>
                   )}
                 </span>
-                <span style={{ color: '#a1a1aa', fontSize: '11px' }}>{isEn ? '+1 daily check-in' : '매일 출석 시 +1개'}</span>
+                <span style={{ color: '#a1a1aa', fontSize: '11px' }}>{isEn ? '+1 daily on analysis' : '매일 1곡 분석 시 +1개'}</span>
               </>
             ) : (
               <span style={{ color: '#fbbf24' }}>
                 {isEn
-                  ? `Sign in required · Earn +1 🐚 Shell daily (${COVER_SHELL_COST} Shells per run)`
-                  : `로그인 후 이용 가능 · 매일 출석 시 🐚 조개 +1개 (${COVER_SHELL_COST}개로 3종 생성)`}
+                  ? `Sign in required · Earn +1 🐚 daily on track analysis (${COVER_SHELL_COST} Shells per run)`
+                  : `로그인 후 이용 가능 · 매일 1곡 분석 시 🐚 조개 +1개 (${COVER_SHELL_COST}개로 3종 생성)`}
               </span>
             )}
           </div>
@@ -1595,12 +1866,12 @@ export default function AlbumCoverStudio({
                     </div>
                   </div>
 
-                  <button type="button" onClick={exportSquare} disabled={!!exporting} style={{ padding: '12px', borderRadius: '10px', border: 'none', cursor: 'pointer', background: '#1ed760', color: '#04130a', fontWeight: 900, fontSize: '12.5px' }}>
+                  <button type="button" onClick={() => handleRequestExport('square')} disabled={!!exporting} style={{ padding: '12px', borderRadius: '10px', border: 'none', cursor: 'pointer', background: '#1ed760', color: '#04130a', fontWeight: 900, fontSize: '12.5px' }}>
                     {exporting === 'square'
                       ? (isEn ? 'Exporting...' : '저장 중...')
                       : (isEn ? '↓ Export 3000px Master Artwork (1:1 PNG)' : '↓ 유통사 등록용 고해상도 자켓 다운로드 (1:1 정사각형 PNG)')}
                   </button>
-                  <button type="button" onClick={exportVertical} disabled={!!exporting} style={{ padding: '12px', borderRadius: '10px', cursor: 'pointer', background: 'rgba(139,92,246,0.18)', border: '1px solid rgba(139,92,246,0.55)', color: '#e9d5ff', fontWeight: 900, fontSize: '12.5px' }}>
+                  <button type="button" onClick={() => handleRequestExport('vertical')} disabled={!!exporting} style={{ padding: '12px', borderRadius: '10px', cursor: 'pointer', background: 'rgba(139,92,246,0.18)', border: '1px solid rgba(139,92,246,0.55)', color: '#e9d5ff', fontWeight: 900, fontSize: '12.5px' }}>
                     {exporting === 'vertical'
                       ? (isEn ? 'Exporting...' : '저장 중...')
                       : (isEn ? '↓ Export Vertical Promo Canvas (9:16 PNG)' : '↓ 릴스·쇼츠·틱톡 배경용 세로 버전 저장 (9:16 세로형 PNG)')}
@@ -1635,6 +1906,91 @@ export default function AlbumCoverStudio({
             <button type="button" onClick={() => setShowUpgrade(false)} style={{ width: '100%', padding: '8px', background: 'transparent', border: 'none', color: '#71717a', cursor: 'pointer', fontSize: '12px' }}>
               {isEn ? 'Close' : '닫기'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* AI 생성물 다운로드 1회 법적 고지 모달 */}
+      {pendingExportType && (
+        <div
+          onClick={() => setPendingExportType('')}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1100,
+            background: 'rgba(0, 0, 0, 0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel"
+            style={{
+              maxWidth: '390px',
+              width: '100%',
+              padding: '20px',
+              borderRadius: '16px',
+              background: '#14141a',
+              border: '1px solid rgba(56, 189, 248, 0.45)',
+            }}
+          >
+            <div style={{ fontSize: '15.5px', fontWeight: 900, color: '#38bdf8', marginBottom: '10px' }}>
+              {isEn ? 'AI Artwork Download Notice' : '생성형 AI 아트워크 다운로드 안내'}
+            </div>
+            <div style={{ fontSize: '12.5px', color: '#e4e4e7', lineHeight: 1.65, marginBottom: '14px' }}>
+              {isEn ? (
+                <>
+                  <p style={{ margin: '0 0 8px' }}>• This artwork was created using generative AI.</p>
+                  <p style={{ margin: '0 0 8px' }}>• An IPTC/XMP provenance tag (<strong>trainedAlgorithmicMedia</strong>) is automatically embedded in the PNG file.</p>
+                  <p style={{ margin: 0 }}>• Pure AI-generated images may have copyright registration limits; please check your distributor&apos;s AI cover guidelines.</p>
+                </>
+              ) : (
+                <>
+                  <p style={{ margin: '0 0 8px' }}>• 본 이미지는 <strong>생성형 AI를 활용하여 제작</strong>되었습니다.</p>
+                  <p style={{ margin: '0 0 8px' }}>• 다운로드되는 PNG 파일 내부에는 법적 표시 기준에 맞춘 AI 식별 메타데이터(<strong>IPTC/XMP trainedAlgorithmicMedia</strong>)가 자동 삽입됩니다.</p>
+                  <p style={{ margin: 0 }}>• 순수 AI 생성물은 단독 저작권 등록이 제한될 수 있으며, 음원 유통사별 AI 커버 정책을 함께 확인해 주세요.</p>
+                </>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setPendingExportType('')}
+                style={{
+                  flex: 1,
+                  padding: '10px',
+                  borderRadius: '10px',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  background: 'transparent',
+                  color: '#a1a1aa',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontSize: '12.5px',
+                }}
+              >
+                {isEn ? 'Cancel' : '취소'}
+              </button>
+              <button
+                type="button"
+                onClick={confirmAiNoticeAndExport}
+                style={{
+                  flex: 1.6,
+                  padding: '10px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: '#1ed760',
+                  color: '#04130a',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                  fontSize: '12.5px',
+                }}
+              >
+                {isEn ? 'Confirm & Download' : '확인하고 다운로드'}
+              </button>
+            </div>
           </div>
         </div>
       )}

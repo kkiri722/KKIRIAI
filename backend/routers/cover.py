@@ -15,7 +15,6 @@ import threading
 import time
 import urllib.error as _urlerr
 import urllib.request as _urlreq
-from concurrent.futures import ThreadPoolExecutor as _TPE
 from datetime import datetime
 
 from fastapi import APIRouter, Form, Header, HTTPException, Request
@@ -557,16 +556,42 @@ def _http_json(url: str, payload: dict, headers: dict, timeout: int = 45):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _build_ai_xmp_bytes(tool_name: str = "KKIRI AI Album Cover Studio") -> bytes:
+    """IPTC DigitalSourceType(trainedAlgorithmicMedia) XMP 패킷 생성 (AI 기본법·메타데이터 보존)."""
+    xmp_str = (
+        '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about="" '
+        'xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<Iptc4xmpExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia</Iptc4xmpExt:DigitalSourceType>'
+        f'<xmp:CreatorTool>{_html.escape(tool_name)}</xmp:CreatorTool>'
+        '<dc:description><rdf:Alt><rdf:li xml:lang="x-default">Generated with Generative AI (KKIRI AI)</rdf:li></rdf:Alt></dc:description>'
+        '</rdf:Description>'
+        '</rdf:RDF>'
+        '</x:xmpmeta>'
+        '<?xpacket end="w"?>'
+    )
+    return xmp_str.encode("utf-8")
+
+
 def _encode_compact_image_uri(raw: bytes, fallback_mime: str = "image/png") -> str:
-    """대용량 PNG(장당 ~2.4MB, 3장 합산 7MB+)로 인한 프록시/모바일 끊김 방지를 위해 고화질 JPEG로 경량화."""
+    """대용량 PNG(장당 ~2.4MB) 경량화를 위해 고화질 JPEG로 변환하면서 AI 생성 XMP 메타데이터를 보존."""
     try:
         from PIL import Image
 
+        xmp_bytes = _build_ai_xmp_bytes()
         with Image.open(io.BytesIO(raw)) as img:
             if img.mode != "RGB":
                 img = img.convert("RGB")
             buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=94, subsampling=0, optimize=True)
+            try:
+                img.save(buf, format="JPEG", quality=94, subsampling=0, optimize=True, xmp=xmp_bytes)
+            except TypeError:
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=94, subsampling=0, optimize=True)
             return "data:image/jpeg;base64," + _b64.b64encode(buf.getvalue()).decode("ascii")
     except Exception:
         return f"data:{fallback_mime};base64," + _b64.b64encode(raw).decode("ascii")
@@ -776,39 +801,51 @@ def generate_cover(
             _check_cover_quota(get_client_ip(request))
         seed = int(valence * 1000) * 7 + int(energy * 1000) * 13 + int(tempo)
 
-        def _make(v):
-            used = "mock"
-            image = None
-            if provider:
-                try:
-                    image = _generate_real_image(provider, key, v["prompt"])
-                    used = provider
-                except Exception as e:
-                    print(f"[generate-cover] {provider} 실패, Mock 대체: {e}")
-            if image is None:
-                image = _mock_cover_svg(
-                    v["id"],
-                    pal["colors"],
-                    genre,
-                    valence,
-                    energy,
-                    art_style,
-                    album_title,
-                    artist_name,
-                    False,
-                    seed,
+        if provider:
+            # 비용 최적화: 실제 이미지 생성 API는 대표 컨셉(시안 A) 1장만 호출하고,
+            # B/C 변형 에디션은 클라이언트 Canvas(블러 액자 · 차트 듀오톤 클로즈업)에서 생성한다.
+            primary = variants[0]
+            try:
+                image = _generate_real_image(provider, key, primary["prompt"])
+            except Exception as e:
+                print(f"[generate-cover] {provider} 실패: {e}")
+                raise HTTPException(
+                    status_code=503,
+                    detail="AI 앨범 커버 생성 서버 연결이 일시적으로 지연되고 있습니다. 잠시 후 다시 시도해 주세요. (조개는 차감되지 않았습니다.)",
                 )
-            return {"id": v["id"], "label": v["label"], "image": image, "source": used, "prompt": v["prompt"]}
-
-        with _TPE(max_workers=3) as ex:
-            covers = list(ex.map(_make, variants))
-
-        all_mock = all(c["source"] == "mock" for c in covers)
-        if provider and all_mock:
-            raise HTTPException(
-                status_code=503,
-                detail="AI 앨범 커버 생성 서버 연결이 일시적으로 지연되고 있습니다. 잠시 후 다시 시도해 주세요. (조개는 차감되지 않았습니다.)",
-            )
+            covers = [
+                {
+                    "id": primary["id"],
+                    "label": primary["label"],
+                    "image": image,
+                    "source": provider,
+                    "prompt": primary["prompt"],
+                }
+            ]
+            all_mock = False
+        else:
+            covers = [
+                {
+                    "id": v["id"],
+                    "label": v["label"],
+                    "image": _mock_cover_svg(
+                        v["id"],
+                        pal["colors"],
+                        genre,
+                        valence,
+                        energy,
+                        art_style,
+                        album_title,
+                        artist_name,
+                        False,
+                        seed,
+                    ),
+                    "source": "mock",
+                    "prompt": v["prompt"],
+                }
+                for v in variants
+            ]
+            all_mock = True
 
         if all_mock:
             shells_spent = 0
@@ -818,7 +855,13 @@ def generate_cover(
                 bearer,
                 cost=COVER_SHELL_COST,
                 feature="cover_studio",
-                meta={"genre": genre, "market": market, "art_style": art_style, "art_directed": art_directed},
+                meta={
+                    "genre": genre,
+                    "market": market,
+                    "art_style": art_style,
+                    "art_directed": art_directed,
+                    "api_images": 1,
+                },
             )
             shells_spent = COVER_SHELL_COST
             tokens_remaining = deduct.get("tokens")
@@ -827,6 +870,8 @@ def generate_cover(
         return {
             "status": "success",
             "mode": "mock" if all_mock else (provider or "mock"),
+            "edition_mode": "mock_3" if all_mock else "single_master_client_editions",
+            "ai_metadata_embedded": not all_mock,
             "art_directed": art_directed,
             "typography_mode": "canvas",
             "genre": genre,
