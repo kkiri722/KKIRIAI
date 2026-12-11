@@ -78,13 +78,17 @@ class AudioLimitTests(unittest.TestCase):
 
         wav_bytes = _make_wav_bytes(seconds=2.0)
         with patch.object(
-            runtime.DEEP_COACH_GUARD,
-            "verify_user_and_balance",
-            return_value={"user_id": "u-dur", "tokens": 20},
+            studio,
+            "verify_supabase_user_token",
+            return_value={"user_id": "u-dur", "email": "user@example.com"},
+        ), patch.object(
+            studio.HUB_ECONOMY,
+            "verify_can_use",
+            return_value={"mission_shells": 20},
         ), patch.object(runtime.DEEP_COACH_GUARD, "check_quota"), patch.object(
             runtime.DEEP_COACH_GUARD, "acquire_user_inflight", return_value=True
         ), patch.object(runtime.DEEP_COACH_GUARD, "release_user_inflight") as mock_release, patch.object(
-            runtime.DEEP_COACH_GUARD, "consume_user_shells"
+            studio.HUB_ECONOMY, "consume_feature"
         ) as mock_consume, patch.object(
             runtime, "probe_audio_duration_sec", return_value=365.0
         ), patch.object(

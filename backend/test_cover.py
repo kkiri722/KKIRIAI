@@ -174,10 +174,23 @@ class CoverTests(unittest.TestCase):
 
         with (
             patch.object(cover, "extract_bearer_token", return_value="tok"),
-            patch.object(cover.DEEP_COACH_GUARD, "verify_user_and_balance", return_value={"user_id": "u1", "tokens": 20}),
+            patch.object(
+                cover,
+                "verify_supabase_user_token",
+                return_value={"user_id": "u1", "email": "user@example.com"},
+            ),
+            patch.object(cover.HUB_ECONOMY, "verify_can_use", return_value={"mission_shells": 20}),
             patch.object(cover.DEEP_COACH_GUARD, "acquire_user_inflight", return_value=True),
             patch.object(cover.DEEP_COACH_GUARD, "release_user_inflight"),
-            patch.object(cover.DEEP_COACH_GUARD, "consume_user_shells", return_value={"tokens": 5}),
+            patch.object(
+                cover.HUB_ECONOMY,
+                "consume_feature",
+                return_value={
+                    "economy": {"mission_shells": 15},
+                    "shells_spent": 5,
+                    "used_source": "mission_shells",
+                },
+            ),
             patch.object(cover, "ensure_monthly_chart_fresh"),
             patch.object(cover, "_resolve_image_provider", return_value=("google", "fake-key")),
             patch.object(cover, "_direct_cover_prompts_with_gemini", return_value=None),

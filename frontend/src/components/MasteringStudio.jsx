@@ -4,8 +4,7 @@ import ShellConfirmModal from './ShellConfirmModal';
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://kkiri722-kkiri722-hit-backend.hf.space';
-const MASTER_MP3_SHELL_COST = 3;
-const MASTER_WAV_SHELL_COST = 5;
+const MASTER_SHELL_COST = 2;
 
 const STYLE_OPTIONS = [
   {
@@ -107,8 +106,14 @@ export default function MasteringStudio({
   onOpenAuth = null,
   onSyncShellTokens = null,
   onOpenShop = null,
+  hubEconomy = null,
+  onApplyEconomy = null,
+  onRefreshEconomy = null,
 }) {
   const isEn = lang === 'en';
+  const isHubAdmin = Boolean(hubEconomy?.is_admin);
+  const masterFreeRemaining = isHubAdmin ? 1 : (hubEconomy?.daily_pass?.master_free_remaining ?? 1);
+  const masterFreeTotal = hubEconomy?.daily_pass?.master_free_total ?? 1;
 
   const [file, setFile] = useState(null);
   const [dragActive, setDragActive] = useState(false);
@@ -117,7 +122,7 @@ export default function MasteringStudio({
   const [intensity, setIntensity] = useState('standard');
   const [genre, setGenre] = useState('auto');
   const [outputFormat, setOutputFormat] = useState('mp3');
-  const activeMasterCost = outputFormat === 'wav' ? MASTER_WAV_SHELL_COST : MASTER_MP3_SHELL_COST;
+  const activeMasterCost = (isHubAdmin || masterFreeRemaining > 0) ? 0 : MASTER_SHELL_COST;
 
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
@@ -585,11 +590,11 @@ export default function MasteringStudio({
       if (onOpenAuth) onOpenAuth();
       return;
     }
-    if (Number(shellTokens ?? 0) < activeMasterCost) {
+    if (!isHubAdmin && activeMasterCost > 0 && Number(shellTokens ?? 0) < activeMasterCost) {
       setFullError(
         isEn
-          ? `You need ${activeMasterCost} 🐚 Shells to export ${outputFormat.toUpperCase()} master (Current balance: ${shellTokens}). Analyze 1 track daily for +1 Shell!`
-          : `${outputFormat.toUpperCase()} 풀버전 마스터에는 🐚 조개 ${activeMasterCost}개가 필요합니다. (현재 보유: ${shellTokens}개 · 매일 1곡 분석 시 +1개 선물)`
+          ? `You need ${activeMasterCost} 🐚 Shells to export ${outputFormat.toUpperCase()} master (Current balance: ${shellTokens}). Complete Daily Missions to earn up to 20 Shells!`
+          : `${outputFormat.toUpperCase()} 풀버전 마스터에는 🐚 조개 ${activeMasterCost}개가 필요합니다. (현재 보유: ${shellTokens}개 · 오늘의 미션 완료 시 조개 적립)`
       );
       onOpenShop?.({
         requiredShells: activeMasterCost,
@@ -642,6 +647,12 @@ export default function MasteringStudio({
       if (remHeader !== null && remHeader !== '' && onSyncShellTokens) {
         const parsedRem = Number(remHeader);
         if (Number.isFinite(parsedRem)) onSyncShellTokens(parsedRem);
+      }
+      if (onRefreshEconomy) {
+        void onRefreshEconomy();
+      } else if (onApplyEconomy && remHeader !== null && remHeader !== '') {
+        const parsedRem = Number(remHeader);
+        if (Number.isFinite(parsedRem)) onApplyEconomy({ mission_shells: parsedRem });
       }
 
       let fullMetrics = null;
@@ -1009,8 +1020,8 @@ export default function MasteringStudio({
                 </div>
                 <div className="master-download-sub">
                   {isEn
-                    ? `Release-safe (-1.0 dBTP) finishing · Deducted only after export succeeds (MP3 🐚 ${MASTER_MP3_SHELL_COST} / WAV 🐚 ${MASTER_WAV_SHELL_COST})`
-                    : `유통사 기준(-1.0 dBTP)으로 안전하게 마무리합니다 · 완성 후 MP3 ${MASTER_MP3_SHELL_COST}개 / WAV ${MASTER_WAV_SHELL_COST}개 차감`}
+                    ? `Release-safe (-1.0 dBTP) finishing · ${isHubAdmin ? 'ADMIN Unlimited' : masterFreeRemaining > 0 ? `Daily Free Pass (${masterFreeRemaining}/${masterFreeTotal} left today)` : `Extra Export: 🐚 ${MASTER_SHELL_COST} (only after export succeeds)`}`
+                    : `유통사 기준(-1.0 dBTP)으로 안전하게 마무리합니다 · ${isHubAdmin ? 'ADMIN 무제한 무료' : masterFreeRemaining > 0 ? `오늘 무료 패스 ${masterFreeRemaining}/${masterFreeTotal}회 남음` : `추가 저장 시 완성 후 🐚 ${MASTER_SHELL_COST}개 차감`}`}
                 </div>
               </div>
               <div className="master-format-toggle">
@@ -1020,7 +1031,7 @@ export default function MasteringStudio({
                   onClick={() => setOutputFormat('mp3')}
                   disabled={fullLoading}
                 >
-                  {isEn ? `MP3 320k · 🐚 ${MASTER_MP3_SHELL_COST}` : `MP3 320k · 🐚 ${MASTER_MP3_SHELL_COST}`}
+                  {isHubAdmin ? 'MP3 320k · ∞' : masterFreeRemaining > 0 ? (isEn ? 'MP3 320k · Free' : 'MP3 320k · 무료') : `MP3 320k · 🐚 ${MASTER_SHELL_COST}`}
                 </button>
                 <button
                   type="button"
@@ -1028,7 +1039,7 @@ export default function MasteringStudio({
                   onClick={() => setOutputFormat('wav')}
                   disabled={fullLoading}
                 >
-                  {isEn ? `WAV 24-bit · 🐚 ${MASTER_WAV_SHELL_COST}` : `WAV 24-bit · 🐚 ${MASTER_WAV_SHELL_COST}`}
+                  {isHubAdmin ? 'WAV 24-bit · ∞' : masterFreeRemaining > 0 ? (isEn ? 'WAV 24-bit · Free' : 'WAV 24-bit · 무료') : `WAV 24-bit · 🐚 ${MASTER_SHELL_COST}`}
                 </button>
               </div>
             </div>
@@ -1130,7 +1141,25 @@ export default function MasteringStudio({
                 {!user ? (
                   <>
                     <span>{isEn ? 'Sign In & Save Full Track' : '로그인하고 풀버전 저장'}</span>
-                    <span className="btn-shell-badge">🐚 {activeMasterCost}</span>
+                    <span className="btn-shell-badge">{isEn ? '1 Free/Day' : '매일 1회 무료'}</span>
+                  </>
+                ) : isHubAdmin ? (
+                  <>
+                    <span>
+                      {isEn
+                        ? `Save Full ${outputFormat.toUpperCase()} Master`
+                        : `풀버전 ${outputFormat.toUpperCase()} 저장`}
+                    </span>
+                    <span className="btn-shell-badge">ADMIN ∞</span>
+                  </>
+                ) : activeMasterCost === 0 ? (
+                  <>
+                    <span>
+                      {isEn
+                        ? `Save Full ${outputFormat.toUpperCase()} (Free Pass)`
+                        : `풀버전 ${outputFormat.toUpperCase()} 무료 저장`}
+                    </span>
+                    <span className="btn-shell-badge">{isEn ? `Free ${masterFreeRemaining}/${masterFreeTotal}` : `오늘 무료 ${masterFreeRemaining}/${masterFreeTotal}`}</span>
                   </>
                 ) : (
                   <>
@@ -1185,15 +1214,22 @@ export default function MasteringStudio({
         onConfirm={executeFullMaster}
         cost={activeMasterCost}
         currentBalance={shellTokens}
+        isAdmin={isHubAdmin}
         lang={lang}
         onOpenShop={onOpenShop}
         title={isEn ? 'Create Full-Track Master?' : '이 설정으로 풀버전 마스터를 만들까요?'}
         message={
           isEn
-            ? `Style: ${activeStyleObj.en}${genre !== 'auto' ? ` (${activeGenreObj.en})` : ''} · Intensity: ${activeIntenObj.en} (${activeIntenObj.lufs}) · Format: ${outputFormat === 'wav' ? 'WAV 24-bit' : 'MP3 320k'}\n(${activeMasterCost} Shells are deducted only after the file finishes cleanly.)`
-            : `설정: ${activeStyleObj.ko}${genre !== 'auto' ? ` (${activeGenreObj.ko})` : ''} · 강도: ${activeIntenObj.ko} (${activeIntenObj.lufs}) · 포맷: ${outputFormat === 'wav' ? 'WAV 24-bit' : 'MP3 320k'}\n(완성 파일이 정상 생성된 후에만 조개 ${activeMasterCost}개가 차감됩니다.)`
+            ? `Style: ${activeStyleObj.en}${genre !== 'auto' ? ` (${activeGenreObj.en})` : ''} · Intensity: ${activeIntenObj.en} (${activeIntenObj.lufs}) · Format: ${outputFormat === 'wav' ? 'WAV 24-bit' : 'MP3 320k'}\n(${activeMasterCost === 0 ? 'Uses your free daily pass — 0 Shells spent.' : `${activeMasterCost} Shells are deducted only after the file finishes cleanly.`})`
+            : `설정: ${activeStyleObj.ko}${genre !== 'auto' ? ` (${activeGenreObj.ko})` : ''} · 강도: ${activeIntenObj.ko} (${activeIntenObj.lufs}) · 포맷: ${outputFormat === 'wav' ? 'WAV 24-bit' : 'MP3 320k'}\n(${activeMasterCost === 0 ? '오늘의 무료 일일 패스가 적용되어 조개가 차감되지 않습니다.' : `완성 파일이 정상 생성된 후에만 조개 ${activeMasterCost}개가 차감됩니다.`})`
         }
-        confirmLabel={isEn ? `Create Master (🐚 ${activeMasterCost})` : `마스터 파일 만들기 (🐚 ${activeMasterCost}개)`}
+        confirmLabel={
+          isHubAdmin
+            ? (isEn ? 'Create Master (ADMIN ∞)' : '마스터 파일 만들기 (ADMIN)')
+            : activeMasterCost === 0
+              ? (isEn ? 'Create with Daily Free Pass' : '오늘 무료 패스로 만들기')
+              : (isEn ? `Create Master (🐚 ${activeMasterCost})` : `마스터 파일 만들기 (🐚 ${activeMasterCost}개)`)
+        }
       />
     </div>
   );

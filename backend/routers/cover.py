@@ -19,8 +19,13 @@ from datetime import datetime
 
 from fastapi import APIRouter, Form, Header, HTTPException, Request
 
+from hub_economy import (
+    EconomyError,
+    HUB_ECONOMY,
+    is_admin_email,
+    verify_supabase_user_token,
+)
 from runtime import (
-    COVER_SHELL_COST,
     DEEP_COACH_GUARD,
     HERE_DIR,
     ensure_monthly_chart_fresh,
@@ -743,8 +748,14 @@ def generate_cover(
     authorization: str | None = Header(default=None),
 ):
     bearer = extract_bearer_token(authorization)
-    wallet = DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=COVER_SHELL_COST)
-    cover_lock_key = f"cover:{wallet['user_id']}"
+    user_info = verify_supabase_user_token(bearer)
+    user_id = user_info["user_id"]
+    user_is_admin = is_admin_email(user_info.get("email"))
+    try:
+        wallet = HUB_ECONOMY.verify_can_use(user_id, "album_cover", is_admin=user_is_admin)
+    except EconomyError as exc:
+        raise exc.to_http() from exc
+    cover_lock_key = f"cover:{user_id}"
     if not DEEP_COACH_GUARD.acquire_user_inflight(cover_lock_key):
         raise HTTPException(status_code=429, detail="이전 앨범 커버 생성 요청을 처리 중입니다. 잠시만 기다려 주세요.")
 
@@ -850,24 +861,18 @@ def generate_cover(
         if all_mock:
             shells_spent = 0
             tokens_remaining = wallet.get("tokens")
+            economy_payload = None
         else:
-            deduct = DEEP_COACH_GUARD.consume_user_shells(
-                bearer,
-                cost=COVER_SHELL_COST,
-                feature="cover_studio",
-                meta={
-                    "genre": genre,
-                    "market": market,
-                    "art_style": art_style,
-                    "art_directed": art_directed,
-                    "api_images": 1,
-                },
-            )
-            shells_spent = COVER_SHELL_COST
-            tokens_remaining = deduct.get("tokens")
+            try:
+                deduct = HUB_ECONOMY.consume_feature(user_id, "album_cover", is_admin=user_is_admin)
+            except EconomyError as exc:
+                raise exc.to_http() from exc
+            economy_payload = deduct["economy"]
+            shells_spent = int(deduct.get("shells_spent") or 0)
+            tokens_remaining = economy_payload.get("mission_shells", 0)
 
         trend_info = _get_genre_trend(genre, market)
-        return {
+        resp_payload = {
             "status": "success",
             "mode": "mock" if all_mock else (provider or "mock"),
             "edition_mode": "mock_3" if all_mock else "single_master_client_editions",
@@ -886,5 +891,8 @@ def generate_cover(
             "shells_spent": shells_spent,
             "tokens_remaining": tokens_remaining,
         }
+        if economy_payload is not None:
+            resp_payload["economy"] = economy_payload
+        return resp_payload
     finally:
         DEEP_COACH_GUARD.release_user_inflight(cover_lock_key)

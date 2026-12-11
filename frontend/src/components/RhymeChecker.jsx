@@ -297,7 +297,7 @@ async function postRhymeEndpoint(path, bodyObj) {
   return data;
 }
 
-export default function RhymeChecker({ lang = 'ko' }) {
+export default function RhymeChecker({ lang = 'ko', user = null, onCompleteRhymeMission = null }) {
   const isEn = lang === 'en';
   const textareaRef = useRef(null);
   const suggestionCardRef = useRef(null);
@@ -379,6 +379,9 @@ export default function RhymeChecker({ lang = 'ko' }) {
         lang,
       });
       setResult(data);
+      if (user && onCompleteRhymeMission) {
+        void onCompleteRhymeMission();
+      }
       setEditingBarIdx(null);
       setEditingText('');
       setViewStep('result');

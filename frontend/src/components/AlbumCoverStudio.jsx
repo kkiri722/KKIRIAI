@@ -667,12 +667,14 @@ function Badge({ children, color = '#1ed760' }) {
   );
 }
 
-const COVER_SHELL_COST = 15;
+const COVER_SHELL_COST = 5;
 
 export default function AlbumCoverStudio({
   isPro: isProProp = false,
   user = null,
   shellTokens = 0,
+  hubEconomy = null,
+  onApplyEconomy = null,
   lang = 'ko',
   isActive = false,
   incomingTrack = null,
@@ -683,6 +685,9 @@ export default function AlbumCoverStudio({
   onOpenShop = null,
 }) {
   const isEn = lang === 'en';
+  const isHubAdmin = Boolean(hubEconomy?.is_admin);
+  const effectiveCost = isHubAdmin ? 0 : COVER_SHELL_COST;
+  const coverDailyRemaining = isHubAdmin ? 999 : (hubEconomy?.daily_pass?.cover_daily_remaining ?? 1);
   const activeArtStyles = isEn ? ART_STYLES_EN : ART_STYLES;
   const activeMoodChips = isEn ? MOOD_CHIPS_EN : MOOD_CHIPS;
   const activeCoverSteps = isEn ? COVER_LOADING_STEPS_EN : COVER_LOADING_STEPS;
@@ -854,20 +859,28 @@ export default function AlbumCoverStudio({
     if (!user) {
       setError(
         isEn
-          ? `Please sign in to generate 3 AI Cover Art concepts (${COVER_SHELL_COST} 🐚 Shells per run).`
-          : `AI 앨범 커버 생성은 로그인 후 이용할 수 있습니다. (1회 🐚 조개 ${COVER_SHELL_COST}개 필요)`
+          ? `Please sign in to generate 3 AI Cover Art concepts (${COVER_SHELL_COST} 🐚 Shells per run · max 1/day).`
+          : `AI 앨범 커버 생성은 로그인 후 이용할 수 있습니다. (1일 최대 1회 · 🐚 조개 ${COVER_SHELL_COST}개 필요)`
       );
       onOpenAuth?.();
       return;
     }
-    if (Number(shellTokens) < COVER_SHELL_COST) {
+    if (!isHubAdmin && coverDailyRemaining <= 0) {
       setError(
         isEn
-          ? `Insufficient 🐚 Shells (${shellTokens}/${COVER_SHELL_COST} · Earn +1 daily on track analysis)`
-          : `🐚 조개가 부족합니다! (현재 ${shellTokens}개 / 필요 ${COVER_SHELL_COST}개 · 매일 1곡 분석 시 +1개 적립)`
+          ? 'Daily limit reached: AI Cover Art can be generated once per day. Resets at 00:00 KST!'
+          : 'AI 앨범 커버는 하루 최대 1회만 생성할 수 있습니다. 내일 0시(KST)에 다시 열립니다.'
+      );
+      return;
+    }
+    if (!isHubAdmin && Number(shellTokens) < effectiveCost) {
+      setError(
+        isEn
+          ? `Insufficient 🐚 Shells (${shellTokens}/${effectiveCost} · Earn Shells via Daily Missions!)`
+          : `🐚 조개가 부족합니다! (현재 ${shellTokens}개 / 필요 ${effectiveCost}개 · 오늘의 미션으로 조개 적립)`
       );
       onOpenShop?.({
-        requiredShells: COVER_SHELL_COST,
+        requiredShells: effectiveCost,
         featureName: isEn ? 'AI Cover Art Studio' : 'AI 앨범 커버 3종 생성',
       });
       return;
@@ -927,10 +940,12 @@ export default function AlbumCoverStudio({
       ]);
       const data = await res.json();
       if (!res.ok || data.status !== 'success') throw new Error(data.detail || (isEn ? 'Generation failed' : '생성 실패'));
-      if (data.tokens_remaining !== undefined && data.tokens_remaining !== null) {
+      if (data.economy && onApplyEconomy) {
+        onApplyEconomy(data.economy);
+      } else if (data.tokens_remaining !== undefined && data.tokens_remaining !== null) {
         onSyncShellTokens?.(data.tokens_remaining);
-      } else if (onConsumeShells) {
-        const spent = await onConsumeShells(COVER_SHELL_COST);
+      } else if (onConsumeShells && effectiveCost > 0) {
+        const spent = await onConsumeShells(effectiveCost);
         if (spent === false) {
           throw new Error(isEn ? 'Failed to deduct shells. Please check your balance.' : '조개 차감에 실패했어요. 보유 조개를 확인해 주세요.');
         }
@@ -1579,25 +1594,38 @@ export default function AlbumCoverStudio({
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', padding: '9px 12px', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
             {user ? (
-              <>
-                <span style={{ color: '#e4e4e7' }}>
-                  {isEn ? (
-                    <>
-                      🐚 Balance: <strong style={{ color: Number(shellTokens) >= COVER_SHELL_COST ? '#1ed760' : '#fbbf24' }}>{shellTokens}</strong> / Cost: <strong style={{ color: '#f9a8d4' }}>{COVER_SHELL_COST}</strong>
-                    </>
-                  ) : (
-                    <>
-                      🐚 보유 조개 <strong style={{ color: Number(shellTokens) >= COVER_SHELL_COST ? '#1ed760' : '#fbbf24' }}>{shellTokens}개</strong> / 1회 <strong style={{ color: '#f9a8d4' }}>{COVER_SHELL_COST}개</strong> 사용
-                    </>
-                  )}
-                </span>
-                <span style={{ color: '#a1a1aa', fontSize: '11px' }}>{isEn ? '+1 daily on analysis' : '매일 1곡 분석 시 +1개'}</span>
-              </>
+              isHubAdmin ? (
+                <>
+                  <span style={{ color: '#4ade80', fontWeight: 700 }}>
+                    {isEn ? 'ADMIN Unlimited Access (0 Shells spent)' : 'ADMIN 무제한 권한 적용 중 (조개 차감 없음)'}
+                  </span>
+                  <span style={{ color: '#a1a1aa', fontSize: '11px' }}>∞</span>
+                </>
+              ) : (
+                <>
+                  <span style={{ color: '#e4e4e7' }}>
+                    {isEn ? (
+                      <>
+                        🐚 Shells: <strong style={{ color: Number(shellTokens) >= effectiveCost ? '#1ed760' : '#fbbf24' }}>{shellTokens}/20</strong> / Cost: <strong style={{ color: '#f9a8d4' }}>{effectiveCost}</strong>
+                      </>
+                    ) : (
+                      <>
+                        🐚 보유 미션 조개 <strong style={{ color: Number(shellTokens) >= effectiveCost ? '#1ed760' : '#fbbf24' }}>{shellTokens}/20개</strong> / 1회 <strong style={{ color: '#f9a8d4' }}>{effectiveCost}개</strong>
+                      </>
+                    )}
+                  </span>
+                  <span style={{ color: coverDailyRemaining > 0 ? '#a1a1aa' : '#f87171', fontSize: '11px' }}>
+                    {isEn
+                      ? `Daily ${coverDailyRemaining}/1 left`
+                      : `오늘 남은 생성 ${coverDailyRemaining}/1회`}
+                  </span>
+                </>
+              )
             ) : (
               <span style={{ color: '#fbbf24' }}>
                 {isEn
-                  ? `Sign in required · Earn +1 🐚 daily on track analysis (${COVER_SHELL_COST} Shells per run)`
-                  : `로그인 후 이용 가능 · 매일 1곡 분석 시 🐚 조개 +1개 (${COVER_SHELL_COST}개로 3종 생성)`}
+                  ? `Sign in required · Earn Mission Shells via Daily Missions (${COVER_SHELL_COST} Shells · 1/day)`
+                  : `로그인 후 이용 가능 · 1일 1회 생성 · 🐚 조개 ${COVER_SHELL_COST}개 (미션으로 무료 적립)`}
               </span>
             )}
           </div>
@@ -1611,15 +1639,15 @@ export default function AlbumCoverStudio({
             <button
               type="button"
               onClick={handleRequestGenerate}
-              disabled={loading}
+              disabled={loading || (!isHubAdmin && user && coverDailyRemaining <= 0)}
               style={{
                 flex: 1,
                 padding: '14px',
                 borderRadius: '12px',
                 border: 'none',
                 cursor: loading ? 'wait' : 'pointer',
-                background: (!user || Number(shellTokens) < COVER_SHELL_COST) ? 'linear-gradient(90deg,#3f3f46,#27272a)' : 'linear-gradient(90deg,#1ed760,#16a34a)',
-                color: (!user || Number(shellTokens) < COVER_SHELL_COST) ? '#e4e4e7' : '#04130a',
+                background: (!user || (!isHubAdmin && (coverDailyRemaining <= 0 || Number(shellTokens) < effectiveCost))) ? 'linear-gradient(90deg,#3f3f46,#27272a)' : 'linear-gradient(90deg,#1ed760,#16a34a)',
+                color: (!user || (!isHubAdmin && (coverDailyRemaining <= 0 || Number(shellTokens) < effectiveCost))) ? '#e4e4e7' : '#04130a',
                 fontWeight: 900,
                 fontSize: '13.5px',
                 opacity: loading ? 0.7 : 1,
@@ -1634,15 +1662,25 @@ export default function AlbumCoverStudio({
                   <span>{isEn ? 'Sign In & Generate Covers' : '로그인하고 앨범 커버 생성'}</span>
                   <span className="btn-shell-badge muted">🐚 {COVER_SHELL_COST}</span>
                 </>
-              ) : Number(shellTokens) < COVER_SHELL_COST ? (
+              ) : isHubAdmin ? (
                 <>
-                  <span>{isEn ? `Low Shells · ${shellTokens} left` : `조개 충전 필요 · 보유 ${shellTokens}`}</span>
-                  <span className="btn-shell-badge muted">🐚 {COVER_SHELL_COST}</span>
+                  <span>{isEn ? 'Generate 3 Album Covers' : '앨범 커버 3종 생성'}</span>
+                  <span className="btn-shell-badge">ADMIN ∞</span>
+                </>
+              ) : coverDailyRemaining <= 0 ? (
+                <>
+                  <span>{isEn ? 'Daily Limit Used (1/1)' : '오늘 생성 완료 (1일 1회 제한)'}</span>
+                  <span className="btn-shell-badge muted">0 / 1</span>
+                </>
+              ) : Number(shellTokens) < effectiveCost ? (
+                <>
+                  <span>{isEn ? `Low Shells · ${shellTokens} left` : `미션으로 조개 모으기 · 보유 ${shellTokens}`}</span>
+                  <span className="btn-shell-badge muted">🐚 {effectiveCost}</span>
                 </>
               ) : (
                 <>
                   <span>{isEn ? 'Generate 3 Album Covers' : '앨범 커버 3종 생성'}</span>
-                  <span className="btn-shell-badge">🐚 {COVER_SHELL_COST}</span>
+                  <span className="btn-shell-badge">🐚 {effectiveCost}</span>
                 </>
               )}
             </button>
@@ -1883,26 +1921,28 @@ export default function AlbumCoverStudio({
         </div>
       )}
 
-      {/* 업그레이드 모달 */}
+      {/* 안내 모달 */}
       {showUpgrade && (
         <div onClick={() => setShowUpgrade(false)} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
           <div onClick={(e) => e.stopPropagation()} className="glass-panel" style={{ maxWidth: '360px', width: '100%', padding: '22px', borderRadius: '16px', background: '#14141a', border: '1px solid rgba(30,215,96,0.4)' }}>
             <div style={{ fontSize: '17px', fontWeight: 900, color: '#1ed760', marginBottom: '8px' }}>
-              {isEn ? 'PRO Feature' : 'PRO 전용 기능'}
+              {isEn ? 'Mission Shells Required' : '미션 조개 안내'}
             </div>
             <div style={{ fontSize: '13px', color: '#d4d4d8', lineHeight: 1.7, marginBottom: '16px' }}>
               {isEn
-                ? 'Generating 3 Big-Data AI Cover Art concepts and high-resolution 3000px exports require PRO or credits.'
-                : '빅데이터 AI 앨범 커버 3종 생성과 고해상도 PNG 다운로드는 PRO 또는 크레딧 결제 후 이용할 수 있어요.'}
+                ? 'AI Cover Art (3 concepts + 3000px export) uses 5 Mission Shells (max 1/day). Earn Shells for free via Daily Missions!'
+                : 'AI 앨범 커버 3종 생성은 1일 최대 1회, 미션 조개 5개로 무료 이용할 수 있어요. 오늘의 미션에서 조개를 모아보세요!'}
             </div>
-            <button type="button" onClick={() => alert(isEn ? 'Payment gateway integration coming soon.' : '결제 연동 준비 중입니다. (PG/크레딧 결제 모듈을 이 버튼에 연결하세요)')} style={{ width: '100%', padding: '12px', borderRadius: '10px', border: 'none', background: '#1ed760', color: '#04130a', fontWeight: 900, cursor: 'pointer', marginBottom: '8px' }}>
-              {isEn ? 'Upgrade to PRO / Get Credits' : 'PRO 업그레이드 / 크레딧 결제'}
+            <button
+              type="button"
+              onClick={() => {
+                setShowUpgrade(false);
+                onOpenShop?.({ requiredShells: effectiveCost, featureName: isEn ? 'AI Cover Art Studio' : 'AI 앨범 커버 3종 생성' });
+              }}
+              style={{ width: '100%', padding: '12px', borderRadius: '10px', border: 'none', background: '#1ed760', color: '#04130a', fontWeight: 900, cursor: 'pointer', marginBottom: '8px' }}
+            >
+              {isEn ? 'View Daily Missions →' : '오늘의 미션 보기 →'}
             </button>
-            {import.meta.env.DEV && (
-              <button type="button" onClick={activatePro} style={{ width: '100%', padding: '10px', borderRadius: '10px', border: '1px dashed #71717a', background: 'transparent', color: '#a1a1aa', cursor: 'pointer', marginBottom: '8px', fontSize: '12px' }}>
-                {isEn ? '(DEV) Enable PRO Preview' : '(개발용) PRO 체험 활성화'}
-              </button>
-            )}
             <button type="button" onClick={() => setShowUpgrade(false)} style={{ width: '100%', padding: '8px', background: 'transparent', border: 'none', color: '#71717a', cursor: 'pointer', fontSize: '12px' }}>
               {isEn ? 'Close' : '닫기'}
             </button>
@@ -1999,17 +2039,26 @@ export default function AlbumCoverStudio({
         isOpen={showShellConfirm}
         onClose={() => setShowShellConfirm(false)}
         onConfirm={executeGenerate}
-        cost={COVER_SHELL_COST}
+        cost={effectiveCost}
         currentBalance={Number(shellTokens ?? 0)}
+        isAdmin={isHubAdmin}
         lang={lang}
         onOpenShop={onOpenShop}
-        title={isEn ? `🐚 ${COVER_SHELL_COST} Shells required` : `🐚 조개 ${COVER_SHELL_COST}개가 필요해요!`}
+        title={
+          isHubAdmin
+            ? (isEn ? 'Generate 3 Covers (ADMIN ∞)?' : '앨범 커버 3종 생성 (ADMIN)')
+            : (isEn ? `🐚 ${effectiveCost} Shells required` : `🐚 조개 ${effectiveCost}개가 필요해요!`)
+        }
         message={
           isEn
-            ? 'KKIRI will paint 3 custom cover concepts.\nReady to start?'
-            : 'KKIRI가 물감 풀어서 3종 커버를 그려드릴게요.\n지금 바로 시작할까요?'
+            ? 'KKIRI will paint 3 custom cover concepts (Daily limit: 1/day).\nReady to start?'
+            : 'KKIRI가 물감 풀어서 3종 커버를 그려드릴게요 (하루 최대 1회).\n지금 바로 시작할까요?'
         }
-        confirmLabel={isEn ? `🐚 Spend ${COVER_SHELL_COST} & Start` : `🐚 ${COVER_SHELL_COST}개 쓰고 시작`}
+        confirmLabel={
+          isHubAdmin
+            ? (isEn ? 'Generate Covers (ADMIN ∞)' : '커버 생성 (ADMIN)')
+            : (isEn ? `🐚 Spend ${effectiveCost} & Start` : `🐚 ${effectiveCost}개 쓰고 시작`)
+        }
         cancelLabel={isEn ? 'Cancel' : '취소'}
       />
     </div>

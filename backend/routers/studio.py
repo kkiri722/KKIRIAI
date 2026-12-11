@@ -24,15 +24,19 @@ from mastering_engine import (
     render_master_preview,
     render_master_preview_from_cache,
 )
+from hub_economy import (
+    EconomyError,
+    HUB_ECONOMY,
+    is_admin_email,
+    verify_supabase_user_token,
+)
 from runtime import (
     DEEP_COACH_GUARD,
-    DEEP_COACH_SHELL_COST,
-    MASTER_MP3_SHELL_COST,
-    MASTER_WAV_SHELL_COST,
     audio_concurrency_slot,
     check_predict_quota,
     extract_bearer_token,
     get_client_ip,
+    is_delegated_hub_request,
     save_checked_audio_upload,
 )
 
@@ -85,8 +89,23 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         authorization: str | None = Header(default=None),
     ):
         bearer = extract_bearer_token(authorization)
-        wallet = DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=DEEP_COACH_SHELL_COST)
-        user_id = wallet["user_id"]
+        user_info = verify_supabase_user_token(bearer)
+        user_id = user_info["user_id"]
+        user_is_admin = is_admin_email(user_info.get("email"))
+        delegated_hub = is_delegated_hub_request(request)
+        if delegated_hub:
+            if not user_is_admin:
+                st = HUB_ECONOMY.get_status(user_id, is_admin=False)
+                if int((st.get("daily_pass") or {}).get("deep_coach_used") or 0) <= 0:
+                    raise HTTPException(
+                        status_code=402,
+                        detail="통합웹에서 Deep Coach 일일 패스 또는 미션 조개 승인 후 다시 시도해 주세요.",
+                    )
+        else:
+            try:
+                HUB_ECONOMY.verify_can_use(user_id, "deep_coach", is_admin=user_is_admin)
+            except EconomyError as exc:
+                raise exc.to_http() from exc
 
         DEEP_COACH_GUARD.check_quota(get_client_ip(request))
         if not DEEP_COACH_GUARD.acquire_user_inflight(user_id):
@@ -161,19 +180,24 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                 lang=lang,
             )
 
-            deduct = DEEP_COACH_GUARD.consume_user_shells(
-                bearer,
-                cost=DEEP_COACH_SHELL_COST,
-                feature="deep_coach",
-                meta={"daw": daw_id, "lang": lang},
-            )
+            if delegated_hub:
+                econ = HUB_ECONOMY.get_status(user_id, is_admin=user_is_admin)
+                deduct = {"shells_spent": 0, "used_source": "hub_delegated", "economy": econ}
+            else:
+                try:
+                    deduct = HUB_ECONOMY.consume_feature(user_id, "deep_coach", is_admin=user_is_admin)
+                except EconomyError as exc:
+                    raise exc.to_http() from exc
+                econ = deduct["economy"]
             return {
                 "status": "success",
                 "file_name": file.filename,
                 "highlight_offset": round(float(hl_offset), 2),
                 "deep_coach": coach_res,
-                "shells_spent": DEEP_COACH_SHELL_COST,
-                "tokens_remaining": deduct.get("tokens"),
+                "shells_spent": int(deduct.get("shells_spent") or 0),
+                "used_source": deduct.get("used_source"),
+                "tokens_remaining": econ.get("mission_shells", 0),
+                "economy": econ,
             }
         except HTTPException:
             raise
@@ -288,11 +312,25 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         authorization: str | None = Header(default=None),
     ):
         fmt_norm = "wav" if str(output_format).strip().lower() == "wav" else "mp3"
-        master_cost = MASTER_WAV_SHELL_COST if fmt_norm == "wav" else MASTER_MP3_SHELL_COST
 
         bearer = extract_bearer_token(authorization)
-        wallet = DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=master_cost)
-        user_id = wallet["user_id"]
+        user_info = verify_supabase_user_token(bearer)
+        user_id = user_info["user_id"]
+        user_is_admin = is_admin_email(user_info.get("email"))
+        delegated_hub = is_delegated_hub_request(request)
+        if delegated_hub:
+            if not user_is_admin:
+                st = HUB_ECONOMY.get_status(user_id, is_admin=False)
+                if int((st.get("daily_pass") or {}).get("master_used") or 0) <= 0:
+                    raise HTTPException(
+                        status_code=402,
+                        detail="통합웹에서 마스터링 일일 패스 또는 미션 조개 승인 후 다시 시도해 주세요.",
+                    )
+        else:
+            try:
+                HUB_ECONOMY.verify_can_use(user_id, "mastering", is_admin=user_is_admin)
+            except EconomyError as exc:
+                raise exc.to_http() from exc
 
         DEEP_COACH_GUARD.check_quota(get_client_ip(request))
         if not DEEP_COACH_GUARD.acquire_user_inflight(user_id):
@@ -320,13 +358,17 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                     genre_norm,
                 )
 
-            deduct = DEEP_COACH_GUARD.consume_user_shells(
-                bearer,
-                cost=master_cost,
-                feature=f"master_{fmt_norm}",
-                meta={"style": style_norm, "intensity": inten_norm, "genre": genre_norm, "format": fmt_norm},
-            )
-            tokens_rem = deduct.get("tokens")
+            if delegated_hub:
+                econ = HUB_ECONOMY.get_status(user_id, is_admin=user_is_admin)
+                deduct = {"shells_spent": 0, "used_source": "hub_delegated", "economy": econ}
+            else:
+                try:
+                    deduct = HUB_ECONOMY.consume_feature(user_id, "mastering", is_admin=user_is_admin)
+                except EconomyError as exc:
+                    raise exc.to_http() from exc
+                econ = deduct["economy"]
+            tokens_rem = econ.get("mission_shells", 0)
+            spent_shells = int(deduct.get("shells_spent") or 0)
 
             raw_stem = os.path.splitext(os.path.basename(file.filename or "track"))[0]
             safe_ascii = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_stem).strip("_") or "kkiri_track"
@@ -337,7 +379,8 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
             headers = {
                 "Content-Disposition": f'attachment; filename="{dl_name_ascii}"; filename*=UTF-8\'\'{dl_name_utf8}',
                 "X-KKIRI-Master-Metrics": metrics_b64,
-                "X-KKIRI-Shells-Spent": str(master_cost),
+                "X-KKIRI-Shells-Spent": str(spent_shells),
+                "X-KKIRI-Used-Source": str(deduct.get("used_source") or "daily_pass"),
                 "X-KKIRI-Tokens-Remaining": "" if tokens_rem is None else str(tokens_rem),
                 "Cache-Control": "no-store",
             }

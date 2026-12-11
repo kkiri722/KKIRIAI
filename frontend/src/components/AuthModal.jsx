@@ -531,7 +531,7 @@ export default function AuthModal({
           <p style={{ fontSize: '11px', color: '#a1a1aa', textAlign: 'center', lineHeight: 1.5, margin: '6px 0 0' }}>
             계속 진행하면{' '}
             <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#1ed760', textDecoration: 'underline' }}>
-              이용약관·환불규정
+              이용약관
             </a>
             {' '}및{' '}
             <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#1ed760', textDecoration: 'underline' }}>

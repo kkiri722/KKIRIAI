@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Callable
@@ -46,10 +47,10 @@ MAX_AUDIO_BYTES = int(os.environ.get("MAX_AUDIO_MB", "50")) * 1024 * 1024
 MAX_AUDIO_DURATION_SEC = float(os.environ.get("MAX_AUDIO_DURATION_SEC", "360"))
 
 DEEP_COACH_SHELL_COST = 3
-COVER_SHELL_COST = 15
-TITLE_SHELL_COST = 5
-MASTER_MP3_SHELL_COST = 3
-MASTER_WAV_SHELL_COST = 5
+COVER_SHELL_COST = 5
+TITLE_SHELL_COST = 3
+MASTER_MP3_SHELL_COST = 2
+MASTER_WAV_SHELL_COST = 2
 
 DEEP_COACH_GUARD = SupabaseShellGuard()
 
@@ -270,6 +271,32 @@ def extract_bearer_token(authorization: str | None) -> str:
     if len(parts) == 2 and parts[0].lower() == "bearer":
         return parts[1].strip()
     return ""
+
+
+_DELEGATED_HUB_HOSTS = {
+    "kkiriplug.com",
+    "www.kkiriplug.com",
+}
+
+
+def is_delegated_hub_request(request: Request | None) -> bool:
+    """Return True when a request comes from the unified KKIRI the plug web app,
+    which already manages daily pass & mission shell deductions on its Hub backend."""
+    if request is None:
+        return False
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return False
+    if str(headers.get("x-kkiri-hub-consumed") or "").strip() == "1":
+        return True
+    origin = str(headers.get("origin") or "").strip()
+    if not origin:
+        return False
+    try:
+        host = (urllib.parse.urlparse(origin).hostname or "").strip().lower()
+    except Exception:
+        return False
+    return host in _DELEGATED_HUB_HOSTS or host.endswith(".kkiriplug.pages.dev")
 
 
 def check_predict_quota(ip: str) -> None:

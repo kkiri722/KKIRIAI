@@ -21,6 +21,12 @@ _HERE_DIR = os.path.dirname(os.path.abspath(__file__))
 if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
 
+from hub_economy import (  # noqa: E402
+    EconomyError,
+    HUB_ECONOMY,
+    is_admin_email,
+    verify_supabase_user_token,
+)
 from runtime import (  # noqa: E402
     DEEP_COACH_GUARD,
     DEFAULT_CHART_DNA,
@@ -30,7 +36,7 @@ from runtime import (  # noqa: E402
     extract_bearer_token,
     get_client_ip,
     get_monthly_chart_db,
-    hash_claim_token,
+    is_delegated_hub_request,
     save_checked_audio_upload,
 )
 from pro_dsp import extract_studio_pro_metering  # noqa: E402
@@ -43,15 +49,26 @@ app = FastAPI(title="KKIRI AI Sound Producer - Dual-Brain Hit Predictor API")
 
 ALLOWED_ORIGINS = [
     "https://kkiri-ai.netlify.app",
+    "https://www.kkiriplug.com",
+    "https://kkiriplug.com",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:5174",
     "http://127.0.0.1:5174",
 ]
+_EXTRA_CORS = [
+    o.strip()
+    for o in os.environ.get("KKIRI_CORS_ORIGINS", "").split(",")
+    if o.strip()
+]
+for _origin in _EXTRA_CORS:
+    if _origin not in ALLOWED_ORIGINS:
+        ALLOWED_ORIGINS.append(_origin)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=r"^https://[a-z0-9-]+\.kkiriplug\.pages\.dev$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "X-KKIRI-Device"],
@@ -59,6 +76,7 @@ app.add_middleware(
         "Content-Disposition",
         "X-KKIRI-Master-Metrics",
         "X-KKIRI-Shells-Spent",
+        "X-KKIRI-Used-Source",
         "X-KKIRI-Tokens-Remaining",
     ],
 )
@@ -1023,6 +1041,19 @@ async def predict_hit(
     check_predict_quota(client_ip)
     ensure_monthly_chart_fresh()
 
+    bearer = extract_bearer_token(authorization)
+    delegated_hub = is_delegated_hub_request(request)
+    user_info = None
+    user_is_admin = False
+    if bearer:
+        user_info = verify_supabase_user_token(bearer)
+        user_is_admin = is_admin_email(user_info.get("email"))
+        if not delegated_hub:
+            try:
+                HUB_ECONOMY.verify_can_use(user_info["user_id"], "single_analysis", is_admin=user_is_admin)
+            except EconomyError as exc:
+                raise exc.to_http() from exc
+
     temp_path = None
     try:
         temp_path = await save_checked_audio_upload(
@@ -1225,16 +1256,34 @@ async def predict_hit(
             viral_hook=viral_hook,
         )
 
-        bearer = extract_bearer_token(authorization)
-        daily_reward = (
-            DEEP_COACH_GUARD.reward_daily_analysis_shell(
-                bearer,
-                device_hash=hash_claim_token(x_kkiri_device),
-                ip_hash=hash_claim_token(client_ip),
-            )
-            if bearer
-            else None
-        )
+        daily_reward = None
+        economy_payload = None
+        if user_info and not delegated_hub:
+            try:
+                consume_res = HUB_ECONOMY.consume_feature(
+                    user_info["user_id"],
+                    "single_analysis",
+                    is_admin=user_is_admin,
+                )
+                economy_payload = consume_res["economy"]
+            except EconomyError as exc:
+                raise exc.to_http() from exc
+            try:
+                mission_res = HUB_ECONOMY.complete_mission(
+                    user_info["user_id"],
+                    "single_analysis",
+                    is_admin=user_is_admin,
+                )
+                economy_payload = mission_res["economy"]
+                daily_reward = {
+                    "awarded": not bool(mission_res.get("already_completed")),
+                    "tokens": economy_payload.get("mission_shells", 0),
+                    "shells_added": int(mission_res.get("awarded_shells") or 0),
+                    "master_bonus_added": int(mission_res.get("master_bonus_added") or 0),
+                    "launch_bonus_awarded": False,
+                }
+            except Exception as exc:
+                print(f"[predict_hit] mission reward warning: {exc}")
 
         res_payload = {
             "status": "success",
@@ -1299,6 +1348,8 @@ async def predict_hit(
         }
         if daily_reward is not None:
             res_payload["daily_analysis_reward"] = daily_reward
+        if economy_payload is not None:
+            res_payload["economy"] = economy_payload
         return res_payload
     except HTTPException:
         raise

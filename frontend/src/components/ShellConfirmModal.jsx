@@ -1,5 +1,4 @@
 import React from 'react';
-import { isPlayBillingPlatform } from '../utils/playBilling';
 
 export default function ShellConfirmModal({
   isOpen,
@@ -9,6 +8,7 @@ export default function ShellConfirmModal({
   message,
   cost = 3,
   currentBalance = 0,
+  isAdmin = false,
   confirmLabel,
   cancelLabel,
   lang = 'ko',
@@ -16,9 +16,10 @@ export default function ShellConfirmModal({
 }) {
   if (!isOpen) return null;
   const isEn = lang === 'en';
-  const showBillingUi = isPlayBillingPlatform();
-  const isShort = Number(currentBalance) < Number(cost);
-  const remaining = Math.max(0, Number(currentBalance) - Number(cost));
+  const effectiveCost = isAdmin ? 0 : Number(cost || 0);
+  const isFree = effectiveCost <= 0;
+  const isShort = !isAdmin && effectiveCost > 0 && Number(currentBalance) < effectiveCost;
+  const remaining = Math.max(0, Number(currentBalance) - effectiveCost);
 
   return (
     <div
@@ -97,14 +98,24 @@ export default function ShellConfirmModal({
             fontWeight: 700,
           }}
         >
-          {isEn ? (
+          {isAdmin ? (
             <>
-              <span>Current Balance 🐚 {currentBalance}</span>
+              <span>{isEn ? 'ADMIN Unlimited' : 'ADMIN 관리자 계정'}</span>
+              <span style={{ color: '#1ed760' }}>{isEn ? '0 Shells deducted' : '패스/조개 차감 없음'}</span>
+            </>
+          ) : isFree ? (
+            <>
+              <span>{isEn ? 'Daily Free Pass Applied' : '오늘 무료 일일 패스 적용'}</span>
+              <span style={{ color: '#1ed760' }}>{isEn ? '0 Shells deducted' : '조개 차감 없음 (0개)'}</span>
+            </>
+          ) : isEn ? (
+            <>
+              <span>Mission Shells 🐚 {currentBalance}</span>
               <span style={{ color: '#1ed760' }}>After 🐚 {remaining}</span>
             </>
           ) : (
             <>
-              <span>현재 보유 🐚 {currentBalance}개</span>
+              <span>보유 미션 조개 🐚 {currentBalance}개</span>
               <span style={{ color: '#1ed760' }}>사용 후 🐚 {remaining}개</span>
             </>
           )}
@@ -153,10 +164,8 @@ export default function ShellConfirmModal({
             }}
           >
             {isShort && onOpenShop
-              ? (showBillingUi
-                  ? (isEn ? '🐚 Get Shells' : '🐚 조개 충전하기')
-                  : (isEn ? '🐚 How to Get Shells' : '🐚 조개 안내 보기'))
-              : (confirmLabel || (isEn ? `Spend 🐚 ${cost}` : `🐚 ${cost}개 사용하기`))}
+              ? (isEn ? 'Open Daily Missions →' : '오늘의 미션 보기 →')
+              : (confirmLabel || (isFree ? (isEn ? 'Start Free' : '무료로 시작하기') : (isEn ? `Spend 🐚 ${effectiveCost}` : `🐚 ${effectiveCost}개 사용하기`)))}
           </button>
         </div>
       </div>

@@ -288,7 +288,7 @@ export default function WhatsNewModal({ forceOpen = false, onCloseForce, suspend
               }}
             >
               <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#a1a1aa', textDecoration: 'none' }}>
-                {isEn ? 'Terms & Refund' : '이용약관·환불규정'}
+                {isEn ? 'Terms of Service' : '이용약관'}
               </a>
               <span>·</span>
               <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#a1a1aa', textDecoration: 'none' }}>

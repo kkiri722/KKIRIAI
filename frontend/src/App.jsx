@@ -6,10 +6,9 @@ const MasteringStudio = lazy(() => import('./components/MasteringStudio'));
 const AlbumCoverStudio = lazy(() => import('./components/AlbumCoverStudio'));
 const AuthModal = lazy(() => import('./components/AuthModal'));
 const WhatsNewModal = lazy(() => import('./components/WhatsNewModal'));
-const ShellShopModal = lazy(() => import('./components/ShellShopModal'));
+const DailyMissionsModal = lazy(() => import('./components/DailyMissionsModal'));
 import { supabase, getFreshAccessToken } from './supabaseClient';
 import { getInitialLang, setStoredLang } from './utils/i18n';
-import { isPlayBillingPlatform, recoverUnconsumedPlayPurchases } from './utils/playBilling';
 import {
   HISTORY_STORAGE_KEY,
   MAX_HISTORY_ITEMS,
@@ -21,6 +20,7 @@ import './App.css';
 
 const MASCOT_URL = "/icon-192.png";
 const KAKAO_OPENCHAT_URL = "https://open.kakao.com/me/kkiriai";
+const KKIRI_PLUG_URL = "https://www.kkiriplug.com/";
 const ENABLE_AUTO_MASTER_PREWARM = true;
 const MAX_PREWARM_FILE_BYTES = 15 * 1024 * 1024;
 
@@ -52,8 +52,8 @@ const FAQ_ITEMS_KO = [
   },
   {
     id: 'q5',
-    q: 'Q5. 🐚 조개 토큰은 어떻게 모으고 어디에 사용하나요?',
-    a: '정식 런칭 기념으로 가입 시 웰컴 조개 4개 + 첫 1곡 분석 완료 시 +6개(총 10개)를 선물해 드리며, 이후 매일 1곡 분석할 때마다 🐚 조개 1개가 적립됩니다. 1곡 기본 분석·AI 마스터링 30초 A/B 미리듣기·라임 체커는 언제나 자유롭게 이용 가능하며, 1곡 실전 청음 Deep Coach(🐚 3개)·AI 마스터링 MP3 저장(🐚 3개)·AI 마스터링 WAV 저장(🐚 5개)·타이틀곡 선정(🐚 5개)·AI 앨범 커버 3종(🐚 15개)에 조개가 사용됩니다.',
+    q: 'Q5. 🐚 일일 무료 패스와 미션 조개는 어떻게 이용하나요?',
+    a: '매일 자정(KST)마다 1곡 기본 분석(일 10회)·AI 마스터링(일 1회 무료 + 미션 보너스)·Deep Coach(일 1회 무료)·라임 체커(무제한)·30초 A/B 미리듣기(무제한)가 무료로 초기화됩니다. 출석 체크(3일 +2 · 7일 +4)·1곡 분석·라임 체커 및 공식 통합웹(kkiriplug.com) 미션으로 미션 조개(최대 20개 · 30일 순차 소멸)를 모으면 추가 마스터링(2개), 추가 Deep Coach(3개), 타이틀 선정(3개), AI 앨범 커버(5개·일 1회)를 모두 무료로 이용할 수 있어요!',
   },
 ];
 
@@ -80,8 +80,8 @@ const FAQ_ITEMS_EN = [
   },
   {
     id: 'q5',
-    q: 'Q5. How do I earn and spend 🐚 Shell Tokens?',
-    a: 'To celebrate our official launch, new members get 4 Welcome Shells + 6 bonus Shells on their first Single Track analysis (10 total), plus +1 gift Shell every day thereafter. Standard Single Track Analysis, 30s AI Mastering A/B Previews, and Rhyme Checker are always open, while 🐚 Shells unlock Deep Coach Audio Audition (3 🐚), AI Mastering MP3 Export (3 🐚), AI Mastering WAV Export (5 🐚), Multi-Track Title Picker (5 🐚), and AI Cover 3-Concept Studio (15 🐚).',
+    q: 'Q5. How do Daily Free Passes and Mission 🐚 Shells work?',
+    a: 'Every midnight (KST), your Daily Free Pass resets with 10 Track Analyses, 1 Free Full AI Mastering (+ mission bonuses), 1 Free Deep Coach Audition, and unlimited Rhyme Checker & 30s A/B previews. Complete missions in-app (Check-in, Track Analysis, Rhyme Checker) or on our unified web hub (kkiriplug.com) to collect Mission Shells (up to 20 cap, 30-day FIFO validity) for extra Mastering (2 🐚), extra Deep Coach (3 🐚), Multi-Track Title Picker (3 🐚), and AI Cover Art (5 🐚, 1/day).',
   },
 ];
 
@@ -92,7 +92,7 @@ const GUIDE_STEPS_KO = [
     title: 'STEP 1 · 1곡 정밀 분석 & 사운드 닥터 / Deep Coach',
     bullets: [
       '음원을 업로드하면 듀얼 브레인 히트 점수와 프로 스튜디오 음향 계측, 하이라이트·숏폼 킬링파트를 무료로 분석합니다.',
-      "결과 화면의 무료 'AI 사운드 닥터'가 핵심 개선 포인트를 1줄씩 짚어주며, 실측 기반 믹싱·마스터링 정밀 파라미터 처방과 하이라이트 정밀 청음 코멘트는 'Deep Coach (🐚 3개)'에서 받아보세요.",
+      "결과 화면의 무료 'AI 사운드 닥터'가 핵심 개선 포인트를 1줄씩 짚어주며, 실측 기반 믹싱·마스터링 처방과 하이라이트 청음 코멘트는 'Deep Coach (매일 1회 무료 · 추가 🐚 3개)'에서 받아보세요.",
       '우측 상단 [리포트 카드 저장 (PNG)] 버튼으로 인스타 스토리용 인증 카드를 소장할 수 있습니다.',
     ],
   },
@@ -102,7 +102,7 @@ const GUIDE_STEPS_KO = [
     title: 'STEP 2 · AI 마스터링 (KKIRI MASTER)',
     bullets: [
       '밸런스·펀치·선명 3가지 질감과 3단계 음압 강도를 고르고 하이라이트 30초 Before/After A/B 비교를 먼저 들어보세요.',
-      '귀로 직접 듣고 마음에 들 때만 풀버전 MP3 320k(🐚 3개) 또는 무손실 WAV 48kHz(🐚 5개)를 다운로드할 수 있습니다.',
+      '귀로 직접 듣고 마음에 들 때만 풀버전 MP3 320k 또는 무손실 WAV 48kHz(매일 1회 무료 · 미션 시 추가 +1회 · 이후 🐚 2개)를 저장할 수 있습니다.',
     ],
   },
   {
@@ -138,7 +138,7 @@ const GUIDE_STEPS_EN = [
     title: 'STEP 1 · Single Track Analysis, Sound Doctor & Deep Coach',
     bullets: [
       'Upload a track for free Dual-Brain Hit scoring, Pro Studio audio metering, highlight & short-form hook tracking.',
-      'Get free 1-line improvement takeaways from AI Sound Doctor, or unlock Deep Coach (3 🐚) for highlight ear audition, timestamp notes, and studio-calibrated mix/mastering parameter prescriptions.',
+      'Get free 1-line improvement takeaways from AI Sound Doctor, or unlock Deep Coach (1 Free daily · then 3 🐚) for highlight ear audition, timestamp notes, and studio-calibrated mix/mastering parameter prescriptions.',
       'Export a shareable studio card via [Save Report Card (PNG)].',
     ],
   },
@@ -148,7 +148,7 @@ const GUIDE_STEPS_EN = [
     title: 'STEP 2 · KKIRI MASTER (AI Mastering)',
     bullets: [
       'Audition 30-second Before / After A/B masters across Balanced, Punch, and Bright characters with 3 loudness intensities.',
-      'Export full-track 320kbps MP3 (3 🐚) or 48kHz lossless WAV (5 🐚) only when your ears love the result.',
+      'Export full-track 320kbps MP3 or 48kHz lossless WAV (1 Free daily + mission bonuses · then 2 🐚) only when your ears love the result.',
     ],
   },
   {
@@ -181,6 +181,8 @@ const GUIDE_STEPS_EN = [
 export default function App() {
   const [user, setUser] = useState(null);
   const [wallet, setWallet] = useState(null);
+  const [hubEconomy, setHubEconomy] = useState(null);
+  const [economyLoading, setEconomyLoading] = useState(false);
   const [shellToast, setShellToast] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [shellShopOpen, setShellShopOpen] = useState(false);
@@ -327,7 +329,6 @@ export default function App() {
   };
   const [lang, setLang] = useState(() => getInitialLang());
   const isEn = lang === 'en';
-  const showBillingUi = isPlayBillingPlatform();
   const langRef = useRef(lang);
   const syncingRef = useRef(false);
   const syncedUserIdRef = useRef(null);
@@ -765,7 +766,38 @@ export default function App() {
     }, 600);
   };
 
-  // 유저 로그인 시 지갑 조회 및 1일 1회 '🐚 조개' 토큰(+1개) 자동 지급
+  // 유저 로그인 시 통합 일일 패스·미션 조개(/api/hub/economy) 동기화 및 구 지갑 자동 이관
+  const applyHubEconomyPayload = (nextEcon) => {
+    if (!nextEcon || typeof nextEcon !== 'object') return;
+    setHubEconomy(nextEcon);
+    if (nextEcon.mission_shells !== undefined && nextEcon.mission_shells !== null) {
+      setWallet((prev) => ({
+        ...(prev || {}),
+        tokens: Number(nextEcon.mission_shells),
+      }));
+    }
+  };
+
+  const refreshHubEconomy = async () => {
+    if (!supabase) return null;
+    setEconomyLoading(true);
+    try {
+      const accessToken = await getFreshAccessToken();
+      if (!accessToken) return null;
+      const res = await fetch(`${API_BASE_URL}/api/hub/economy`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      if (data) applyHubEconomyPayload(data);
+      return data;
+    } catch {
+      return null;
+    } finally {
+      setEconomyLoading(false);
+    }
+  };
+
   const syncUserProfileAndAttendance = async (currentUser) => {
     if (!supabase || !currentUser || syncingRef.current) return;
     if (syncedUserIdRef.current === currentUser.id) return;
@@ -773,75 +805,43 @@ export default function App() {
     syncedUserIdRef.current = currentUser.id;
 
     try {
-      // 서버 측 보안 RPC (sync_studio_wallet)로 지갑·웰컴 상태 동기화
       const fallbackName =
         currentUser.user_metadata?.full_name ||
         currentUser.email?.split('@')[0] ||
         'Producer';
 
-      const recoverPendingPurchases = async () => {
-        try {
-          const accessToken = await getFreshAccessToken();
-          if (!accessToken) return;
-          const rec = await recoverUnconsumedPlayPurchases({
-            apiBaseUrl: API_BASE_URL,
-            accessToken,
-            getAccessToken: getFreshAccessToken,
-          });
-          if (rec.recoveredCount > 0 && rec.latestTokens !== null) {
-            setWallet((prev) => ({
-              ...(prev || { user_id: currentUser.id, display_name: fallbackName }),
-              tokens: rec.latestTokens,
-            }));
-            setShellToast(
-              langRef.current === 'en'
-                ? `🐚 Restored +${rec.totalShellsAdded} Shells from pending Play purchase! (Balance: ${rec.latestTokens})`
-                : `🐚 미지급 결제 복구 완료! 조개 +${rec.totalShellsAdded}개가 지급됐어요. (보유 ${rec.latestTokens}개)`
-            );
-            setTimeout(() => setShellToast(''), 5000);
-          }
-        } catch { /* silent Play recovery */ }
-      };
+      setWallet((prev) => ({
+        ...(prev || {}),
+        user_id: currentUser.id,
+        display_name: fallbackName,
+        tokens: Number(prev?.tokens ?? 0),
+      }));
 
-      const { data: rpcRes, error: rpcErr } = await supabase.rpc('sync_studio_wallet', {
-        p_email: String(currentUser.email || ''),
-        p_display_name: String(fallbackName),
-        p_provider: String(currentUser.app_metadata?.provider || 'email'),
-      });
-
-      if (!rpcErr && rpcRes) {
-        const nextTokens = Number(rpcRes.tokens ?? 0);
-        setWallet({ user_id: currentUser.id, display_name: fallbackName, tokens: nextTokens });
-        if (rpcRes.welcome_bonus) {
-          let alreadyWelcomed = false;
-          const welcomeKey = `kkiri_welcomed_${currentUser.id}`;
-          try {
-            alreadyWelcomed = localStorage.getItem(welcomeKey) === '1';
-            if (!alreadyWelcomed) localStorage.setItem(welcomeKey, '1');
-          } catch { /* ignore storage errors */ }
-          if (!alreadyWelcomed) {
-            setWelcomeModal({ displayName: fallbackName, tokens: nextTokens });
-          }
-        }
-        await recoverPendingPurchases();
+      // 1) 통합 허브 경제 동기화 (/api/hub/economy 내부에서 구 user_wallets -> hub_mission_wallets 1회 자동 이관 포함)
+      const econ = await refreshHubEconomy();
+      if (econ) {
+        setWallet({
+          user_id: currentUser.id,
+          display_name: fallbackName,
+          tokens: Number(econ.mission_shells ?? 0),
+        });
         return;
       }
 
-      if (rpcErr) {
-        console.warn('sync_studio_wallet RPC 조회 전환:', rpcErr.message || rpcErr);
-      }
-
-      // RLS 정책상 클라이언트 직접 쓰기는 금지되어 있으므로 읽기 전용 조회만 수행
-      const { data: walletData } = await supabase
-        .from('user_wallets')
-        .select('user_id, display_name, tokens')
+      // 2) 백엔드 슬립/오프라인 시 폴백 조회
+      const { data: hubWallet } = await supabase
+        .from('hub_mission_wallets')
+        .select('user_id, tokens')
         .eq('user_id', currentUser.id)
         .maybeSingle();
 
-      if (walletData) {
-        setWallet(walletData);
+      if (hubWallet) {
+        setWallet({
+          user_id: currentUser.id,
+          display_name: fallbackName,
+          tokens: Number(hubWallet.tokens ?? 0),
+        });
       }
-      await recoverPendingPurchases();
     } catch (err) {
       syncedUserIdRef.current = null;
       console.warn('프로필/조개 토큰 동기화 예외:', err);
@@ -869,6 +869,7 @@ export default function App() {
       } else {
         syncedUserIdRef.current = null;
         setWallet(null);
+        setHubEconomy(null);
         setWelcomeModal(null);
         setShellToast('');
       }
@@ -885,6 +886,7 @@ export default function App() {
     syncedUserIdRef.current = null;
     setUser(null);
     setWallet(null);
+    setHubEconomy(null);
     setWelcomeModal(null);
     setShellToast('');
     setDeleteAccountOpen(false);
@@ -937,6 +939,7 @@ export default function App() {
       syncedUserIdRef.current = null;
       setUser(null);
       setWallet(null);
+      setHubEconomy(null);
       setWelcomeModal(null);
       closeMyPage();
       setShellToast(
@@ -1021,6 +1024,31 @@ export default function App() {
     setWallet((prev) => ({ ...(prev || {}), tokens: Number(nextTokens) }));
   };
 
+  const handleCompleteRhymeMission = async () => {
+    if (!supabase || !user) return;
+    try {
+      const token = await getFreshAccessToken();
+      if (!token) return;
+      const res = await fetch(`${API_BASE_URL}/api/hub/missions/rhyme_checker/complete`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.economy) {
+        applyHubEconomyPayload(data.economy);
+      }
+      if (data && !data.already_completed && Number(data.awarded_shells || 0) > 0) {
+        const bal = data.economy?.mission_shells ?? 0;
+        setShellToast(
+          langRef.current === 'en'
+            ? `✍️ Rhyme Checker mission complete! +${data.awarded_shells} 🐚 (Balance: ${bal})`
+            : `✍️ 라임 체커 미션 완료! 미션 조개 +${data.awarded_shells}개 지급 (보유 ${bal}/20개)`
+        );
+        setTimeout(() => setShellToast(''), 5500);
+      }
+    } catch { /* ignore background mission sync */ }
+  };
+
   const handleAnalysisShellReward = (reward) => {
     if (!reward) return;
     const nextTokens = Number(reward.tokens ?? 0);
@@ -1029,15 +1057,11 @@ export default function App() {
     }
     if (reward.awarded) {
       const added = Number(reward.shells_added || 1);
-      const isLaunchBonus = Boolean(reward.launch_bonus_awarded) || added > 1;
+      const bonusMaster = Number(reward.master_bonus_added || 0);
       setShellToast(
-        isLaunchBonus
-          ? (langRef.current === 'en'
-              ? `🎉 Launch Bonus! +${added} 🐚 Shells gifted for your first track analysis! (Balance: ${nextTokens})`
-              : `🎉 정식 런칭 선물! 첫 곡 분석 보너스 🐚 조개 +${added}개가 적립됐어요! (보유 ${nextTokens}개)`)
-          : (langRef.current === 'en'
-              ? `🐚 Daily track analyzed! KKIRI gifted you +1 Shell! (Balance: ${nextTokens})`
-              : `🐚 오늘의 첫 곡 분석 완료! 끼리가 조개 +1개를 선물해줬어요! (보유 ${nextTokens}개)`)
+        langRef.current === 'en'
+          ? `🐚 Daily track mission complete! +${added} 🐚${bonusMaster > 0 ? ` & +${bonusMaster} Free Mastering` : ''}! (Balance: ${nextTokens})`
+          : `🐚 1곡 분석 미션 완료! 미션 조개 +${added}개${bonusMaster > 0 ? ` · 마스터링 무료 +${bonusMaster}회` : ''} 지급! (보유 ${nextTokens}/20개)`
       );
       setTimeout(() => setShellToast(''), 6000);
     }
@@ -1113,12 +1137,16 @@ export default function App() {
                 type="button"
                 className="header-shell-pill"
                 onClick={() => openShellShop()}
-                title={showBillingUi ? (isEn ? 'Top up Shells' : '조개 충전하기') : (isEn ? 'My Shell Wallet' : '내 조개 지갑 안내')}
+                title={isEn ? 'Daily Pass & Missions' : '오늘의 미션 · 일일 패스 열기'}
               >
-                <span className="header-shell-count">🐚 {wallet?.tokens ?? 0}</span>
-                {showBillingUi && (
-                  <span className="header-shell-charge">{isEn ? '+ Top Up' : '+ 충전'}</span>
-                )}
+                <span className="header-shell-count">
+                  🐚 {hubEconomy?.mission_shells ?? wallet?.tokens ?? 0}/{hubEconomy?.max_shells ?? 20}
+                </span>
+                {hubEconomy?.is_admin ? (
+                  <span className="header-shell-charge">ADMIN</span>
+                ) : (hubEconomy?.remaining_missions_count ?? 0) > 0 ? (
+                  <span className="header-shell-charge">{isEn ? 'Missions' : '미션'}</span>
+                ) : null}
               </button>
               <button
                 type="button"
@@ -1341,7 +1369,9 @@ export default function App() {
           freeCredits={999}
           lang={lang}
           history={history}
-          shellTokens={Number(wallet?.tokens ?? 0)}
+          shellTokens={Number(hubEconomy?.mission_shells ?? wallet?.tokens ?? 0)}
+          hubEconomy={hubEconomy}
+          onApplyEconomy={applyHubEconomyPayload}
           onOpenAuth={() => setAuthModalOpen(true)}
           onSyncShellTokens={handleSyncShellTokens}
           onAnalysisShellReward={handleAnalysisShellReward}
@@ -1363,7 +1393,10 @@ export default function App() {
           <Suspense fallback={<div className="glass-panel" style={{ padding: '28px', textAlign: 'center', color: '#a1a1aa', fontSize: '13px' }}>{isEn ? 'Loading AI Mastering Studio...' : 'AI 마스터링 스튜디오 불러오는 중...'}</div>}>
             <MasteringStudio
               user={user}
-              shellTokens={Number(wallet?.tokens ?? 0)}
+              shellTokens={Number(hubEconomy?.mission_shells ?? wallet?.tokens ?? 0)}
+              hubEconomy={hubEconomy}
+              onApplyEconomy={applyHubEconomyPayload}
+              onRefreshEconomy={refreshHubEconomy}
               lang={lang}
               incomingTrack={masterIncomingTrack}
               prewarmedMaster={prewarmedMaster}
@@ -1382,7 +1415,7 @@ export default function App() {
       <div style={{ display: activeStudioTab === 'rhyme' ? 'block' : 'none' }}>
         {visitedTabs.rhyme && (
           <Suspense fallback={<div className="glass-panel" style={{ padding: '28px', textAlign: 'center', color: '#a1a1aa', fontSize: '13px' }}>{isEn ? 'Loading Rhyme Studio...' : '라임 스튜디오 불러오는 중...'}</div>}>
-            <RhymeChecker lang={lang} />
+            <RhymeChecker lang={lang} user={user} onCompleteRhymeMission={handleCompleteRhymeMission} />
           </Suspense>
         )}
       </div>
@@ -1393,7 +1426,9 @@ export default function App() {
             <TitleSelector
               lang={lang}
               user={user}
-              shellTokens={Number(wallet?.tokens ?? 0)}
+              shellTokens={Number(hubEconomy?.mission_shells ?? wallet?.tokens ?? 0)}
+              hubEconomy={hubEconomy}
+              onApplyEconomy={applyHubEconomyPayload}
               onOpenAuth={() => setAuthModalOpen(true)}
               onConsumeShells={handleConsumeShells}
               onSyncShellTokens={handleSyncShellTokens}
@@ -1408,7 +1443,9 @@ export default function App() {
           <Suspense fallback={<div className="glass-panel" style={{ padding: '28px', textAlign: 'center', color: '#a1a1aa', fontSize: '13px' }}>{isEn ? 'Loading Cover Studio...' : '앨범 커버 스튜디오 불러오는 중...'}</div>}>
             <AlbumCoverStudio
               user={user}
-              shellTokens={Number(wallet?.tokens ?? 0)}
+              shellTokens={Number(hubEconomy?.mission_shells ?? wallet?.tokens ?? 0)}
+              hubEconomy={hubEconomy}
+              onApplyEconomy={applyHubEconomyPayload}
               lang={lang}
               isActive={activeStudioTab === 'cover'}
               incomingTrack={coverIncomingTrack}
@@ -1444,11 +1481,12 @@ export default function App() {
         />
 
         {shellShopOpen && (
-          <ShellShopModal
+          <DailyMissionsModal
             isOpen={shellShopOpen}
             onClose={closeShellShop}
             user={user}
-            shellTokens={Number(wallet?.tokens ?? 0)}
+            economy={hubEconomy}
+            loading={economyLoading}
             lang={lang}
             apiBaseUrl={API_BASE_URL}
             contextHint={shellShopHint}
@@ -1456,7 +1494,9 @@ export default function App() {
               closeShellShop();
               setAuthModalOpen(true);
             }}
-            onSyncShellTokens={handleSyncShellTokens}
+            onApplyEconomy={applyHubEconomyPayload}
+            onRefreshEconomy={refreshHubEconomy}
+            onNavigateTab={(tab) => setActiveStudioTab(tab)}
           />
         )}
       </Suspense>
@@ -1507,14 +1547,24 @@ export default function App() {
                       <div>
                         <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#ffffff' }}>
                           {isEn ? userDisplayName : `${userDisplayName} 님`}
+                          {hubEconomy?.is_admin && (
+                            <span style={{ marginLeft: '7px', fontSize: '10px', padding: '2px 7px', borderRadius: '999px', background: 'rgba(30,215,96,0.16)', border: '1px solid rgba(30,215,96,0.45)', color: '#4ade80' }}>
+                              ADMIN 무제한
+                            </span>
+                          )}
                         </div>
                         <div style={{ fontSize: '11.5px', color: '#d4d4d8', marginTop: '3px' }}>
                           {isEn
-                            ? 'Analyze 1 track daily and KKIRI gifts you +1 🐚 Shell'
-                            : '매일 1곡 분석을 완료하면 끼리가 🐚 조개 +1개를 선물해줘요'}
+                            ? 'Daily free passes reset at midnight KST · Synced with kkiriplug.com'
+                            : '매일 자정 무료 일일 패스 리셋 · 통합웹(kkiriplug.com)과 실시간 연동'}
                         </div>
                       </div>
-                      <div
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeMyPage();
+                          openShellShop();
+                        }}
                         style={{
                           padding: '6px 12px',
                           borderRadius: '999px',
@@ -1523,15 +1573,18 @@ export default function App() {
                           color: '#1ed760',
                           fontSize: '13px',
                           fontWeight: 900,
+                          cursor: 'pointer',
                         }}
                       >
-                        {isEn ? `🐚 ${wallet?.tokens ?? 0}` : `🐚 ${wallet?.tokens ?? 0}개`}
-                      </div>
+                        {isEn
+                          ? `🐚 ${hubEconomy?.mission_shells ?? wallet?.tokens ?? 0}/${hubEconomy?.max_shells ?? 20}`
+                          : `🐚 ${hubEconomy?.mission_shells ?? wallet?.tokens ?? 0}/${hubEconomy?.max_shells ?? 20}개 · 미션 →`}
+                      </button>
                     </div>
                   ) : (
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                       <div style={{ fontSize: '12.5px', color: '#e4e4e7', fontWeight: 700 }}>
-                        {isEn ? 'Sign in for 4 Welcome Shells + 6 on 1st analysis (10 total)' : '로그인하면 웰컴 🐚 4개 + 첫 곡 분석 +6개 (총 10개)'}
+                        {isEn ? 'Sign in for daily free passes & up to 20 Mission Shells' : '로그인하면 매일 무료 일일 패스 + 미션 조개(최대 20개)'}
                       </div>
                       <button
                         type="button"
@@ -1568,6 +1621,28 @@ export default function App() {
                   </div>
                   <span className="mypage-tracks-count-pill">
                     {history.length} / {MAX_HISTORY_ITEMS} →
+                  </span>
+                </button>
+
+                {/* 1-3) 공식 통합웹(kkiriplug.com) 바로가기 */}
+                <button
+                  type="button"
+                  className="mypage-tracks-entry-card"
+                  style={{ borderColor: 'rgba(56, 189, 248, 0.32)', background: 'rgba(14, 24, 38, 0.55)' }}
+                  onClick={() => window.open(KKIRI_PLUG_URL, '_blank', 'noopener,noreferrer')}
+                >
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 900, color: '#e0f2fe' }}>
+                      {isEn ? '🌐 KKIRI Unified Web Hub (kkiriplug.com)' : '🌐 KKIRI 공식 통합웹 (kkiriplug.com)'}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#bae6fd', marginTop: '3px' }}>
+                      {isEn
+                        ? 'Same account synced · Community, Release Tools & Extra Shell Missions'
+                        : '조개가 부족할 땐 통합웹 무료 미션(커뮤니티·발매검수·퀴즈)으로 조개 추가 획득 가능'}
+                    </div>
+                  </div>
+                  <span className="mypage-tracks-count-pill" style={{ color: '#7dd3fc', borderColor: 'rgba(56,189,248,0.4)' }}>
+                    {isEn ? 'Open ↗' : '열기 ↗'}
                   </span>
                 </button>
 
@@ -1709,8 +1784,8 @@ export default function App() {
                     </div>
                     <div className="mypage-delete-confirm-desc">
                       {isEn
-                        ? `Your profile, check-ins, saved reports (${history.length}), and remaining ${wallet?.tokens ?? 0} Shells will be permanently deleted right away. Paid purchase records are kept anonymized for 5 years per law.`
-                        : `프로필·출석 기록·저장된 분석 곡(${history.length}곡)과 잔여 조개(${wallet?.tokens ?? 0}개)가 즉시 영구 삭제되며 복구할 수 없습니다. 유료 결제 기록만 전자상거래법에 따라 익명화 분리 후 5년 보관됩니다.`}
+                        ? `Your profile, check-ins, saved reports (${history.length}), and remaining ${hubEconomy?.mission_shells ?? wallet?.tokens ?? 0} Mission Shells will be permanently deleted right away.`
+                        : `프로필·출석 기록·저장된 분석 곡(${history.length}곡)과 보유 미션 조개(${hubEconomy?.mission_shells ?? wallet?.tokens ?? 0}개)가 즉시 영구 삭제되며 복구할 수 없습니다.`}
                     </div>
                     <label className="mypage-delete-check-label">
                       <input
@@ -1758,7 +1833,7 @@ export default function App() {
                 <div style={{ paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11px', color: '#71717a' }}>
                   <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Privacy Policy' : '개인정보처리방침'}</a>
                   <span>·</span>
-                  <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Terms & Refunds' : '이용약관·환불규정'}</a>
+                  <a href="/terms.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Terms & Policy' : '이용약관·운영정책'}</a>
                   <span>·</span>
                   <a href="/delete-account.html" target="_blank" rel="noreferrer" style={{ color: '#71717a', textDecoration: 'none' }}>{isEn ? 'Account & Data Deletion' : '계정 및 데이터 삭제 안내'}</a>
                   {user && (
@@ -2094,18 +2169,18 @@ export default function App() {
             <div className="kkiri-welcome-gifts">
               <div className="kkiri-welcome-gift-row">
                 <span className="kkiri-welcome-gift-label">
-                  {isEn ? '🎁 Welcome Gift' : '🎁 가입 환영 선물'}
+                  {isEn ? '🎫 Daily Free Pass' : '🎫 매일 무료 일일 패스'}
                 </span>
                 <strong className="kkiri-welcome-gift-val">
-                  {isEn ? `🐚 ${welcomeModal.tokens} Shells credited` : `🐚 조개 ${welcomeModal.tokens}개 지급 완료`}
+                  {isEn ? '10 Analyses · 1 Master · 1 Coach' : '분석 10회 · 마스터링 1회 · 코치 1회'}
                 </strong>
               </div>
               <div className="kkiri-welcome-gift-row">
                 <span className="kkiri-welcome-gift-label">
-                  {isEn ? '✨ 1st Track Bonus' : '✨ 첫 1곡 분석 선물'}
+                  {isEn ? '🐚 Mission Shells' : '🐚 미션 조개 (최대 20개)'}
                 </span>
                 <strong className="kkiri-welcome-gift-val accent">
-                  {isEn ? '+6 🐚 more (10 total)' : '첫 곡 분석 시 🐚 +6개 (총 10개)'}
+                  {isEn ? 'Synced with kkiriplug.com' : '출석·미션 적립 · kkiriplug.com 연동'}
                 </strong>
               </div>
             </div>

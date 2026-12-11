@@ -7,24 +7,38 @@ import hmac
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel
 
+from hub_economy import (
+    EconomyError,
+    FeatureKey,
+    HUB_ECONOMY,
+    MAX_MISSION_SHELLS,
+    is_admin_email,
+    verify_supabase_user_token,
+)
 from runtime import (
-    DEEP_COACH_GUARD,
     TITLE_SHELL_COST,
     check_billing_quota,
     extract_bearer_token,
     get_client_ip,
-    hash_claim_token,
 )
 
 from billing import (
     fetch_purchase_history as _fetch_billing_history,
-    get_catalog_payload as _get_billing_catalog,
     load_billing_config as _load_billing_config,
     sync_google_play_voided_purchases as _sync_voided_purchases,
     verify_and_credit_google_play_purchase as _verify_and_credit_google_play,
 )
 
 router = APIRouter(tags=["billing"])
+
+
+class ConsumePassRequest(BaseModel):
+    feature: FeatureKey
+
+
+class RefundPassRequest(BaseModel):
+    feature: FeatureKey
+    shells_spent: int = 0
 
 
 class GooglePlayVerifyRequest(BaseModel):
@@ -37,7 +51,88 @@ class GooglePlayVerifyRequest(BaseModel):
 
 @router.get("/api/billing/catalog")
 async def get_billing_catalog():
-    return _get_billing_catalog()
+    return {
+        "billing_enabled": False,
+        "service_available": False,
+        "in_twa_billing": False,
+        "products": [],
+    }
+
+
+@router.get("/api/hub/economy")
+async def get_hub_economy(
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    check_billing_quota(get_client_ip(request))
+    bearer = extract_bearer_token(authorization)
+    user = verify_supabase_user_token(bearer)
+    try:
+        return HUB_ECONOMY.get_status(
+            user["user_id"],
+            is_admin=is_admin_email(user.get("email")),
+        )
+    except EconomyError as exc:
+        raise exc.to_http() from exc
+
+
+@router.post("/api/hub/missions/{mission_key}/complete")
+async def complete_hub_mission(
+    mission_key: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    check_billing_quota(get_client_ip(request))
+    bearer = extract_bearer_token(authorization)
+    user = verify_supabase_user_token(bearer)
+    try:
+        return HUB_ECONOMY.complete_mission(
+            user["user_id"],
+            mission_key,
+            is_admin=is_admin_email(user.get("email")),
+        )
+    except EconomyError as exc:
+        raise exc.to_http() from exc
+
+
+@router.post("/api/hub/passes/consume")
+async def consume_hub_pass(
+    payload: ConsumePassRequest,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    check_billing_quota(get_client_ip(request))
+    bearer = extract_bearer_token(authorization)
+    user = verify_supabase_user_token(bearer)
+    try:
+        return HUB_ECONOMY.consume_feature(
+            user["user_id"],
+            payload.feature,
+            is_admin=is_admin_email(user.get("email")),
+        )
+    except EconomyError as exc:
+        raise exc.to_http() from exc
+
+
+@router.post("/api/hub/passes/refund")
+async def refund_hub_pass(
+    payload: RefundPassRequest,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    check_billing_quota(get_client_ip(request))
+    bearer = extract_bearer_token(authorization)
+    user = verify_supabase_user_token(bearer)
+    safe_spent = max(0, min(MAX_MISSION_SHELLS, int(payload.shells_spent or 0)))
+    try:
+        return HUB_ECONOMY.refund_feature(
+            user["user_id"],
+            payload.feature,
+            safe_spent,
+            is_admin=is_admin_email(user.get("email")),
+        )
+    except EconomyError as exc:
+        raise exc.to_http() from exc
 
 
 @router.post("/api/billing/google-play/verify")
@@ -95,12 +190,28 @@ async def claim_analysis_reward_endpoint(
     bearer = extract_bearer_token(authorization)
     if not bearer:
         return {"status": "skipped", "daily_analysis_reward": None}
-    reward = DEEP_COACH_GUARD.reward_daily_analysis_shell(
-        bearer,
-        device_hash=hash_claim_token(x_kkiri_device),
-        ip_hash=hash_claim_token(get_client_ip(request)),
-    )
-    return {"status": "success", "daily_analysis_reward": reward}
+    user = verify_supabase_user_token(bearer)
+    try:
+        res = HUB_ECONOMY.complete_mission(
+            user["user_id"],
+            "single_analysis",
+            is_admin=is_admin_email(user.get("email")),
+        )
+    except EconomyError as exc:
+        raise exc.to_http() from exc
+    econ = res["economy"]
+    awarded = not bool(res.get("already_completed"))
+    return {
+        "status": "success",
+        "economy": econ,
+        "daily_analysis_reward": {
+            "awarded": awarded,
+            "tokens": econ.get("mission_shells", 0),
+            "shells_added": int(res.get("awarded_shells") or 0),
+            "master_bonus_added": int(res.get("master_bonus_added") or 0),
+            "launch_bonus_awarded": False,
+        },
+    }
 
 
 @router.post("/api/verify-title-shells")
@@ -110,8 +221,13 @@ async def verify_title_shells(
 ):
     check_billing_quota(get_client_ip(request))
     bearer = extract_bearer_token(authorization)
-    wallet = DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=TITLE_SHELL_COST)
-    return {"status": "ok", "tokens": wallet["tokens"]}
+    user = verify_supabase_user_token(bearer)
+    is_admin = is_admin_email(user.get("email"))
+    try:
+        status = HUB_ECONOMY.verify_can_use(user["user_id"], "title_picker", is_admin=is_admin)
+    except EconomyError as exc:
+        raise exc.to_http() from exc
+    return {"status": "ok", "tokens": status["tokens"], "is_admin": is_admin}
 
 
 @router.post("/api/consume-title-shells")
@@ -121,15 +237,16 @@ async def consume_title_shells(
 ):
     check_billing_quota(get_client_ip(request))
     bearer = extract_bearer_token(authorization)
-    DEEP_COACH_GUARD.verify_user_and_balance(bearer, required_shells=TITLE_SHELL_COST)
-    deduct = DEEP_COACH_GUARD.consume_user_shells(
-        bearer,
-        cost=TITLE_SHELL_COST,
-        feature="title_picker",
-        meta={"cost": TITLE_SHELL_COST},
-    )
+    user = verify_supabase_user_token(bearer)
+    is_admin = is_admin_email(user.get("email"))
+    try:
+        res = HUB_ECONOMY.consume_feature(user["user_id"], "title_picker", is_admin=is_admin)
+    except EconomyError as exc:
+        raise exc.to_http() from exc
+    econ = res["economy"]
     return {
         "status": "success",
-        "shells_spent": TITLE_SHELL_COST,
-        "tokens_remaining": deduct.get("tokens"),
+        "shells_spent": int(res.get("shells_spent", 0 if is_admin else TITLE_SHELL_COST)),
+        "tokens_remaining": econ.get("mission_shells", 0),
+        "economy": econ,
     }
