@@ -276,6 +276,7 @@ def extract_bearer_token(authorization: str | None) -> str:
 _DELEGATED_HUB_HOSTS = {
     "kkiriplug.com",
     "www.kkiriplug.com",
+    "kkiri-plug.pages.dev",
 }
 
 
@@ -296,7 +297,11 @@ def is_delegated_hub_request(request: Request | None) -> bool:
         host = (urllib.parse.urlparse(origin).hostname or "").strip().lower()
     except Exception:
         return False
-    return host in _DELEGATED_HUB_HOSTS or host.endswith(".kkiriplug.pages.dev")
+    return (
+        host in _DELEGATED_HUB_HOSTS
+        or host.endswith(".kkiriplug.pages.dev")
+        or host.endswith(".kkiri-plug.pages.dev")
+    )
 
 
 def check_predict_quota(ip: str) -> None:

@@ -51,6 +51,7 @@ ALLOWED_ORIGINS = [
     "https://kkiri-ai.netlify.app",
     "https://www.kkiriplug.com",
     "https://kkiriplug.com",
+    "https://kkiri-plug.pages.dev",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:5174",
@@ -68,7 +69,7 @@ for _origin in _EXTRA_CORS:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=r"^https://[a-z0-9-]+\.kkiriplug\.pages\.dev$",
+    allow_origin_regex=r"^https://([a-z0-9-]+\.)?kkiri-?plug\.pages\.dev$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "X-KKIRI-Device"],

@@ -322,7 +322,17 @@ class HubRouterIntegrationTests(unittest.TestCase):
         main_src = (Path(__file__).resolve().parent / "main.py").read_text(encoding="utf-8")
         self.assertIn("https://www.kkiriplug.com", main_src)
         self.assertIn("https://kkiriplug.com", main_src)
-        self.assertIn("kkiriplug\\.pages\\.dev", main_src)
+        self.assertIn("https://kkiri-plug.pages.dev", main_src)
+        self.assertIn("kkiri-?plug\\.pages\\.dev", main_src)
+
+        class _FakeReq:
+            def __init__(self, headers):
+                self.headers = headers
+
+        self.assertTrue(runtime.is_delegated_hub_request(_FakeReq({"origin": "https://kkiri-plug.pages.dev"})))
+        self.assertTrue(runtime.is_delegated_hub_request(_FakeReq({"origin": "https://preview-123.kkiri-plug.pages.dev"})))
+        self.assertTrue(runtime.is_delegated_hub_request(_FakeReq({"origin": "https://www.kkiriplug.com"})))
+        self.assertFalse(runtime.is_delegated_hub_request(_FakeReq({"origin": "https://kkiri-ai.netlify.app"})))
 
 
 if __name__ == "__main__":
