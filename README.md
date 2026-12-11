@@ -6,7 +6,7 @@
 > - 📦 레포: `kkiri722/KKIRIAI` (private, JavaScript)
 > - 🤖 Android: TWA `com.kkiriai.app` — v1.5.0 (vc7) Google Play 프로덕션 심사 제출 (2026-12-05, 문서상)
 > - 👤 개발: 대윤 (kkiri722, 1인 개발)
-> - 📝 작성 기준: 2026-12-11, 최신 커밋 `caacdc4` (2026-12-10 15:51 KST) 기준. 2026-12-11 개발 노트북 4종(아래 '개발 노트북' 절) 반영해 갱신했다.
+> - 📝 작성 기준: 2026-12-11, 최신 커밋 `caacdc4` (2026-12-10 15:51 KST) 기준. 2026-12-11 개발 노트북 4종('개발 노트북' 절)과 라임 엔진 검증 리포트(⑤ 라임 체커 절) 반영해 갱신했다.
 
 ---
 
@@ -176,7 +176,7 @@ KKIRIAI/
 
 - 한·영 G2P + 32차원 음운 임베딩 + CatBoost 타이트함 모델 (`CatBoostRegressor`가 `rhyme_tightness_catboost.cbm` 로드). `?` 빈칸 라임 단어 추천, 어절 단위 매칭, 인라인 편집·복사. 무료 (조개 비용 없음 — changelog 기준).
 - 모델 파일 (`backend/rhyme_models/`, 약 2.5MB): `phoneme_embeddings_32d.json`, `rapper_style_profiles.json`, `rhyme_lexicon_anonymized.json`, `rhyme_tightness_catboost.cbm`.
-- 성능 수치 (문서상 — 코드 미대조): "7,127곡·82,737 벌스·R²=0.9958·Spearman ρ=0.8407" 등은 `rhyme_engine.py`에서 확인되지 않았다.
+- **성능 수치 (검증 리포트 기준 — 2026-11-24, 로컬 `rhyme_workspace`의 학습 스크립트 + JSON 검증 리포트):** 7,127곡·82,737 벌스(학습 70,335건 + Holdout 12,402건), CatBoost GPU 학습, 피처 16개(길이 누수 피처 제거). Holdout **R² 0.9958, Spearman 0.9889, RMSE 1.7547, MAE 1.2255**. 과적합 감사: Train R² 0.9957 vs Holdout 0.9958 (gap 0.0001), 5-Fold 아티스트 분리 CV 평균 **R² 0.9950 (±0.0005)**, ROC-AUC 0.9995. KR→US Zero-Shot: **R² 0.9959**, Spearman 0.9897, ROC-AUC 0.9998, F1 0.9633. 3등급 분류 정확도 0.9808·Macro F1 0.9774, 가짜 라임·산문·자기반복 네거티브 차단율 ~100%. **인간 블라인드 순위 상관:** 45벌스 수정 후 Spearman **0.8397**(수정 전 0.7143), 미학습 30벌스 **0.8407** — README에 쓰던 'R²=0.9958/0.9950/0.9959, Spearman 0.8407'은 각각 Holdout·CV 평균·Zero-Shot·인간 블라인드 값이다. 피처 중요도 1위 `end_stem_rhyme_density` 30.19%.
 
 ### 마이페이지 Trend Lab — `App.jsx`, `components/TrendAnalyzer.jsx`
 
@@ -260,7 +260,7 @@ npm run build   # Netlify는 npm --prefix frontend run build 후 frontend/dist �
 ## 미확인 사항
 
 - Play Console 제출 상세 (2026-12-05 14:37 제출·번들 7·178개국·"검토 중")는 레포 내 근거가 없고 PROJECT_MASTER.md·LAUNCH_CHECKLIST 서술만 있다. 출시 국가 수는 문서 간에도 충돌한다 (177개국 vs 178개국 — Play Console 화면 기준 178개국으로 기록함).
-- 성능 수치 중 라임 관련(R²=0.9958/0.9950/0.9959, Spearman ρ=0.8407)은 라임 학습 노트북이 없어 코드·노트북 모두에서 대조되지 않았다. 히트 정밀도 71.3%·장르 상위 15% 77.99%·블라인드 검증은 2026-12-11 개발 노트북 반영으로 확인 처리했다 (위 '개발 노트북' 절 참조). Dual_Brain 문서 기재 R² 0.6868·Spearman 0.8289는 히트곡ver3 실행 결과(R² 0.5897)와 달라 미확인으로 남긴다.
+- 성능 수치 중 라임 관련은 2026-12-11 대윤이 제공한 `rhyme_workspace` 검증 리포트(2026-11-24)로 확인 처리했다 (위 ⑤ 라임 체커 절 참조). Dual_Brain 문서 기재 R² 0.6868·Spearman 0.8289는 히트곡ver3 실행 결과(R² 0.5897)와 달라 미확인으로 남긴다.
 - "Sound Doctor 21모듈"은 코드와 불일치한다 (코드는 M01~M18, 18개 모듈).
 - "12곡/15분 마스터링 클립 캐시", "5회 실패·10분 로그인 잠금" 수치는 커밋 메시지·문서상 주장으로 코드 미대조다.
 - 조개 보유 한도 20개·30일 만료는 이 레포에서 근거가 없다 (total_kkiri 쪽 정책이다).
