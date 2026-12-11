@@ -33,6 +33,15 @@
 
 총 **80개 커밋, 2026-11-18 ~ 2026-12-10, 단독 개발자 kkiri722**. 11월 30개, 12월 50개로, 12월 들어 속도가 붙었다.
 
+### 개발 노트북 — 모델의 출발점 (2026-11-11 ~ 11-18)
+
+커밋이 시작되기 전, 대윤이 Colab에서 직접 돌린 모델 개발 노트북 4종. Drive 히트송판별기/자료들에 보관돼 있다. README의 성능 수치 중 아래 것들은 이 노트북들의 **실행 결과**로 확인된 값이다.
+
+- **음악분석ver2.ipynb** (2026-11-11) — `musicdata.csv`(114,000곡) + `120mmusicdata.csv` 병합, 컬럼명 통일, 중복 제거·정밀 전처리. 실행 결과: 중복·결측 제거 후 89,741곡 → 최종 정예 **73,975곡**.
+- **음악분석머신러닝_고대윤.ipynb** (2026-11-12) — Kaggle Spotify Tracks Dataset으로 시작. 4등급 분류(45점 미만/45~59/60~79/80점 이상), 14개 피처, 로지스틱 회귀·랜덤포레스트·XGBoost 비교 후 3등급(40점 이하/41~64/65점 이상)으로 재설계, LightGBM·XGBoost·로지스틱 회귀 비교. **XGBoost 우승 (F1 0.552, 정확도 63.46%)**. 클래스 불균형(0등급 68%, 메가히트 0.7%) 때문에 정확도가 아닌 F1으로 평가한 과정이 그대로 남아 있다. 최종 모델을 `best_hit_model.pkl`·`music_scaler.pkl`·`model_columns.pkl`로 저장.
+- **히트곡ver3.ipynb** (2026-11-13) — 분류에서 회귀로 전환. **CatBoostRegressor + Optuna 튜닝** (최적 파라미터 `learning_rate 0.1074, depth 8, l2_leaf_reg 9.87`, Best RMSE 10.757, 테스트 R² 0.5897·RMSE 10.75). 실행 결과 비교표: 기존 Classifier v2.0(정확도 75.00%, 정밀도 57.0%, 재현율 48.0%) vs 신규 Regressor(글로벌 3등급 기준 정확도 72.47%, **히트곡 정밀도 71.3%**, 재현율 26.1%; 장르별 상위 15% 기준 정확도 **77.99%**). `dual_score_benchmarks.json` 생성(장르별·글로벌 백분위 테이블).
+- **KKIRI_Dual_Brain_ML_DL_Pipeline.ipynb** (2026-11-18) — Dual-Brain 아키텍처 전체를 정리한 기술 문서 겸 재현 코드. 엔진 A(CatBoost, 19개 피처, 5대 파생변수) + 엔진 B(LAION-CLAP + 5-Band 물리 스펙트럼) + 최종 결합 + 스마트 원석 게이트(엔진 A ≥75·엔진 B <70이면 종합 65.0~74.5점 '다이아몬드 원석') + 31곡/62건 블라인드 검증 결과까지 수록.
+
 - **2026-11-18 23:03** `aba0c25` — **첫 커밋** — KKIRI AI 시작. 백엔드 파일 추가, HF Space 동기화 GitHub Actions 워크플로
 - **2026-11-21** `8c65498` `5ae8531` `e9f4bb6` — **v1.1** — 20곡 성장 트래킹·히스토리 아카이브, 네이티브 뒤로가기·스플래시 UX, TWA `com.kkiriai.app` Play App Signing SHA-256 등록
 - **2026-11-24~25** `38acc31` 외 8개 — **v1.2** — AI 라임 체커 v3.3, 4탭 스튜디오 레이아웃. 라임 정밀화 연속 커밋 (어절 단위·모음 청사진·coda 대칭·plosive·cross-lingual 등)
@@ -50,20 +59,12 @@
 - **2026-12-09** `2ce9096`~`201870b` — 마스코트 로딩 WebP 교체, **AI 커버 15조개·6분 제한**, 믹스 수정 체크리스트, MS Store/Edge에서 Play 과금 UI 숨김
 - **2026-12-10 15:51** `caacdc4` — **최신 커밋** — 싱글 마스터 커버 생성, 클라이언트 에디션, AI XMP 메타데이터, 문구 수정
 
-### 개발 노트북 — 모델의 출발점 (2026-11-11 ~ 11-18)
-
-커밋이 시작되기 전, 대윤이 Colab에서 직접 돌린 모델 개발 노트북 4종. Drive 히트송판별기/자료들에 보관돼 있다. README의 성능 수치 중 아래 것들은 이 노트북들의 **실행 결과**로 확인된 값이다.
-
-- **음악분석ver2.ipynb** (2026-11-11) — `musicdata.csv`(114,000곡) + `120mmusicdata.csv` 병합, 컬럼명 통일, 중복 제거·정밀 전처리. 실행 결과: 중복·결측 제거 후 89,741곡 → 최종 정예 **73,975곡**.
-- **음악분석머신러닝_고대윤.ipynb** (2026-11-12) — Kaggle Spotify Tracks Dataset으로 시작. 4등급 분류(45점 미만/45~59/60~79/80점 이상), 14개 피처, 로지스틱 회귀·랜덤포레스트·XGBoost 비교 후 3등급(40점 이하/41~64/65점 이상)으로 재설계, LightGBM·XGBoost·로지스틱 회귀 비교. **XGBoost 우승 (F1 0.552, 정확도 63.46%)**. 클래스 불균형(0등급 68%, 메가히트 0.7%) 때문에 정확도가 아닌 F1으로 평가한 과정이 그대로 남아 있다. 최종 모델을 `best_hit_model.pkl`·`music_scaler.pkl`·`model_columns.pkl`로 저장.
-- **히트곡ver3.ipynb** (2026-11-13) — 분류에서 회귀로 전환. **CatBoostRegressor + Optuna 튜닝** (최적 파라미터 `learning_rate 0.1074, depth 8, l2_leaf_reg 9.87`, Best RMSE 10.757, 테스트 R² 0.5897·RMSE 10.75). 실행 결과 비교표: 기존 Classifier v2.0(정확도 75.00%, 정밀도 57.0%, 재현율 48.0%) vs 신규 Regressor(글로벌 3등급 기준 정확도 72.47%, **히트곡 정밀도 71.3%**, 재현율 26.1%; 장르별 상위 15% 기준 정확도 **77.99%**). `dual_score_benchmarks.json` 생성(장르별·글로벌 백분위 테이블).
-- **KKIRI_Dual_Brain_ML_DL_Pipeline.ipynb** (2026-11-18) — Dual-Brain 아키텍처 전체를 정리한 기술 문서 겸 재현 코드. 엔진 A(CatBoost, 19개 피처, 5대 파생변수) + 엔진 B(LAION-CLAP + 5-Band 물리 스펙트럼) + 최종 결합 + 스마트 원석 게이트(엔진 A ≥75·엔진 B <70이면 종합 65.0~74.5점 '다이아몬드 원석') + 31곡/62건 블라인드 검증 결과까지 수록.
-
 ### 출시 전 검증 (문서 기준)
 
 - **비공개 테스트 (v1.4 기준, `PRODUCTION_ACCESS_ANSWERS.md`):** 14일간 테스터 12명 이상 (작곡가, 힙합/팝 인디 아티스트, 믹싱 엔지니어, 일반 리스너, 지인 및 음악 작업 커뮤니티 모집), 실기기 Android 설치, 미발매 데모·가사 업로드 테스트. 14일간 크래시·ANR 0건, Zero-Retention 및 assetlinks.json 검증 완료. `.aab` 3차례 업데이트 (vc3→vc4→vc5).
 - **인앱결제 검증 (LAUNCH_CHECKLIST 기준):** SKU 4종 등록·활성화 및 실기기 내부 테스트 통과. 결제 → 서버 영수증 검증 → 조개 즉시 적립 → 소비 → 미지급 결제 자동 복구까지 검증 완료.
 - **출시 체크리스트 (2026-12-09 기준):** 백엔드 HEAD / 보안 하드닝 / 보수적 장르 마스터링(24-bit WAV) / 믹스 체크리스트 & 6분 제한 검증 완료. Supabase 결제·보너스 스키마 최종 재실행 검증 (2026-12-06).
+- **백엔드 테스트 (2026-12-11 실행 로그):** `python -m unittest backend/test_billing.py backend/test_cover.py backend/test_security.py backend/test_audio_limits.py backend/test_mastering.py` — **35/35 통과** (9.387초, OK). 과금 13건·커버 6건·보안 8건·오디오 제한 4건·마스터링 4건. 기존 '18/18 통과' 주장은 이 35건에 포함된다.
 
 ---
 
@@ -152,8 +153,7 @@ KKIRIAI/
 - **Deep Coach (`backend/deep_coach.py`, `POST /api/deep-coach`):** 36초 하이라이트를 24kHz 스테레오 96kbps MP3로 슬라이스해 Gemini 오디오 API에 전송한다. 모델 기본값 `gemini-3.5-flash`, 폴백 `gemini-3.8-flash` (환경변수 `GEMINI_AUDIO_MODEL`로 변경 가능). 6종 DAW 처방 (범용 DSP·Logic Pro·Ableton Live·FL Studio·Cubase·무료 플러그인). 비용 🐚3.
 - **리포트 PNG:** `html2canvas` + `jspdf` + `qrcode` (QR은 `https://kkiri-ai.netlify.app`을 가리킴). 20곡 성장 트래킹 (`MAX_HISTORY_ITEMS = 20`, `historyGrowth.js`).
 - **제한:** 프론트 `audioValidation.js` — 최대 25MB, 최대 360초(6분), MP3/WAV/M4A/FLAC. 백엔드 `runtime.py` 기본값은 50MB·360초로, 프론트/백엔드 용량 기본값이 다르다 (25MB vs 50MB).
-- **성능 수치 (개발 노트북 실행 결과로 확인):** 데이터 정제 114,000곡 → 73,975곡(음악분석ver2.ipynb 실행 결과), 히트 정밀도 **71.3%**, 장르별 상위 15% 정확도 **77.99%**(히트곡ver3.ipynb 실행 결과 비교표), 테스트 R² 0.5897·RMSE 10.75·Optuna 최적 파라미터(동일 노트북). **R² 0.6868·Spearman ρ 0.8289·Precision 85.7%는 v1.0 Anchor(73,975곡) 모델의 스케일**로, 통합 전 문서(커밋 `3c103e2~1`의 `PROJECT_CONTEXT.md`·`PROJECT_EVOLUTION_MASTER.md`)에 기록돼 있다 — 히트곡ver3 노트북의 테스트 R² 0.5897은 노트북 자체 테스트 실행값이라 다른 측정이라 충돌이 아니다. **v3.0 2단 엔진 블라인드 평가(`v3_evaluation_report.json`):** 엔진 A 전체 블라인드 셋(30,597건) R² 0.7892·Spearman 0.8828·정밀도 94.8%·Top15 97.5%, Anchor 단독(11,097건) R² 0.9803, 130k 신규 추출 단독 R² 0.6506, 엔진 B R² 0.8487·Spearman 0.9247. 단, 130k 합성 데이터는 폐기하고 순수 Anchor v1.0 스케일을 보존하는 정공법으로 선회했다(`PROJECT_EVOLUTION_MASTER.md`).
-- **블라인드 검증 (노트북 문서 기록):** 31곡 원본 vs 훼손본(6kHz LPF + -6.5dB + 노이즈) = 62건. 엔진 A는 훼손본에서도 -1.3점 이내로 방어, 엔진 B만 -24.9점 정직하게 감점 (Dual_Brain 노트북 7번 셀, `PROJECT_EVOLUTION_MASTER.md` 기록 인용).
+- **성능 수치 (개발 노트북 실행 결과로 확인):** 데이터 정제 114,000곡 → 73,975곡(음악분석ver2.ipynb 실행 결과), 히트 정밀도 **71.3%**, 장르별 상위 15% 정확도 **77.99%**(히트곡ver3.ipynb 실행 결과 비교표), 테스트 R² 0.5897·RMSE 10.75·Optuna 최적 파라미터(동일 노트북). **R² 0.6868·Spearman ρ 0.8289·Precision 85.7%는 v1.0 Anchor(73,975곡) 모델의 스케일**로, 통합 전 문서(커밋 `3c103e2~1`의 `PROJECT_CONTEXT.md`·`PROJECT_EVOLUTION_MASTER.md`)에 기록돼 있다 — 히트곡ver3 노트북의 테스트 R² 0.5897은 노트북 자체 테스트 실행값이라 다른 측정이라 충돌이 아니다. **v3.0 2단 엔진 블라인드 평가(`v3_evaluation_report.json`):** 엔진 A 전체 블라인드 셋(30,597건) R² 0.7892·Spearman 0.8828·정밀도 94.8%·Top15 97.5%, Anchor 단독(11,097건) R² 0.9803, 130k 신규 추출 단독 R² 0.6506, 엔진 B R² 0.8487·Spearman 0.9247. 단, 130k 합성 데이터는 폐기하고 순수 Anchor v1.0 스케일을 보존하는 정공법으로 선회했다(`PROJECT_EVOLUTION_MASTER.md`). 31곡/62건 6kHz LPF 블라인드 검증에서는 엔진 A가 -1.3점 이내로 방어하고 엔진 B만 -24.9점 감점했다(Dual_Brain 노트북 7번 셀, `PROJECT_EVOLUTION_MASTER.md` 기록 인용).
 
 ### ② AI 마스터링 — `frontend/src/components/MasteringStudio.jsx`, `backend/routers/studio.py`, `backend/mastering_engine.py`
 
@@ -256,15 +256,3 @@ npm run build   # Netlify는 npm --prefix frontend run build 후 frontend/dist �
 - **v2/v3 연구:** `v2_workspace/`·`v3_workspace/`의 스태킹 모델 실험은 연구용 격리 폴더로, 프로덕션 적용 여부는 미확인이다. 단, v3 블라인드 평가(`v3_evaluation_report.json`) 결과 130k 합성 데이터는 폐기하고 순수 Anchor v1.0 스케일 보존으로 선회한 결정은 문서에 남아 있다.
 
 ---
-
-## 미확인 사항
-
-- Play Console 제출 상세 (2026-12-05 14:37 제출·번들 7·178개국·"검토 중")는 레포 내 근거가 없고 PROJECT_MASTER.md·LAUNCH_CHECKLIST 서술만 있다. 출시 국가 수는 문서 간에도 충돌한다 (177개국 vs 178개국 — Play Console 화면 기준 178개국으로 기록함).
-- 성능 수치 중 라임 관련은 2026-12-11 대윤이 제공한 `rhyme_workspace` 검증 리포트(2026-11-24)로, Dual_Brain R² 0.6868·Spearman 0.8289는 통합 전 커밋 문서(`3c103e2~1`)와 v3 블라인드 평가 리포트로 확인 처리했다 (위 ① 1곡 분석 절 참조). R² 0.6868은 v1.0 Anchor 모델 스케일, 0.5897은 히트곡ver3 노트북 자체 테스트값으로 서로 다른 측정이다.
-- "Sound Doctor 21모듈"은 코드와 불일치한다 (코드는 M01~M18, 18개 모듈).
-- "12곡/15분 마스터링 클립 캐시" 수치는 문서상 주장으로 코드 미대조다. "5회 실패·10분 로그인 잠금"은 2026-12-11 테스트 실행(`test_login_lockout_after_5_consecutive_failures_for_10_minutes` 통과)으로 확인 처리했다.
-- 조개 보유 한도 20개·30일 만료는 이 레포에서 근거가 없다 (total_kkiri 쪽 정책이다).
-- SKU 실제 판매가는 코드상 폴백 가격뿐이다.
-- 월간 사용자 수·다운로드 수·매출 등은 레포에 없다.
-- 테스트: 2026-12-11 실행 로그로 **35/35 통과** 확인 (`python -m unittest backend/test_billing.py backend/test_cover.py backend/test_security.py backend/test_audio_limits.py backend/test_mastering.py`, 9.387초, OK) — 과금 13건·커버 6건·보안 8건·오디오 제한 4건·마스터링 4건. 기존 "18/18 통과" 주장은 이 35건에 포함된다.
-- Microsoft Store 출시 여부는 Deep Research 브리프(2026-12-09)에만 기재돼 있고 다른 문서에서 교차 확인되지 않았다.
