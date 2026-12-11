@@ -6,7 +6,7 @@
 > - 📦 레포: `kkiri722/KKIRIAI` (private, JavaScript)
 > - 🤖 Android: TWA `com.kkiriai.app` — v1.5.0 (vc7) Google Play 프로덕션 심사 제출 (2026-12-05, 문서상)
 > - 👤 개발: 대윤 (kkiri722, 1인 개발)
-> - 📝 작성 기준: 2026-12-11, 최신 커밋 `caacdc4` (2026-12-10 15:51 KST) 기준. 2026-12-11 개발 노트북 4종('개발 노트북' 절)과 라임 엔진 검증 리포트(⑤ 라임 체커 절) 반영해 갱신했다.
+> - 📝 작성 기준: 2026-12-11, 최신 커밋 `caacdc4` (2026-12-10 15:51 KST) 기준. 2026-12-11 개발 노트북 4종('개발 노트북' 절), 라임 엔진 검증 리포트(⑤ 라임 체커 절), Dual_Brain 근거·백엔드 테스트 로그(① 1곡 분석 절) 반영해 갱신했다.
 
 ---
 
@@ -152,7 +152,7 @@ KKIRIAI/
 - **Deep Coach (`backend/deep_coach.py`, `POST /api/deep-coach`):** 36초 하이라이트를 24kHz 스테레오 96kbps MP3로 슬라이스해 Gemini 오디오 API에 전송한다. 모델 기본값 `gemini-3.5-flash`, 폴백 `gemini-3.8-flash` (환경변수 `GEMINI_AUDIO_MODEL`로 변경 가능). 6종 DAW 처방 (범용 DSP·Logic Pro·Ableton Live·FL Studio·Cubase·무료 플러그인). 비용 🐚3.
 - **리포트 PNG:** `html2canvas` + `jspdf` + `qrcode` (QR은 `https://kkiri-ai.netlify.app`을 가리킴). 20곡 성장 트래킹 (`MAX_HISTORY_ITEMS = 20`, `historyGrowth.js`).
 - **제한:** 프론트 `audioValidation.js` — 최대 25MB, 최대 360초(6분), MP3/WAV/M4A/FLAC. 백엔드 `runtime.py` 기본값은 50MB·360초로, 프론트/백엔드 용량 기본값이 다르다 (25MB vs 50MB).
-- **성능 수치 (개발 노트북 실행 결과로 확인):** 데이터 정제 114,000곡 → 73,975곡(음악분석ver2.ipynb 실행 결과), 히트 정밀도 **71.3%**, 장르별 상위 15% 정확도 **77.99%**(히트곡ver3.ipynb 실행 결과 비교표), 테스트 R² 0.5897·RMSE 10.75·Optuna 최적 파라미터(동일 노트북). 단, Dual_Brain 노트북에 기재된 R² 0.6868·Spearman ρ 0.8289·'v3.0 블라인드 검증 85.7%'는 실행 출력과 달라 문서 기재값으로만 둔다.
+- **성능 수치 (개발 노트북 실행 결과로 확인):** 데이터 정제 114,000곡 → 73,975곡(음악분석ver2.ipynb 실행 결과), 히트 정밀도 **71.3%**, 장르별 상위 15% 정확도 **77.99%**(히트곡ver3.ipynb 실행 결과 비교표), 테스트 R² 0.5897·RMSE 10.75·Optuna 최적 파라미터(동일 노트북). **R² 0.6868·Spearman ρ 0.8289·Precision 85.7%는 v1.0 Anchor(73,975곡) 모델의 스케일**로, 통합 전 문서(커밋 `3c103e2~1`의 `PROJECT_CONTEXT.md`·`PROJECT_EVOLUTION_MASTER.md`)에 기록돼 있다 — 히트곡ver3 노트북의 테스트 R² 0.5897은 노트북 자체 테스트 실행값이라 다른 측정이라 충돌이 아니다. **v3.0 2단 엔진 블라인드 평가(`v3_evaluation_report.json`):** 엔진 A 전체 블라인드 셋(30,597건) R² 0.7892·Spearman 0.8828·정밀도 94.8%·Top15 97.5%, Anchor 단독(11,097건) R² 0.9803, 130k 신규 추출 단독 R² 0.6506, 엔진 B R² 0.8487·Spearman 0.9247. 단, 130k 합성 데이터는 폐기하고 순수 Anchor v1.0 스케일을 보존하는 정공법으로 선회했다(`PROJECT_EVOLUTION_MASTER.md`).
 - **블라인드 검증 (노트북 문서 기록):** 31곡 원본 vs 훼손본(6kHz LPF + -6.5dB + 노이즈) = 62건. 엔진 A는 훼손본에서도 -1.3점 이내로 방어, 엔진 B만 -24.9점 정직하게 감점 (Dual_Brain 노트북 7번 셀, `PROJECT_EVOLUTION_MASTER.md` 기록 인용).
 
 ### ② AI 마스터링 — `frontend/src/components/MasteringStudio.jsx`, `backend/routers/studio.py`, `backend/mastering_engine.py`
@@ -212,7 +212,7 @@ KKIRIAI/
 ## 보안 / Zero-Retention
 
 - **Zero-Retention (코드 확인):** `backend/main.py` (`finally: os.remove(temp_path)`), `routers/studio.py` 3곳의 `finally` 정리, `deep_coach.py`·`mastering_engine.py`의 임시파일 정리 ("Zero-Retention temp" 주석). FAQ 문구도 일치: "분석 및 마스터링 처리 직후 서버에서 즉시 영구 삭제". 외부 학습·보관 없음.
-- **보안 강화 (커밋 `948436c` 메시지 기준, 수치 미대조):** 5회 실패 로그인 잠금, HSTS/XFO 헤더, 과금 rate limit, 레거시 RPC 제거.
+- **보안 강화 (커밋 `948436c` 메시지 기준, 로그인 잠금은 테스트 실행으로 확인):** 5회 실패 로그인 잠금(2026-12-11 테스트 `test_login_lockout_after_5_consecutive_failures_for_10_minutes` 통과), HSTS/XFO 헤더, 과금 rate limit, 레거시 RPC 제거.
 - **서버 측 조개 보안:** 커밋 `17e6ddc`에서 서버 측 조개 검증 도입. 클라이언트 단독 차감 불가.
 - **법적 문서:** `terms.html` (웰컴 4+6 문구 동기화 `20906c4`), `privacy.html`, `delete-account.html`. 운영자 고대윤, 문의 메일 `436dus@gmail.com` (LAUNCH_CHECKLIST 기준).
 - **Play Billing 분기:** TWA(Digital Goods API) 안에서만 과금 UI 활성화, 웹·MS Store·Edge에서는 무료 지갑 안내로 분기 (커밋 `f449ab4`, `201870b`).
@@ -253,18 +253,18 @@ npm run build   # Netlify는 npm --prefix frontend run build 후 frontend/dist �
 - **v1.5 심사 결과 대기 (2026-12-12 14:37 KST = 제출 7일 지점):** 심사 통과 시 스토어 자산 유지 + 무료·출석제 운영, 리젝 시 인앱결제 완전 제거 및 웹 중심 전환 (로드맵 기준). 심사 중에는 이 레포를 동결한다.
 - **통합 서비스로 이관:** 신규 개발은 [total_kkiri](../total_kkiri/README.md)에서 진행. 6번째 스튜디오(유통 준비), 홈 대시보드, 커뮤니티, 출석제 조개가 그곳에 있다.
 - **v2.0 검토 (kkiri_ai.md, 2026-12-11 — 계획 문서, 완료된 사실 아님):** WebAudio 스트리밍 음압 페널티·재생환경 시뮬레이터, 15초 9:16 쇼츠 비디오 추출기, 조개 경제 개편안 (무료 지급 축소·보유 상한 6개·WAV 6개·커버 12개·₩3,900 스타터팩 등 — 제안 단계).
-- **v2/v3 연구:** `v2_workspace/`·`v3_workspace/`의 스태킹 모델 실험은 연구용 격리 폴더로, 프로덕션 적용 여부는 미확인이다.
+- **v2/v3 연구:** `v2_workspace/`·`v3_workspace/`의 스태킹 모델 실험은 연구용 격리 폴더로, 프로덕션 적용 여부는 미확인이다. 단, v3 블라인드 평가(`v3_evaluation_report.json`) 결과 130k 합성 데이터는 폐기하고 순수 Anchor v1.0 스케일 보존으로 선회한 결정은 문서에 남아 있다.
 
 ---
 
 ## 미확인 사항
 
 - Play Console 제출 상세 (2026-12-05 14:37 제출·번들 7·178개국·"검토 중")는 레포 내 근거가 없고 PROJECT_MASTER.md·LAUNCH_CHECKLIST 서술만 있다. 출시 국가 수는 문서 간에도 충돌한다 (177개국 vs 178개국 — Play Console 화면 기준 178개국으로 기록함).
-- 성능 수치 중 라임 관련은 2026-12-11 대윤이 제공한 `rhyme_workspace` 검증 리포트(2026-11-24)로 확인 처리했다 (위 ⑤ 라임 체커 절 참조). Dual_Brain 문서 기재 R² 0.6868·Spearman 0.8289는 히트곡ver3 실행 결과(R² 0.5897)와 달라 미확인으로 남긴다.
+- 성능 수치 중 라임 관련은 2026-12-11 대윤이 제공한 `rhyme_workspace` 검증 리포트(2026-11-24)로, Dual_Brain R² 0.6868·Spearman 0.8289는 통합 전 커밋 문서(`3c103e2~1`)와 v3 블라인드 평가 리포트로 확인 처리했다 (위 ① 1곡 분석 절 참조). R² 0.6868은 v1.0 Anchor 모델 스케일, 0.5897은 히트곡ver3 노트북 자체 테스트값으로 서로 다른 측정이다.
 - "Sound Doctor 21모듈"은 코드와 불일치한다 (코드는 M01~M18, 18개 모듈).
-- "12곡/15분 마스터링 클립 캐시", "5회 실패·10분 로그인 잠금" 수치는 커밋 메시지·문서상 주장으로 코드 미대조다.
+- "12곡/15분 마스터링 클립 캐시" 수치는 문서상 주장으로 코드 미대조다. "5회 실패·10분 로그인 잠금"은 2026-12-11 테스트 실행(`test_login_lockout_after_5_consecutive_failures_for_10_minutes` 통과)으로 확인 처리했다.
 - 조개 보유 한도 20개·30일 만료는 이 레포에서 근거가 없다 (total_kkiri 쪽 정책이다).
 - SKU 실제 판매가는 코드상 폴백 가격뿐이다.
 - 월간 사용자 수·다운로드 수·매출 등은 레포에 없다.
-- 테스트 통과 수 ("18/18 통과"는 PROJECT_MASTER.md 주장) — 테스트 파일은 존재하나 실행 결과는 미확인.
+- 테스트: 2026-12-11 실행 로그로 **35/35 통과** 확인 (`python -m unittest backend/test_billing.py backend/test_cover.py backend/test_security.py backend/test_audio_limits.py backend/test_mastering.py`, 9.387초, OK) — 과금 13건·커버 6건·보안 8건·오디오 제한 4건·마스터링 4건. 기존 "18/18 통과" 주장은 이 35건에 포함된다.
 - Microsoft Store 출시 여부는 Deep Research 브리프(2026-12-09)에만 기재돼 있고 다른 문서에서 교차 확인되지 않았다.
