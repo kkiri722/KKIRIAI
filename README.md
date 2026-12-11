@@ -6,7 +6,7 @@
 > - 📦 레포: `kkiri722/KKIRIAI` (private, JavaScript)
 > - 🤖 Android: TWA `com.kkiriai.app` — v1.5.0 (vc7) Google Play 프로덕션 심사 제출 (2026-12-05, 문서상)
 > - 👤 개발: 대윤 (kkiri722, 1인 개발)
-> - 📝 작성 기준: 2026-12-11, 최신 커밋 `caacdc4` (2026-12-10 15:51 KST) 기준. 루트에 README가 없어 새로 작성한 초안이다.
+> - 📝 작성 기준: 2026-12-11, 최신 커밋 `caacdc4` (2026-12-10 15:51 KST) 기준. 2026-12-11 개발 노트북 4종(아래 '개발 노트북' 절) 반영해 갱신했다.
 
 ---
 
@@ -49,6 +49,15 @@
 - **2026-12-08** `41cc09c` — 개인사업자·세무 신고 매뉴얼을 `PROJECT_MASTER.md`에 추가
 - **2026-12-09** `2ce9096`~`201870b` — 마스코트 로딩 WebP 교체, **AI 커버 15조개·6분 제한**, 믹스 수정 체크리스트, MS Store/Edge에서 Play 과금 UI 숨김
 - **2026-12-10 15:51** `caacdc4` — **최신 커밋** — 싱글 마스터 커버 생성, 클라이언트 에디션, AI XMP 메타데이터, 문구 수정
+
+### 개발 노트북 — 모델의 출발점 (2026-11-11 ~ 11-18)
+
+커밋이 시작되기 전, 대윤이 Colab에서 직접 돌린 모델 개발 노트북 4종. Drive 히트송판별기/자료들에 보관돼 있다. README의 성능 수치 중 아래 것들은 이 노트북들의 **실행 결과**로 확인된 값이다.
+
+- **음악분석ver2.ipynb** (2026-11-11) — `musicdata.csv`(114,000곡) + `120mmusicdata.csv` 병합, 컬럼명 통일, 중복 제거·정밀 전처리. 실행 결과: 중복·결측 제거 후 89,741곡 → 최종 정예 **73,975곡**.
+- **음악분석머신러닝_고대윤.ipynb** (2026-11-12) — Kaggle Spotify Tracks Dataset으로 시작. 4등급 분류(45점 미만/45~59/60~79/80점 이상), 14개 피처, 로지스틱 회귀·랜덤포레스트·XGBoost 비교 후 3등급(40점 이하/41~64/65점 이상)으로 재설계, LightGBM·XGBoost·로지스틱 회귀 비교. **XGBoost 우승 (F1 0.552, 정확도 63.46%)**. 클래스 불균형(0등급 68%, 메가히트 0.7%) 때문에 정확도가 아닌 F1으로 평가한 과정이 그대로 남아 있다. 최종 모델을 `best_hit_model.pkl`·`music_scaler.pkl`·`model_columns.pkl`로 저장.
+- **히트곡ver3.ipynb** (2026-11-13) — 분류에서 회귀로 전환. **CatBoostRegressor + Optuna 튜닝** (최적 파라미터 `learning_rate 0.1074, depth 8, l2_leaf_reg 9.87`, Best RMSE 10.757, 테스트 R² 0.5897·RMSE 10.75). 실행 결과 비교표: 기존 Classifier v2.0(정확도 75.00%, 정밀도 57.0%, 재현율 48.0%) vs 신규 Regressor(글로벌 3등급 기준 정확도 72.47%, **히트곡 정밀도 71.3%**, 재현율 26.1%; 장르별 상위 15% 기준 정확도 **77.99%**). `dual_score_benchmarks.json` 생성(장르별·글로벌 백분위 테이블).
+- **KKIRI_Dual_Brain_ML_DL_Pipeline.ipynb** (2026-11-18) — Dual-Brain 아키텍처 전체를 정리한 기술 문서 겸 재현 코드. 엔진 A(CatBoost, 19개 피처, 5대 파생변수) + 엔진 B(LAION-CLAP + 5-Band 물리 스펙트럼) + 최종 결합 + 스마트 원석 게이트(엔진 A ≥75·엔진 B <70이면 종합 65.0~74.5점 '다이아몬드 원석') + 31곡/62건 블라인드 검증 결과까지 수록.
 
 ### 출시 전 검증 (문서 기준)
 
@@ -136,14 +145,15 @@ KKIRIAI/
 
 ### ① 1곡 분석 — `frontend/src/components/SingleAnalyzer.jsx`, `backend/main.py` (`POST /api/predict`)
 
-- **듀얼 스코어 (코드 확인):** 엔진 A(구조) 55% + 엔진 B(사운드) 45% (`scoring_weights.single`, `main.py`). 엔진 B 내부 = 스튜디오 물리 계측 78% + CLAP 22% − 위생 결함 감점. 응답 키: `dual_scores`, `dual_brain`, `extracted_features`, `studio_metering`, `timeline`, `viral_hook`, `similar_tracks`, `vocal_match`, `feedback`, `ai_sound_doctor`, `highlight_offset`, `master_preview_id`.
+- **듀얼 스코어 (코드 확인):** 엔진 A(구조) 55% + 엔진 B(사운드) 45% (`scoring_weights.single`, `main.py`). 엔진 B 내부 = 스튜디오 물리 계측 78% + CLAP 22% − 위생 결함 감점. **가중치 변경 이력:** 처음에는 75:25(ML 히트 확률 : DL 분석)였다가 개발 과정에서 55:45로 바꿨다 — 좌뇌(히트 확률)보다 우뇌(사운드 분석) 쪽으로 방향을 잡은 것 (대윤 확인, 2026-12-11). 75:25 설계는 `KKIRI_Dual_Brain_ML_DL_Pipeline.ipynb`(2026-11-18)에 문서화돼 있다. 응답 키: `dual_scores`, `dual_brain`, `extracted_features`, `studio_metering`, `timeline`, `viral_hook`, `similar_tracks`, `vocal_match`, `feedback`, `ai_sound_doctor`, `highlight_offset`, `master_preview_id`.
 - **미터링 (`backend/pro_dsp.py`):** ITU-R BS.1770-4 / EBU R128 Integrated LUFS, LRA(P95–P10), 4x polyphase oversampled True Peak (dBTP), M/S 위상, sub-120Hz 모노 호환, 보컬 포켓(1.2–4.2kHz Mid vs Side, 저중역 먹먹함). 45초 하이라이트 구간 자동 탐색, 15초 바이럴 훅 추출.
 - **오디오 DNA:** Librosa 45초 하이라이트 @22,050Hz — tempo, loudness, energy, danceability, acousticness, speechiness, instrumentalness, key/mode, valence, liveness. 5밴드 스펙트럼 (Sub 20–68Hz / Low·Mud 68–280Hz / Mid Body 280–1200Hz / Presence 1200–4800Hz / Air 4800–11000Hz), Crest Factor, Mid/Side 스테레오 폭 (계산식 정리 PDF v4.2 기준).
 - **Sound Doctor (`backend/sound_doctor.py`):** 코드상 모듈 M01~M18 총 **18개** (예: M01_MUD_LOW, M02_VOCAL_BURIED, M08_UNDER_LOUDNESS, M16_TRUE_PEAK_CLIP, M17_LOW_MONO_PHASE, M18_INSTRUMENTAL_POCKET) + `doctor_qa_kb.json` 지식뱅크. ⚠️ PROJECT_MASTER.md의 "21모듈"과는 불일치하므로 README에는 코드 확인값 18개를 쓴다.
 - **Deep Coach (`backend/deep_coach.py`, `POST /api/deep-coach`):** 36초 하이라이트를 24kHz 스테레오 96kbps MP3로 슬라이스해 Gemini 오디오 API에 전송한다. 모델 기본값 `gemini-3.5-flash`, 폴백 `gemini-3.8-flash` (환경변수 `GEMINI_AUDIO_MODEL`로 변경 가능). 6종 DAW 처방 (범용 DSP·Logic Pro·Ableton Live·FL Studio·Cubase·무료 플러그인). 비용 🐚3.
 - **리포트 PNG:** `html2canvas` + `jspdf` + `qrcode` (QR은 `https://kkiri-ai.netlify.app`을 가리킴). 20곡 성장 트래킹 (`MAX_HISTORY_ITEMS = 20`, `historyGrowth.js`).
 - **제한:** 프론트 `audioValidation.js` — 최대 25MB, 최대 360초(6분), MP3/WAV/M4A/FLAC. 백엔드 `runtime.py` 기본값은 50MB·360초로, 프론트/백엔드 용량 기본값이 다르다 (25MB vs 50MB).
-- **성능 수치 (문서상 — 코드 미대조):** PROJECT_MASTER.md·계산식 PDF 기재 — 데이터 정제 114,000곡 → 73,975곡, 히트 정밀도 71.3%, 장르 상위 15% 정확도 78.0%. 독립 검증 자료는 확인되지 않았다.
+- **성능 수치 (개발 노트북 실행 결과로 확인):** 데이터 정제 114,000곡 → 73,975곡(음악분석ver2.ipynb 실행 결과), 히트 정밀도 **71.3%**, 장르별 상위 15% 정확도 **77.99%**(히트곡ver3.ipynb 실행 결과 비교표), 테스트 R² 0.5897·RMSE 10.75·Optuna 최적 파라미터(동일 노트북). 단, Dual_Brain 노트북에 기재된 R² 0.6868·Spearman ρ 0.8289·'v3.0 블라인드 검증 85.7%'는 실행 출력과 달라 문서 기재값으로만 둔다.
+- **블라인드 검증 (노트북 문서 기록):** 31곡 원본 vs 훼손본(6kHz LPF + -6.5dB + 노이즈) = 62건. 엔진 A는 훼손본에서도 -1.3점 이내로 방어, 엔진 B만 -24.9점 정직하게 감점 (Dual_Brain 노트북 7번 셀, `PROJECT_EVOLUTION_MASTER.md` 기록 인용).
 
 ### ② AI 마스터링 — `frontend/src/components/MasteringStudio.jsx`, `backend/routers/studio.py`, `backend/mastering_engine.py`
 
@@ -250,7 +260,7 @@ npm run build   # Netlify는 npm --prefix frontend run build 후 frontend/dist �
 ## 미확인 사항
 
 - Play Console 제출 상세 (2026-12-05 14:37 제출·번들 7·178개국·"검토 중")는 레포 내 근거가 없고 PROJECT_MASTER.md·LAUNCH_CHECKLIST 서술만 있다. 출시 국가 수는 문서 간에도 충돌한다 (177개국 vs 178개국 — Play Console 화면 기준 178개국으로 기록함).
-- 성능 수치 (히트 정밀도 71.3%, 장르 상위 15% 정확도 78.0%, 라임 R²=0.9958/0.9950/0.9959, Spearman ρ=0.8407, 6kHz LPF 블라인드 검증 등)는 코드에서 대조되지 않았다.
+- 성능 수치 중 라임 관련(R²=0.9958/0.9950/0.9959, Spearman ρ=0.8407)은 라임 학습 노트북이 없어 코드·노트북 모두에서 대조되지 않았다. 히트 정밀도 71.3%·장르 상위 15% 77.99%·블라인드 검증은 2026-12-11 개발 노트북 반영으로 확인 처리했다 (위 '개발 노트북' 절 참조). Dual_Brain 문서 기재 R² 0.6868·Spearman 0.8289는 히트곡ver3 실행 결과(R² 0.5897)와 달라 미확인으로 남긴다.
 - "Sound Doctor 21모듈"은 코드와 불일치한다 (코드는 M01~M18, 18개 모듈).
 - "12곡/15분 마스터링 클립 캐시", "5회 실패·10분 로그인 잠금" 수치는 커밋 메시지·문서상 주장으로 코드 미대조다.
 - 조개 보유 한도 20개·30일 만료는 이 레포에서 근거가 없다 (total_kkiri 쪽 정책이다).
