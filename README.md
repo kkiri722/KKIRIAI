@@ -254,5 +254,3 @@ npm run build   # Netlify는 npm --prefix frontend run build 후 frontend/dist �
 - **통합 서비스로 이관:** 신규 개발은 [total_kkiri](../total_kkiri/README.md)에서 진행. 6번째 스튜디오(유통 준비), 홈 대시보드, 커뮤니티, 출석제 조개가 그곳에 있다.
 - **v2.0 검토 (kkiri_ai.md, 2026-12-11 — 계획 문서, 완료된 사실 아님):** WebAudio 스트리밍 음압 페널티·재생환경 시뮬레이터, 15초 9:16 쇼츠 비디오 추출기, 조개 경제 개편안 (무료 지급 축소·보유 상한 6개·WAV 6개·커버 12개·₩3,900 스타터팩 등 — 제안 단계).
 - **v2/v3 연구:** `v2_workspace/`·`v3_workspace/`의 스태킹 모델 실험은 연구용 격리 폴더로, 프로덕션 적용 여부는 미확인이다. 단, v3 블라인드 평가(`v3_evaluation_report.json`) 결과 130k 합성 데이터는 폐기하고 순수 Anchor v1.0 스케일 보존으로 선회한 결정은 문서에 남아 있다.
-
----
