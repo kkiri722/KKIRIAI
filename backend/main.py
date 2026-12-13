@@ -41,6 +41,13 @@ from runtime import (  # noqa: E402
 )
 from pro_dsp import extract_studio_pro_metering  # noqa: E402
 from mastering_engine import cache_preview_clip_from_full_48k  # noqa: E402
+from scoring_engine import (  # noqa: E402
+    GENRE_LUFS_TARGETS,
+    _combine_dual_scores_with_gate,
+    compute_genre_aware_structure_fit,
+    compute_studio_engine_b,
+    is_lossy_filename,
+)
 from sound_doctor import build_doctor_qa_context, generate_sound_doctor  # noqa: E402
 
 warnings.filterwarnings("ignore")
@@ -155,6 +162,57 @@ GENRE_CANDIDATES = [
     ("acoustic", "intimate acoustic singer-songwriter ballad with acoustic guitar or solo piano"),
     ("jazz", "smooth jazz lounge track with saxophone, upright bass, and swing piano chords"),
 ]
+
+_CLAP_NON_MUSIC_PROMPT = "human phone call conversation, spoken voice memo or everyday talking without musical instruments"
+_CLAP_INST_PROMPT = "purely instrumental music track with no singing and no human voice"
+_CLAP_VOCAL_PROMPT = "human singing voice, vocal melody, or rap lyrics over music"
+_CLAP_STATIC_TEXTS = (
+    list(HIT_PROMPTS)
+    + [desc for _, desc in GENRE_CANDIDATES]
+    + [desc for _, desc in MIX_DIAG_PROMPTS]
+    + [_CLAP_NON_MUSIC_PROMPT, _CLAP_INST_PROMPT, _CLAP_VOCAL_PROMPT]
+)
+_CLAP_TEXT_CACHE_LOCK = threading.Lock()
+_CLAP_CACHED_TEXT_EMBEDS: Any = None
+
+
+def _unwrap_clap_features(feats: Any, attr_name: str):
+    if isinstance(feats, torch.Tensor):
+        return feats
+    extracted = getattr(feats, attr_name, None)
+    if extracted is not None:
+        return extracted
+    pooler = getattr(feats, "pooler_output", None)
+    return pooler if pooler is not None else feats
+
+
+def _get_cached_clap_text_embeds():
+    """Pre-compute and L2-normalize the 23 static RoBERTa text embeddings once per process."""
+    global _CLAP_CACHED_TEXT_EMBEDS
+    if _CLAP_CACHED_TEXT_EMBEDS is not None:
+        return _CLAP_CACHED_TEXT_EMBEDS
+    with _CLAP_TEXT_CACHE_LOCK:
+        if _CLAP_CACHED_TEXT_EMBEDS is not None:
+            return _CLAP_CACHED_TEXT_EMBEDS
+        if not (hasattr(CLAP_MODEL, "get_text_features") and hasattr(CLAP_MODEL, "get_audio_features") and hasattr(CLAP_MODEL, "logit_scale_a")):
+            return None
+        try:
+            text_inputs = CLAP_PROCESSOR(
+                text=_CLAP_STATIC_TEXTS,
+                return_tensors="pt",
+                padding=True,
+            ).to(DEVICE)
+            with torch.no_grad():
+                t_feats = _unwrap_clap_features(
+                    CLAP_MODEL.get_text_features(**text_inputs),
+                    "text_embeds",
+                )
+                t_feats = t_feats / t_feats.norm(p=2, dim=-1, keepdim=True)
+            _CLAP_CACHED_TEXT_EMBEDS = t_feats
+            return _CLAP_CACHED_TEXT_EMBEDS
+        except Exception as exc:
+            print(f"⚠️ [CLAP Text Cache] 폴백 모드 전환: {exc}")
+            return None
 
 KEY_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
@@ -354,6 +412,7 @@ def extract_full_audio_features(file_path: str, cache_master_clip: bool = False)
     except Exception:
         stereo_width_pct = 32
 
+    bands_ms = studio_metering.get("spectral_bands_ms") or {}
     spectral_profile = {
         "sub_pct": round((e_sub / e_total) * 100.0, 1),
         "low_mud_pct": round((e_low / e_total) * 100.0, 1),
@@ -361,12 +420,16 @@ def extract_full_audio_features(file_path: str, cache_master_clip: bool = False)
         "presence_pct": round((e_pres / e_total) * 100.0, 1),
         "air_pct": round((e_air / e_total) * 100.0, 1),
         "kick_fund_hz": peak_freq_in_band(48.0, 96.0, 62),
-        "mud_peak_hz": peak_freq_in_band(165.0, 360.0, 235),
+        "mud_peak_hz": int(bands_ms.get("mud_peak_hz") or peak_freq_in_band(165.0, 360.0, 235)),
         "boxy_peak_hz": peak_freq_in_band(360.0, 720.0, 460),
         "harsh_peak_hz": peak_freq_in_band(2400.0, 4800.0, 3350),
-        "sibilance_peak_hz": peak_freq_in_band(5500.0, 9200.0, 6800),
+        "sibilance_peak_hz": int(bands_ms.get("sibilance_peak_hz") or peak_freq_in_band(5500.0, 9200.0, 6800)),
         "crest_factor_db": crest_factor_db,
         "stereo_width_pct": stereo_width_pct,
+        "sibilance_pct": bands_ms.get("sibilance_4500_8000_pct"),
+        "true_air_10k_pct": bands_ms.get("air_10000_16000_pct"),
+        "sibilance_vs_vocal_db": bands_ms.get("sibilance_vs_vocal_db"),
+        "mud_vs_body_db": bands_ms.get("mud_vs_body_db"),
     }
 
     viral_hook_info = {
@@ -378,55 +441,76 @@ def extract_full_audio_features(file_path: str, cache_master_clip: bool = False)
 
     # [v3.0] 엔진 A 전용 RMS=0.18 볼륨 정규화 + 4kHz 이내 4-Band 스펙트럼 대역폭 채움률 기반 구조 피처 추출
     cur_rms_full = float(np.sqrt(np.mean(y_mono_48k ** 2)) + 1e-6)
-    y_norm_48k = np.clip((y_mono_48k / cur_rms_full) * 0.18, -0.99, 0.99).astype(np.float32)
-    y_hl_norm = y_norm_48k[s48:e48]
-    if len(y_hl_norm) < 48000 * 2:
-        y_hl_norm = y_norm_48k[:min(len(y_norm_48k), int(45.0 * 48000))]
-    y_a = librosa.resample(y_hl_norm, orig_sr=48000, target_sr=sr)
-    rms_a = librosa.feature.rms(y=y_a)[0]
-    mean_rms_a = float(np.mean(rms_a) + 1e-6)
-    liveness_cv = float(np.clip((np.std(rms_a) / mean_rms_a) * 0.25, 0.06, 0.45))
+    scale_a = 0.18 / cur_rms_full
+    clipped_frac = float(np.mean(np.abs(y_hl_48k * scale_a) > 0.99)) if len(y_hl_48k) > 0 else 1.0
 
-    stft_a = np.abs(librosa.stft(y_a, n_fft=2048)) ** 2
-    freqs_a = librosa.fft_frequencies(sr=sr, n_fft=2048)
+    def _compute_4k_band_stats(stft_power: np.ndarray, freqs_hz: np.ndarray) -> tuple[float, float, float]:
+        def _subband_p(lo: float, hi: float) -> float:
+            m = (freqs_hz >= lo) & (freqs_hz < hi)
+            return float(np.sum(np.mean(stft_power[m, :], axis=1))) + 1e-12
 
-    def _subband_p(lo: float, hi: float) -> float:
-        m = (freqs_a >= lo) & (freqs_a < hi)
-        return float(np.sum(np.mean(stft_a[m, :], axis=1))) + 1e-12
+        p_arr = np.array([
+            _subband_p(40.0, 160.0), _subband_p(160.0, 500.0),
+            _subband_p(500.0, 1500.0), _subband_p(1500.0, 4000.0),
+        ], dtype=np.float64)
+        p_prob = p_arr / np.sum(p_arr)
+        ent = float(-np.sum(p_prob * np.log(p_prob + 1e-12)) / np.log(4.0))
+        sub_f = float(np.clip(p_prob[0] / 0.35, 0.0, 1.0))
 
-    p_arr = np.array([
-        _subband_p(40.0, 160.0), _subband_p(160.0, 500.0),
-        _subband_p(500.0, 1500.0), _subband_p(1500.0, 4000.0),
-    ], dtype=np.float64)
-    p_prob = p_arr / np.sum(p_arr)
-    band_entropy_4k = float(-np.sum(p_prob * np.log(p_prob + 1e-12)) / np.log(4.0))
-    sub_fill = float(np.clip(p_prob[0] / 0.35, 0.0, 1.0))
+        m_4k = (freqs_hz >= 40.0) & (freqs_hz <= 4000.0)
+        s_4k = np.mean(stft_power[m_4k, :], axis=1) + 1e-12
+        cent_4k = float(np.sum(freqs_hz[m_4k] * s_4k) / np.sum(s_4k))
+        return ent, sub_f, float(np.clip((cent_4k - 280.0) / 920.0, 0.0, 1.0))
 
-    y_harm_a, y_perc_a = librosa.effects.hpss(y_a)
-    onset_env_a = librosa.onset.onset_strength(y=y_perc_a, sr=sr)
-    pulse_a = librosa.beat.plp(onset_envelope=onset_env_a, sr=sr)
-    beat_clarity_a = float(np.mean(pulse_a))
-    perc_ratio_a = float(np.mean(np.abs(y_perc_a)) / (np.mean(np.abs(y_a)) + 1e-6))
-    onset_density_a = float(np.clip(np.mean(onset_env_a) / 2.4, 0.0, 1.0))
+    if clipped_frac < 0.002:
+        liveness_cv = float(np.clip((np.std(rms) / (mean_rms + 1e-6)) * 0.25, 0.06, 0.45))
+        stft_a = stft_mag ** 2
+        band_entropy_4k, sub_fill, norm_cent_4k = _compute_4k_band_stats(stft_a, freqs)
+        onset_env_a = onset_env
+        beat_clarity_a = beat_clarity
+        perc_ratio_a = perc_ratio
+        harm_ratio_a = harm_ratio
+        onset_density_a = float(np.clip(np.mean(onset_env_a) / 2.4, 0.0, 1.0))
+        speechiness_a = float(np.clip(zcr * 1.1, 0.03, 0.35))
+        instrumentalness_a = float(np.clip(flatness * 1.6, 0.0, 0.85))
+        tempo_a = tempo
+    else:
+        y_norm_48k = np.clip(y_mono_48k * scale_a, -0.99, 0.99).astype(np.float32)
+        y_hl_norm = y_norm_48k[s48:e48]
+        if len(y_hl_norm) < 48000 * 2:
+            y_hl_norm = y_norm_48k[:min(len(y_norm_48k), int(45.0 * 48000))]
+        y_a = librosa.resample(y_hl_norm, orig_sr=48000, target_sr=sr)
+        rms_a = librosa.feature.rms(y=y_a)[0]
+        mean_rms_a = float(np.mean(rms_a) + 1e-6)
+        liveness_cv = float(np.clip((np.std(rms_a) / mean_rms_a) * 0.25, 0.06, 0.45))
+
+        stft_a = np.abs(librosa.stft(y_a, n_fft=2048)) ** 2
+        freqs_a = librosa.fft_frequencies(sr=sr, n_fft=2048)
+        band_entropy_4k, sub_fill, norm_cent_4k = _compute_4k_band_stats(stft_a, freqs_a)
+
+        y_harm_a, y_perc_a = librosa.effects.hpss(y_a)
+        onset_env_a = librosa.onset.onset_strength(y=y_perc_a, sr=sr)
+        pulse_a = librosa.beat.plp(onset_envelope=onset_env_a, sr=sr)
+        beat_clarity_a = float(np.mean(pulse_a))
+        perc_ratio_a = float(np.mean(np.abs(y_perc_a)) / (np.mean(np.abs(y_a)) + 1e-6))
+        harm_ratio_a = float(np.mean(np.abs(y_harm_a)) / (np.mean(np.abs(y_a)) + 1e-6))
+        onset_density_a = float(np.clip(np.mean(onset_env_a) / 2.4, 0.0, 1.0))
+        speechiness_a = float(np.clip(float(np.mean(librosa.feature.zero_crossing_rate(y_a)[0])) * 1.1, 0.03, 0.35))
+        instrumentalness_a = float(np.clip(float(np.mean(librosa.feature.spectral_flatness(y=y_a)[0])) * 1.6, 0.0, 0.85))
+        tempo_a, _ = librosa.beat.beat_track(y=y_a, sr=sr)
+        tempo_a = float(tempo_a[0]) if isinstance(tempo_a, np.ndarray) else float(tempo_a)
 
     energy_a = float(np.clip(0.18 + (band_entropy_4k * 0.36) + (sub_fill * 0.22) + (onset_density_a * 0.16), 0.22, 0.92))
     danceability_a = float(np.clip(0.36 + (beat_clarity_a * 0.32) + (sub_fill * 0.18) + (perc_ratio_a * 0.22), 0.22, 0.94))
-
-    mask_4k = (freqs_a >= 40.0) & (freqs_a <= 4000.0)
-    spec_4k = np.mean(stft_a[mask_4k, :], axis=1) + 1e-12
-    centroid_4k = float(np.sum(freqs_a[mask_4k] * spec_4k) / np.sum(spec_4k))
-    norm_cent_4k = float(np.clip((centroid_4k - 280.0) / 920.0, 0.0, 1.0))
-    acousticness_a = float(np.clip((1.0 - norm_cent_4k) * (float(np.mean(np.abs(y_harm_a))) / (float(np.mean(np.abs(y_a))) + 1e-6)) * 0.65, 0.005, 0.92))
-    speechiness_a = float(np.clip(float(np.mean(librosa.feature.zero_crossing_rate(y_a)[0])) * 1.1, 0.03, 0.35))
-    instrumentalness_a = float(np.clip(float(np.mean(librosa.feature.spectral_flatness(y=y_a)[0])) * 1.6, 0.0, 0.85))
-    tempo_a, _ = librosa.beat.beat_track(y=y_a, sr=sr)
-    tempo_a = float(tempo_a[0]) if isinstance(tempo_a, np.ndarray) else float(tempo_a)
+    acousticness_a = float(np.clip((1.0 - norm_cent_4k) * harm_ratio_a * 0.65, 0.005, 0.92))
     valence_a = float(np.clip((norm_cent_4k * 0.40) + (np.clip((tempo_a - 70.0) / 100.0, 0.0, 1.0) * 0.35) + (mode * 0.25), 0.12, 0.94))
 
     n_f_scan = len(frame_rms)
     v_rms_rel = float(np.mean(frame_rms[int(n_f_scan * 0.15):max(int(n_f_scan * 0.15) + 1, int(n_f_scan * 0.42))]) + 1e-6)
     c_rms_rel = float(np.mean(frame_rms[int(n_f_scan * 0.42):max(int(n_f_scan * 0.42) + 1, int(n_f_scan * 0.78))]) + 1e-6)
-    drop_jump_db = round(float(20.0 * np.log10(c_rms_rel / v_rms_rel)), 2)
+    fallback_drop_jump_db = round(float(20.0 * np.log10(c_rms_rel / v_rms_rel)), 2)
+    struct_dyn = (studio_metering.get("structure_analysis") or {}) if isinstance(studio_metering, dict) else {}
+    drop_jump_db = float(struct_dyn["chorus_vs_verse_db"]) if struct_dyn.get("chorus_vs_verse_db") is not None else fallback_drop_jump_db
 
     features_dict = {
         "duration_ms": duration_ms,
@@ -481,26 +565,38 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
     n_hit = len(HIT_PROMPTS)
     n_genre = len(GENRE_CANDIDATES)
     n_diag = len(MIX_DIAG_PROMPTS)
-    non_music_prompt = "human phone call conversation, spoken voice memo or everyday talking without musical instruments"
-    inst_prompt = "purely instrumental music track with no singing and no human voice"
-    vocal_prompt = "human singing voice, vocal melody, or rap lyrics over music"
-    all_texts = (
-        list(HIT_PROMPTS)
-        + [desc for _, desc in GENRE_CANDIDATES]
-        + [desc for _, desc in MIX_DIAG_PROMPTS]
-        + [non_music_prompt, inst_prompt, vocal_prompt]
-    )
-    inputs = CLAP_PROCESSOR(
-        text=all_texts,
-        audio=y_48k,
-        sampling_rate=48000,
-        return_tensors="pt",
-        padding=True
-    ).to(DEVICE)
+    all_texts = _CLAP_STATIC_TEXTS
+    cached_text_embeds = _get_cached_clap_text_embeds()
 
     with torch.no_grad():
-        outputs = CLAP_MODEL(**inputs)
-        raw_logits = outputs.logits_per_audio[0]
+        raw_logits = None
+        if cached_text_embeds is not None:
+            try:
+                audio_inputs = CLAP_PROCESSOR(
+                    audio=y_48k,
+                    sampling_rate=48000,
+                    return_tensors="pt",
+                ).to(DEVICE)
+                a_feats = _unwrap_clap_features(
+                    CLAP_MODEL.get_audio_features(**audio_inputs),
+                    "audio_embeds",
+                )
+                a_feats = a_feats / a_feats.norm(p=2, dim=-1, keepdim=True)
+                logit_scale = CLAP_MODEL.logit_scale_a.exp()
+                raw_logits = (torch.matmul(a_feats, cached_text_embeds.t()) * logit_scale)[0]
+            except Exception as exc:
+                print(f"⚠️ [CLAP Cached Audio Fast-Path] 폴백 모드 전환: {exc}")
+                raw_logits = None
+        if raw_logits is None:
+            inputs = CLAP_PROCESSOR(
+                text=all_texts,
+                audio=y_48k,
+                sampling_rate=48000,
+                return_tensors="pt",
+                padding=True,
+            ).to(DEVICE)
+            outputs = CLAP_MODEL(**inputs)
+            raw_logits = outputs.logits_per_audio[0]
         scaled_logits = raw_logits / 5.0
 
         hit_probs = torch.softmax(raw_logits[:n_hit] / 7.5, dim=-1).cpu().numpy()
@@ -588,7 +684,10 @@ def run_clap_and_genre_brain(file_path: str, highlight_offset: float, requested_
             scores = []
             for idx, (g_key, _) in enumerate(GENRE_CANDIDATES):
                 bonus = 0.0
-                if g_key == "hip-hop" and (audio_feats["speechiness"] >= 0.11 or (75 <= audio_feats["tempo"] <= 108 and (audio_feats["danceability"] >= 0.64 or low_sum_phys >= 42.0))):
+                if g_key == "hip-hop" and (
+                    (audio_feats["speechiness"] >= 0.14 and low_sum_phys >= 30.0)
+                    or (75 <= audio_feats["tempo"] <= 108 and (audio_feats["danceability"] >= 0.64 or low_sum_phys >= 42.0))
+                ):
                     bonus += 0.55
                 elif g_key == "r-n-b" and 70 <= audio_feats["tempo"] <= 105 and audio_feats["energy"] < 0.78:
                     bonus += 0.45
@@ -772,269 +871,13 @@ def get_chart_trends():
     }
 
 
-def compute_studio_engine_b(
-    audio_feats: dict[str, Any],
-    studio_metering: dict[str, Any] | None,
-    detected_genre: str,
-    clap_raw_score: float,
-) -> tuple[float, dict[str, Any]]:
-    """
-    Studio-Anchored Engine B v2:
-    Positive Mastering Quality Core (LUFS/Grace, TruePeak+Dynamics, M/S Phase, Pocket+Air)
-    combined with CLAP (0.78 / 0.22) minus Studio Hygiene Defect Penalties.
-    Falls back cleanly to legacy 5-band physics if studio_metering is unavailable.
-    """
-    spec_prof = audio_feats.get("spectral_profile", {})
-    crest = float(spec_prof.get("crest_factor_db", 9.5))
-    air = float(spec_prof.get("air_pct", 8.0))
-    low_sum = float(spec_prof.get("sub_pct", 15.0) + spec_prof.get("low_mud_pct", 22.0))
-
-    required_keys = ("loudness_standard", "true_peak", "stereo_phase", "mix_separation_proxy")
-    if not studio_metering or any(k not in studio_metering for k in required_keys):
-        raw_loud = float(audio_feats.get("loudness", -8.5))
-        raw_width = float(spec_prof.get("stereo_width_pct", 30))
-        loud_s = float(np.clip((raw_loud + 16.5) / 11.5, 0.0, 1.0)) * 100.0
-        air_s = float(np.clip(air / 12.0, 0.0, 1.0)) * 100.0
-        crest_s = float(np.clip(1.0 - max(0.0, crest - 10.8) / 5.5, 0.25, 1.0)) * 100.0
-        low_bal_s = 100.0 if 12.0 <= low_sum <= 42.0 else max(30.0, 100.0 - abs(low_sum - 27.0) * 2.2)
-        width_s = float(np.clip(raw_width / 32.0, 0.35, 1.0)) * 100.0
-        phys_sound = loud_s * 0.42 + air_s * 0.23 + crest_s * 0.15 + low_bal_s * 0.10 + width_s * 0.10
-        fallback_b = round(float(np.clip(phys_sound * 0.65 + clap_raw_score * 0.35, 22.0, 94.0)), 1)
-        return fallback_b, {
-            "fallback": True,
-            "studio_phys": round(phys_sound, 1),
-            "clap_raw": round(clap_raw_score, 1),
-            "penalties": 0.0,
-        }
-
-    genre_lower = detected_genre.lower()
-    lufs_target_map = {
-        "edm": -6.5,
-        "k-pop": -7.5,
-        "rock": -7.5,
-        "pop": -8.0,
-        "hip-hop": -8.0,
-        "r-n-b": -9.0,
-        "indie": -9.2,
-        "acoustic": -8.8,
-        "jazz": -11.5,
-    }
-    target = lufs_target_map.get(genre_lower, -8.5)
-
-    ls = studio_metering["loudness_standard"]
-    tp_info = studio_metering["true_peak"]
-    sp = studio_metering["stereo_phase"]
-    mx = studio_metering["mix_separation_proxy"]
-
-    lufs = float(ls["integrated_lufs"])
-    lra = float(ls["lra_lu"])
-    tp = float(tp_info["true_peak_dbtp"])
-
-    corr = float(sp["phase_correlation"])
-    min_corr = float(sp["min_phase_corr_1s"])
-    low_side = float(sp["low_120hz_side_pct"])
-    low_corr = float(sp["low_120hz_phase_corr"])
-    is_mono = bool(sp["is_mono_source"])
-
-    v_mud = float(mx["vocal_to_mud_db"])
-    c_foc = mx["center_vocal_focus_db"]
-    perc_harm = float(mx.get("perc_to_harm_db", 0.0))
-    punch_db = float(mx.get("transient_punch_db", 12.0))
-
-    # Detect Clean Normalized Commercial Master (e.g., streaming-normalized polished hit)
-    is_clean_normalized_master = (
-        (-14.8 <= lufs < target - 1.0)
-        and (-2.8 <= tp <= -0.8)
-        and (not is_mono and 0.35 <= corr <= 0.90 and low_side <= 16.0)
-        and (air >= 7.5 and v_mud >= -1.5)
-        and (c_foc is not None and 1.5 <= c_foc <= 13.5)
-        and (clap_raw_score >= 75.0)
-    )
-
-    # 1) Genre-Calibrated ITU-R Integrated LUFS (weight 0.28)
-    if lufs < target - 1.0:
-        deficit = (target - 1.0) - lufs
-        lufs_score = max(18.0, 100.0 - deficit * 9.5)
-        if is_clean_normalized_master:
-            lufs_score = max(lufs_score, 85.0)
-    elif lufs > target + 2.5:
-        excess = lufs - (target + 2.5)
-        lufs_score = max(62.0, 100.0 - excess * 8.0 - (6.0 if lra < 2.2 else 0.0))
-    else:
-        lufs_score = 100.0
-
-    # 2) 4x True Peak & Dynamic Range Health (weight 0.14)
-    if -2.6 <= tp <= -0.1:
-        tp_s = 100.0 if (lufs >= target - 3.5 or is_clean_normalized_master) else 72.0
-    elif tp < -2.6:
-        tp_s = max(48.0, 88.0 - (-2.6 - tp) * 11.0)
-    elif tp <= 1.2:
-        tp_s = 88.0 if lufs >= -9.6 else 72.0
-    elif tp <= 2.8:
-        tp_s = 82.0 if lufs >= -9.0 else 60.0
-    else:
-        tp_s = 72.0 if lufs >= -9.0 else 52.0
-
-    if 2.8 <= lra <= 8.5:
-        lra_s = 100.0
-    elif lra < 2.8:
-        lra_s = max(55.0, 100.0 - (2.8 - lra) * 18.0)
-    else:
-        lra_s = max(55.0, 100.0 - (lra - 8.5) * 6.5)
-
-    if 6.0 <= crest <= 11.5:
-        crest_s = 100.0
-    elif crest < 6.0:
-        crest_s = max(55.0, 100.0 - (6.0 - crest) * 14.0)
-    else:
-        crest_s = max(42.0, 100.0 - (crest - 11.5) * 8.0)
-
-    tp_dyn_score = tp_s * 0.50 + lra_s * 0.25 + crest_s * 0.25
-
-    # 3) M/S Stereo Phase & Sub-120Hz Mono Compatibility (weight 0.20)
-    if corr < 0.0 or min_corr < -0.25:
-        phase_score = 10.0
-    elif is_mono or corr > 0.985:
-        phase_score = 26.0
-    elif corr > 0.955:
-        base_p = max(46.0, 88.0 - (corr - 0.955) * 1100.0)
-        if low_side > 18.0 or low_corr < 0.65:
-            base_p = min(base_p, 56.0)
-        phase_score = base_p
-    elif low_side > 22.0 or low_corr < 0.55:
-        phase_score = 50.0
-    elif low_side > 18.0 or low_corr < 0.65:
-        phase_score = 65.0
-    else:
-        base_p = 97.0 if corr <= 0.92 else max(80.0, 97.0 - (corr - 0.92) * 350.0)
-        phase_score = base_p - min(12.0, max(0.0, low_side - 10.0) * 1.4)
-
-    # 4) Spectral Air, Low-Mid Clarity & Center-Vocal Pocket (weight 0.38)
-    mud_s = 100.0 if v_mud >= -1.0 else max(20.0, 100.0 - (-1.0 - v_mud) * 10.0)
-    if c_foc is None:
-        focus_s = 32.0
-    elif c_foc < 1.5:
-        focus_s = max(35.0, 62.0 - (1.5 - c_foc) * 12.0)
-    elif c_foc > 14.0:
-        focus_s = max(38.0, 90.0 - (c_foc - 14.0) * 3.5)
-    else:
-        focus_s = 98.0
-
-    air_s = float(np.clip((air - 1.0) / 9.5, 0.05, 1.0)) * 100.0
-    low_bal_s = 100.0 if 14.0 <= low_sum <= 40.0 else max(25.0, 100.0 - abs(low_sum - 27.0) * 2.5)
-    pocket_spec_score = mud_s * 0.35 + focus_s * 0.25 + air_s * 0.30 + low_bal_s * 0.10
-
-    studio_phys = (
-        lufs_score * 0.28
-        + tp_dyn_score * 0.14
-        + phase_score * 0.20
-        + pocket_spec_score * 0.38
-    )
-
-    # 5) Studio Hygiene Defect Penalties
-    penalties = 0.0
-    if corr < 0.0 or min_corr < -0.25:
-        penalties += 18.0
-    if is_mono or corr > 0.985:
-        penalties += 12.0
-    elif corr > 0.965 and (c_foc is None or c_foc > 13.5):
-        penalties += 10.0
-
-    # Unmastered peak spikes at sub-commercial loudness
-    if lufs < -9.5 and tp > 1.2:
-        penalties += min(10.0, (tp - 1.2) * 5.0 + (-9.5 - lufs) * 2.0)
-
-    # Excess headroom / attenuated unmastered ceiling
-    if tp < -2.8:
-        penalties += min(9.0, (-2.8 - tp) * 4.0)
-
-    # Under-loudness / unmastered quiet floor (unless clean normalized hit)
-    if lufs < -12.0 and not is_clean_normalized_master:
-        penalties += min(14.0, (-12.0 - lufs) * 3.2)
-
-    # Unmastered low-loudness + high-crest bounce (e.g., unmastered AI/demo mix in pop/hip-hop/k-pop)
-    if (
-        genre_lower not in {"acoustic", "jazz"}
-        and not is_clean_normalized_master
-        and lufs < -11.0
-        and crest >= 11.2
-    ):
-        penalties += min(6.5, (-11.0 - lufs) * 2.5 + max(0.0, crest - 11.0) * 1.5)
-
-    # High-frequency deficiency (phone mic / 6kHz LPF / muffled bounce)
-    if air < 5.5:
-        penalties += min(16.0, (5.5 - air) * 3.5)
-
-    # Combined low-mid mud + dull top-end (muddy bedroom / raw bounce)
-    if v_mud < -4.0 and air < 5.0:
-        penalties += 4.5
-
-    # Unpolished bedroom/raw acoustic recording (only when real recording defects exist)
-    if genre_lower == "acoustic" and not is_clean_normalized_master:
-        has_raw_recording_defect = (
-            (v_mud < -3.5)
-            or (c_foc is None or c_foc > 11.0)
-            or (air < 5.5)
-        )
-        if has_raw_recording_defect and (crest > 11.0 or lufs < -10.0):
-            penalties += 10.0
-
-    raw_engine_b = studio_phys * 0.78 + clap_raw_score * 0.22 - penalties
-    if corr < 0.0 or min_corr < -0.25:
-        raw_engine_b = min(raw_engine_b, 55.0)
-
-    engine_b_v5 = round(float(np.clip(raw_engine_b, 20.0, 95.0)), 1)
-    breakdown = {
-        "lufs_score": round(lufs_score, 1),
-        "tp_dyn_score": round(tp_dyn_score, 1),
-        "phase_score": round(phase_score, 1),
-        "pocket_spec_score": round(pocket_spec_score, 1),
-        "studio_phys": round(studio_phys, 1),
-        "clap_raw": round(clap_raw_score, 1),
-        "penalties": round(penalties, 1),
-        "clean_norm_grace": is_clean_normalized_master,
-        "air_pct": round(air, 2),
-        "crest_db": round(crest, 2),
-        "lra_lu": round(lra, 2),
-        "vocal_to_mud_db": round(v_mud, 2),
-        "center_vocal_focus_db": c_foc,
-        "low_120hz_side_pct": round(low_side, 1),
-        "low_120hz_phase_corr": round(low_corr, 3),
-        "perc_to_harm_db": round(perc_harm, 2),
-        "transient_punch_db": round(punch_db, 1),
-    }
-    return engine_b_v5, breakdown
-
-
-def _combine_dual_scores_with_gate(
-    engine_a_genre: float,
-    engine_a_global: float,
-    engine_b: float,
-    trend_bonus: float,
-    w_a: float,
-    w_b: float,
-) -> tuple[float, float]:
-    """Combine Engine A & Engine B with the Rough Diamond gate (EngA >= 75 and EngB < 70)."""
-    raw_g = engine_a_genre * w_a + engine_b * w_b + trend_bonus
-    raw_gl = engine_a_global * w_a + engine_b * w_b + trend_bonus
-    if engine_a_genre >= 75.0 and engine_b < 70.0:
-        capped_g = 65.0 + (engine_b / 70.0) * 6.5 + min(3.0, (engine_a_genre - 75.0) * 0.2)
-        return (
-            round(float(np.clip(min(raw_g, capped_g), 65.0, 74.5)), 1),
-            round(float(np.clip(min(raw_gl, capped_g), 62.0, 74.5)), 1),
-        )
-    return (
-        round(float(np.clip(raw_g, 5.0, 92.0)), 1),
-        round(float(np.clip(raw_gl, 5.0, 92.0)), 1),
-    )
-
-
 @app.post("/api/predict")
 async def predict_hit(
     request: Request,
     file: UploadFile = File(...),
     genre: str = Form("auto"),
     explicit: int = Form(0),
+    skip_master_cache: str = Form("0"),
     authorization: str | None = Header(default=None),
     x_kkiri_device: str | None = Header(default=None),
 ):
@@ -1064,8 +907,10 @@ async def predict_hit(
         )
 
         # 1~2. 오리지널 Librosa 피처 추출 + 우뇌(LAION-CLAP) 청각 분석 (동시성 슬롯으로 서버 과부하 방지)
+        should_cache_master = str(skip_master_cache or "0").strip() != "1"
+
         def _run_heavy_audio_analysis():
-            feats, tl, hook, hl, y30 = extract_full_audio_features(temp_path, cache_master_clip=True)
+            feats, tl, hook, hl, y30 = extract_full_audio_features(temp_path, cache_master_clip=should_cache_master)
             clap = run_clap_and_genre_brain(temp_path, hl, genre, feats, y_48k=y30)
             return feats, tl, hook, hl, clap
 
@@ -1115,7 +960,7 @@ async def predict_hit(
 
         row: dict[str, Any] = {col: 0.0 for col in MODEL_COLUMNS}
         base_map = {
-            "duration_ms": 205000,
+            "duration_ms": int(np.clip(audio_feats.get("duration_ms", 205000), 90000, 360000)),
             "explicit": int(explicit),
             "danceability": cal_dance,
             "energy": cal_energy,
@@ -1141,7 +986,12 @@ async def predict_hit(
 
         input_df = pd.DataFrame([row])[MODEL_COLUMNS]
 
-        struct_fit = float(np.clip((a_dance * 0.50 + a_energy * 0.50 - 0.38) / 0.44, 0.0, 1.0))
+        struct_fit = compute_genre_aware_structure_fit(
+            genre_key_lower,
+            a_dance,
+            a_energy,
+            (audio_feats.get("studio_metering") or {}).get("structure_analysis"),
+        )
         struct_adj = (struct_fit - 0.52) * 7.5
         raw_ml_pred = float(MODEL.predict(input_df)[0]) + struct_adj
 
@@ -1171,15 +1021,24 @@ async def predict_hit(
             anchored_global = np.clip(raw_global_score, engine_a_score - 12.0, engine_a_score + 3.0)
         engine_a_global = round(float(np.clip(anchored_global, 5.0, 92.0)), 1)
 
-        # 5. [v5.0 엔진 B v2] 스튜디오 Pro DSP 미터링(78%) + CLAP 48kHz(22%) - 위생 결함 감점
-        raw_loud = float(audio_feats["loudness"])
+        # 5. [v5.0 엔진 B v4] 스튜디오 Pro DSP 미터링(78%) + CLAP 48kHz(22%) - 포맷 인식 위생 결함 감점
+        studio_meter = audio_feats.get("studio_metering") or {}
+        source_is_lossy = is_lossy_filename(file.filename)
+        if isinstance(studio_meter, dict):
+            studio_meter["source_is_lossy"] = source_is_lossy
+        raw_loud = float(
+            (studio_meter.get("loudness_standard") or {}).get("integrated_lufs", audio_feats["loudness"])
+        )
         clap_raw_score = float(clap_info["dl_score"])
         engine_b_score, engine_b_breakdown = compute_studio_engine_b(
             audio_feats,
-            audio_feats.get("studio_metering"),
+            studio_meter,
             detected_genre,
             clap_raw_score,
+            is_lossy=source_is_lossy,
         )
+        if isinstance(studio_meter, dict) and engine_b_breakdown.get("tonal_corridor"):
+            studio_meter["tonal_corridor"] = engine_b_breakdown["tonal_corridor"]
 
         # 6. 월간 최신 차트 기준점 대비 트렌드 정렬 보정 & 비율 분리(단일곡 55:45 / 타이틀 선정 75:25) + 원석 게이트
         monthly_db = get_monthly_chart_db()
@@ -1245,6 +1104,7 @@ async def predict_hit(
             final_score=final_genre_score,
             studio_metering=audio_feats.get("studio_metering"),
             is_instrumental=is_instrumental,
+            is_lossy=source_is_lossy,
         )
         doctor_qa_context = build_doctor_qa_context(
             audio_feats=audio_feats,
@@ -1402,9 +1262,10 @@ def _warmup_audio_pipeline() -> None:
             wf.setframerate(sr)
             wf.writeframes(pcm.tobytes())
 
+        _get_cached_clap_text_embeds()
         audio_feats, _, _, hl_offset, y_clap = extract_full_audio_features(tmp_wav)
         run_clap_and_genre_brain(tmp_wav, hl_offset, "auto", audio_feats, y_48k=y_clap)
-        print("🔥 [Warm-up] librosa JIT & LAION-CLAP 첫 추론 예열 완료!")
+        print("🔥 [Warm-up] librosa JIT & LAION-CLAP 텍스트 캐시·첫 추론 예열 완료!")
     except Exception as exc:
         print(f"⚠️ [Warm-up] 예열 생략(기능 영향 없음): {exc}")
     finally:

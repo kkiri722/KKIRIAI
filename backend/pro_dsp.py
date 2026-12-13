@@ -325,6 +325,198 @@ def _compute_mix_separation_proxy(
     }
 
 
+def _compute_ms_48k_psd(
+    y_hl: np.ndarray, is_mono: bool
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """Compute 48kHz Mid/Side STFT power spectra once for shared reuse across 7-band & pink-tilt meters."""
+    sr_48k = 48000
+    if is_mono or y_hl.shape[0] < 2:
+        mid_sig = y_hl[0]
+        side_sig = None
+    else:
+        mid_sig = 0.5 * (y_hl[0] + y_hl[1])
+        side_sig = 0.5 * (y_hl[0] - y_hl[1])
+
+    nperseg = min(4096, max(256, int(mid_sig.shape[-1])))
+    freqs, _, z_mid = signal.stft(mid_sig, fs=sr_48k, nperseg=nperseg, noverlap=nperseg // 2)
+    p_mid_raw = np.mean(np.abs(z_mid) ** 2, axis=1) + 1e-18
+
+    if side_sig is not None:
+        _, _, z_side = signal.stft(side_sig, fs=sr_48k, nperseg=nperseg, noverlap=nperseg // 2)
+        p_side_raw = np.mean(np.abs(z_side) ** 2, axis=1) + 1e-18
+    else:
+        p_side_raw = None
+    return freqs, p_mid_raw, p_side_raw
+
+
+def _compute_ms_7band_metering(
+    y_hl: np.ndarray,
+    is_mono: bool,
+    precomputed_psd: tuple[np.ndarray, np.ndarray, np.ndarray | None] | None = None,
+) -> dict[str, Any]:
+    """
+    True 48kHz Mid/Side 7-Band Spectral Metering (20Hz-16kHz):
+    Separates 4.5-8kHz sibilance/harshness from true 10-16kHz top-end Air,
+    and measures Mid vs Side band balance directly for commercial diagnosis & AI Mixing.
+    """
+    if precomputed_psd is not None:
+        freqs, p_mid_in, p_side_in = precomputed_psd
+    else:
+        freqs, p_mid_in, p_side_in = _compute_ms_48k_psd(y_hl, is_mono)
+
+    p_mid_raw = p_mid_in + 1e-15
+    if p_side_in is not None:
+        p_side_raw: np.ndarray | None = p_side_in + 1e-15
+        p_tot_raw = p_mid_raw + p_side_raw
+    else:
+        p_side_raw = None
+        p_tot_raw = p_mid_raw
+
+    # Perceptual pink-noise tilt (same 4.5dB/oct slope reference as spectral_profile)
+    tilt = np.power(np.maximum(freqs, 20.0) / 250.0, 0.72)
+    p_tot_tilt = p_tot_raw * tilt
+    p_mid_tilt = p_mid_raw * tilt
+    p_side_tilt = (p_side_raw * tilt) if p_side_raw is not None else None
+
+    def _sum_band(spec_arr: np.ndarray, lo: float, hi: float) -> float:
+        m = (freqs >= lo) & (freqs < hi)
+        return float(np.sum(spec_arr[m])) if np.any(m) else 1e-15
+
+    def _mean_band(spec_arr: np.ndarray, lo: float, hi: float) -> float:
+        m = (freqs >= lo) & (freqs < hi)
+        return float(np.mean(spec_arr[m])) if np.any(m) else 1e-15
+
+    def _peak_hz(spec_arr: np.ndarray, lo: float, hi: float, fallback: int) -> int:
+        m = (freqs >= lo) & (freqs <= hi)
+        if not np.any(m):
+            return fallback
+        sub_f = freqs[m]
+        sub_s = spec_arr[m]
+        return int(round(float(sub_f[int(np.argmax(sub_s))])))
+
+    b_sub = _sum_band(p_tot_tilt, 20.0, 60.0)
+    b_bass = _sum_band(p_tot_tilt, 60.0, 140.0)
+    b_mud = _sum_band(p_tot_tilt, 180.0, 360.0)
+    b_mid = _sum_band(p_tot_tilt, 360.0, 1200.0)
+    b_voc = _sum_band(p_tot_tilt, 1200.0, 4200.0)
+    b_sib = _sum_band(p_tot_tilt, 4500.0, 8000.0)
+    b_air = _sum_band(p_tot_tilt, 10000.0, 16000.0)
+    b_sum = b_sub + b_bass + b_mud + b_mid + b_voc + b_sib + b_air + 1e-15
+
+    # Per-Hz average density ratios (scale-invariant dB comparisons for DSP/Sound Doctor)
+    d_mud_tot = _mean_band(p_tot_tilt, 180.0, 360.0)
+    d_mid_tot = _mean_band(p_tot_tilt, 360.0, 1200.0)
+    d_voc_tot = _mean_band(p_tot_tilt, 1200.0, 4200.0)
+    d_sib_tot = _mean_band(p_tot_tilt, 4500.0, 8000.0)
+    d_air_tot = _mean_band(p_tot_tilt, 10000.0, 16000.0)
+
+    mud_vs_body_db = round(float(10.0 * math.log10(d_mud_tot / (d_mid_tot + 1e-15))), 2)
+    sibilance_vs_vocal_db = round(float(10.0 * math.log10(d_sib_tot / (d_voc_tot + 1e-15))), 2)
+    air_vs_vocal_db = round(float(10.0 * math.log10(d_air_tot / (d_voc_tot + 1e-15))), 2)
+
+    mid_mud_db = round(
+        float(10.0 * math.log10(_mean_band(p_mid_tilt, 180.0, 360.0) / (_mean_band(p_mid_tilt, 360.0, 1200.0) + 1e-15))),
+        2,
+    )
+    if p_side_tilt is not None:
+        side_mud_db: float | None = round(
+            float(
+                10.0
+                * math.log10(
+                    _mean_band(p_side_tilt, 180.0, 360.0) / (_mean_band(p_side_tilt, 360.0, 1200.0) + 1e-15)
+                )
+            ),
+            2,
+        )
+        mid_vs_side_vocal_db: float | None = round(
+            float(
+                10.0
+                * math.log10(
+                    _sum_band(p_mid_raw, 1800.0, 4000.0) / (_sum_band(p_side_raw, 1800.0, 4000.0) + 1e-15)
+                )
+            ),
+            2,
+        )
+        side_air_vs_mid_air_db: float | None = round(
+            float(
+                10.0
+                * math.log10(
+                    _sum_band(p_side_raw, 10000.0, 16000.0) / (_sum_band(p_mid_raw, 10000.0, 16000.0) + 1e-15)
+                )
+            ),
+            2,
+        )
+    else:
+        side_mud_db = None
+        mid_vs_side_vocal_db = None
+        side_air_vs_mid_air_db = None
+
+    return {
+        "sub_20_60_pct": round((b_sub / b_sum) * 100.0, 1),
+        "bass_60_140_pct": round((b_bass / b_sum) * 100.0, 1),
+        "mud_180_360_pct": round((b_mud / b_sum) * 100.0, 1),
+        "mid_360_1200_pct": round((b_mid / b_sum) * 100.0, 1),
+        "vocal_1200_4200_pct": round((b_voc / b_sum) * 100.0, 1),
+        "sibilance_4500_8000_pct": round((b_sib / b_sum) * 100.0, 1),
+        "air_10000_16000_pct": round((b_air / b_sum) * 100.0, 1),
+        "mud_vs_body_db": mud_vs_body_db,
+        "sibilance_vs_vocal_db": sibilance_vs_vocal_db,
+        "air_vs_vocal_db": air_vs_vocal_db,
+        "mid_mud_db": mid_mud_db,
+        "side_mud_db": side_mud_db,
+        "mid_vs_side_vocal_db": mid_vs_side_vocal_db,
+        "side_air_vs_mid_air_db": side_air_vs_mid_air_db,
+        "mud_peak_hz": _peak_hz(p_tot_tilt, 180.0, 360.0, 240),
+        "sibilance_peak_hz": _peak_hz(p_tot_tilt, 4500.0, 8500.0, 6500),
+    }
+
+
+def _compute_tonal_balance_pink(
+    y_hl: np.ndarray,
+    is_mono: bool,
+    precomputed_psd: tuple[np.ndarray, np.ndarray, np.ndarray | None] | None = None,
+) -> dict[str, Any]:
+    """
+    iZotope TBC2 / Pink-Noise (-3dB/oct) 6-Band Tonal Balance Curve on 48kHz highlight:
+    In PSD, pink noise decays as 1/f, so `f * PSD(f)` is flat (0 dB across octaves).
+    Anchors all bands relative to Mid (250Hz-2kHz = 0.0 dB), making the curve completely
+    volume-invariant and providing both `air_6000_16000_db` (WAV) and `air_6000_14000_db` (MP3-safe).
+    """
+    if precomputed_psd is not None:
+        freqs, p_mid_raw, p_side_raw = precomputed_psd
+    else:
+        freqs, p_mid_raw, p_side_raw = _compute_ms_48k_psd(y_hl, is_mono)
+
+    p_tot = p_mid_raw + (p_side_raw if p_side_raw is not None else 0.0) + 1e-18
+
+    pink_psd = p_tot * np.maximum(freqs, 20.0)
+
+    def _band_db(lo: float, hi: float) -> float:
+        m = (freqs >= lo) & (freqs < hi)
+        if not np.any(m):
+            return -60.0
+        return 10.0 * math.log10(float(np.mean(pink_psd[m])) + 1e-18)
+
+    sub_raw = _band_db(20.0, 80.0)
+    bass_raw = _band_db(80.0, 250.0)
+    low_mid_raw = _band_db(250.0, 500.0)
+    mid_raw = _band_db(500.0, 2000.0)
+    hi_mid_raw = _band_db(2000.0, 6000.0)
+    air_16k_raw = _band_db(6000.0, 16000.0)
+    air_14k_raw = _band_db(6000.0, 14000.0)
+
+    ref_mid_db = 0.5 * (low_mid_raw + mid_raw)
+    return {
+        "sub_20_80_db": round(sub_raw - ref_mid_db, 1),
+        "bass_80_250_db": round(bass_raw - ref_mid_db, 1),
+        "low_mid_250_500_db": round(low_mid_raw - ref_mid_db, 1),
+        "mid_500_2000_db": round(mid_raw - ref_mid_db, 1),
+        "hi_mid_2000_6000_db": round(hi_mid_raw - ref_mid_db, 1),
+        "air_6000_16000_db": round(air_16k_raw - ref_mid_db, 1),
+        "air_6000_14000_db": round(air_14k_raw - ref_mid_db, 1),
+    }
+
+
 def _compute_structure_analysis(y_scan_11k: np.ndarray, total_duration: float) -> dict[str, Any]:
     """Full-track dynamic structure & first chorus arrival detection at 11,025 Hz (~2ms CPU)."""
     sr_scan = 11025
@@ -499,18 +691,37 @@ def extract_studio_pro_metering(
 
     if include_hpss_and_structure and y_scan_11k is None:
         y_mono = y_2ch[0] if y_2ch.shape[0] == 1 else 0.5 * (y_2ch[0] + y_2ch[1])
-        y_scan_11k = librosa.resample(y_mono, orig_sr=48000, target_sr=11025)
+        # Exact 48000 * 147 / 640 = 11025 Hz polyphase decimation (~5x faster than librosa.resample)
+        y_scan_11k = signal.resample_poly(y_mono, up=147, down=640)
 
     loudness_standard = _compute_loudness_standard(y_2ch)
     true_peak = _compute_true_peak(y_2ch)
+    loudness_standard["plr_db"] = round(
+        float(true_peak["true_peak_dbtp"]) - float(loudness_standard["integrated_lufs"]), 2
+    )
+    loudness_standard["psr_db"] = round(
+        float(true_peak["true_peak_dbtp"]) - float(loudness_standard["short_term_max_lufs"]), 2
+    )
     stereo_phase = _compute_stereo_phase(y_hl, y_24k)
+    is_mono_hl = bool(stereo_phase["is_mono_source"])
     mix_separation_proxy = _compute_mix_separation_proxy(
         y_hl,
         y_24k=y_24k,
-        is_mono=bool(stereo_phase["is_mono_source"]),
+        is_mono=is_mono_hl,
         y_harm_22k=y_harm_22k,
         y_perc_22k=y_perc_22k,
         skip_hpss=not include_hpss_and_structure,
+    )
+    shared_ms_psd = _compute_ms_48k_psd(y_hl, is_mono=is_mono_hl)
+    spectral_bands_ms = _compute_ms_7band_metering(
+        y_hl,
+        is_mono=is_mono_hl,
+        precomputed_psd=shared_ms_psd,
+    )
+    tonal_balance_pink = _compute_tonal_balance_pink(
+        y_hl,
+        is_mono=is_mono_hl,
+        precomputed_psd=shared_ms_psd,
     )
     structure_analysis = (
         _compute_structure_analysis(y_scan_11k, total_duration)
@@ -524,6 +735,8 @@ def extract_studio_pro_metering(
         "true_peak": true_peak,
         "stereo_phase": stereo_phase,
         "mix_separation_proxy": mix_separation_proxy,
+        "spectral_bands_ms": spectral_bands_ms,
+        "tonal_balance_pink": tonal_balance_pink,
         "structure_analysis": structure_analysis,
         "elapsed_ms": elapsed_ms,
     }

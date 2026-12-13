@@ -246,7 +246,7 @@ class HubRouterIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(low.status_code, 402)
 
-            # Reward endpoint completes single_analysis mission + consumes single pass
+            # Reward endpoint completes single_analysis mission + consumes single pass (3 shells)
             reward = self.client.post(
                 "/api/analysis-reward",
                 headers={"Authorization": "Bearer tok"},
@@ -255,7 +255,15 @@ class HubRouterIntegrationTests(unittest.TestCase):
             self.assertEqual(reward.json()["economy"]["mission_shells"], 3)
             self.assertTrue(reward.json()["daily_analysis_reward"]["awarded"])
 
-            # Now title_picker succeeds for 3 shells -> back to 0, then refund restores 3
+            # Earn 2 more shells (release_compile + daily_quiz) to reach 5 shells
+            for mk in ("release_compile", "daily_quiz"):
+                r_more = self.client.post(
+                    f"/api/hub/missions/{mk}/complete",
+                    headers={"Authorization": "Bearer tok"},
+                )
+                self.assertEqual(r_more.status_code, 200)
+
+            # Now title_picker succeeds for 5 shells -> back to 0, then refund restores 5
             ok_title = self.client.post(
                 "/api/consume-title-shells",
                 headers={"Authorization": "Bearer tok"},
@@ -266,10 +274,10 @@ class HubRouterIntegrationTests(unittest.TestCase):
             ref = self.client.post(
                 "/api/hub/passes/refund",
                 headers={"Authorization": "Bearer tok"},
-                json={"feature": "title_picker", "shells_spent": 3},
+                json={"feature": "title_picker", "shells_spent": 5},
             )
             self.assertEqual(ref.status_code, 200)
-            self.assertEqual(ref.json()["economy"]["mission_shells"], 3)
+            self.assertEqual(ref.json()["economy"]["mission_shells"], 5)
 
     def test_delegated_hub_request_does_not_double_deduct_and_blocks_spoofed_origin(self) -> None:
         uid = "u-delegated"

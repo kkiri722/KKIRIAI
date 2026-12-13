@@ -39,6 +39,7 @@ from runtime import (
     is_delegated_hub_request,
     save_checked_audio_upload,
 )
+from scoring_engine import is_lossy_filename
 
 _MASTER_PREVIEW_LOCK = threading.Lock()
 _MASTER_PREVIEW_IP_LOG: dict[str, list[float]] = {}
@@ -161,8 +162,13 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                 clip_seconds=36.0,
             )
 
+            source_is_lossy = is_lossy_filename(file.filename)
+            if isinstance(metering, dict):
+                metering.setdefault("source_is_lossy", source_is_lossy)
+
             context_info = {
                 "file_name": file.filename or "Untitled Track",
+                "source_is_lossy": source_is_lossy,
                 "detected_genre": detected_genre,
                 "bpm": bpm_val,
                 "key_name": key_val,

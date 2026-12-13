@@ -6,6 +6,12 @@ import json
 import os
 
 from runtime import HERE_DIR
+from scoring_engine import (
+    GENRE_AIR_MIN_PCT,
+    GENRE_LUFS_TARGETS,
+    GENRE_SUB_MAX_PCT,
+    evaluate_tonal_corridor,
+)
 
 _DOCTOR_KB_PATH = os.path.join(HERE_DIR, "doctor_qa_kb.json")
 try:
@@ -27,6 +33,7 @@ def generate_sound_doctor(
     final_score: float = 65.0,
     studio_metering: dict | None = None,
     is_instrumental: bool = False,
+    is_lossy: bool = False,
 ):
     """동적 AI Sound Doctor:
     - 1위 유사 히트곡(similar_tracks[0])과 1:1 델타 비교
@@ -48,6 +55,7 @@ def generate_sound_doctor(
     tp_info = sm.get("true_peak") or {}
     sp_info = sm.get("stereo_phase") or {}
     mx_info = sm.get("mix_separation_proxy") or {}
+    bands_ms = sm.get("spectral_bands_ms") or {}
 
     lufs_val = round(float(ls.get("integrated_lufs", loudness)), 1)
     lra_lu = round(float(ls.get("lra_lu", 5.5)), 1)
@@ -65,33 +73,47 @@ def generate_sound_doctor(
     presence_pct = float(spec.get("presence_pct", 14.0))
     air_pct = float(spec.get("air_pct", 4.5))
     kick_hz = int(spec.get("kick_fund_hz", 62))
-    mud_hz = int(spec.get("mud_peak_hz", 235))
+    mud_hz = int(bands_ms.get("mud_peak_hz") or spec.get("mud_peak_hz", 235))
     boxy_hz = int(spec.get("boxy_peak_hz", 460))
     harsh_hz = int(spec.get("harsh_peak_hz", 3350))
-    sib_hz = int(spec.get("sibilance_peak_hz", 6800))
+    sib_hz = int(bands_ms.get("sibilance_peak_hz") or spec.get("sibilance_peak_hz", 6800))
     crest_db = float(spec.get("crest_factor_db", 9.5))
     stereo_w = int(spec.get("stereo_width_pct", 32))
     low_sum = round(sub_pct + low_mud_pct, 1)
+
+    genre_lower = (genre or "pop").lower()
+    genre_target_lufs = GENRE_LUFS_TARGETS.get(genre_lower, float(chart_target.get("loudness", -8.5)))
+    genre_air_min = GENRE_AIR_MIN_PCT.get(genre_lower, 5.0)
+    genre_sub_max = GENRE_SUB_MAX_PCT.get(genre_lower, 26.5)
+
+    true_air_pct = bands_ms.get("air_10000_16000_pct")
+    sib_pct_48k = bands_ms.get("sibilance_4500_8000_pct")
+    sib_vs_vocal_db = bands_ms.get("sibilance_vs_vocal_db")
+    mud_vs_body_db = bands_ms.get("mud_vs_body_db")
+    eff_lossy = bool(is_lossy or sm.get("source_is_lossy", False))
+    tonal_eval = evaluate_tonal_corridor(sm.get("tonal_balance_pink"), genre_lower, is_lossy=eff_lossy)
+    tb = tonal_eval.get("bands") or {}
 
     sc_release_ms = int(round((60000.0 / tempo) / 4.0))
     predelay_ms = int(round((60000.0 / tempo) / 8.0))
     dotted_8th_ms = int(round((60000.0 / tempo) * 0.75))
 
-    # 1위 유사 히트곡(similar_tracks[0])과 1:1 델타 기준점 설정
+    # 1위 유사 히트곡(similar_tracks[0])과 1:1 델타 기준점 설정 (통합 LUFS 기준으로 통일)
     ref_title = f"{top_ref['title']} ({top_ref['artist']})" if top_ref else f"{genre.upper()} 차트 1위권 평균"
-    ref_loud = float(top_ref.get("raw_loudness", chart_target.get("loudness", -6.8))) if top_ref else float(chart_target.get("loudness", -6.8))
+    ref_loud = float(top_ref.get("raw_loudness", genre_target_lufs)) if top_ref else genre_target_lufs
     ref_bpm = int(top_ref.get("bpm", chart_target.get("bpm", 118))) if top_ref else int(chart_target.get("bpm", 118))
     ref_energy = int(top_ref.get("raw_energy", int(chart_target.get("energy", 0.74) * 100))) if top_ref else int(chart_target.get("energy", 0.74) * 100)
     ref_groove = int(top_ref.get("raw_danceability", int(chart_target.get("danceability", 0.72) * 100))) if top_ref else int(chart_target.get("danceability", 0.72) * 100)
 
     my_energy = int(round(energy * 100))
     my_dance = int(round(dance * 100))
-    loud_vs_ref = round(loudness - ref_loud, 1)
+    loud_vs_ref = round(lufs_val - ref_loud, 1)
+    loud_vs_target = round(lufs_val - genre_target_lufs, 1)
     energy_vs_ref = my_energy - ref_energy
     groove_vs_ref = my_dance - ref_groove
     bpm_vs_ref = int(round(tempo)) - ref_bpm
 
-    ref_delta_str = f"근접 히트곡 [{ref_title}] 대비 음압 {loud_vs_ref:+.1f}dB · 에너지 {energy_vs_ref:+d}%p · 그루브 {groove_vs_ref:+d}%p"
+    ref_delta_str = f"근접 히트곡 [{ref_title}] 대비 음압 {loud_vs_ref:+.1f} LUFS · 에너지 {energy_vs_ref:+d}%p · 그루브 {groove_vs_ref:+d}%p"
 
     top_defect = (clap_diag or {}).get("top_defect", "mud_low")
     all_probs = (clap_diag or {}).get("all_probs", {})
@@ -109,10 +131,14 @@ def generate_sound_doctor(
     # 15종 음향·구조 진단 모듈 (severity 점수가 높은 TOP 3를 동적 선별)
     modules = []
 
-    # [M01] 중저역 부밍/마스킹 (mud_low) - 5-Band 저역 42% 초과 또는 pro_dsp vocal_to_mud_db < -2.2dB
+    # [M01] 중저역 부밍/마스킹 (mud_low) - 5-Band/48kHz 밀도비/Tonal Corridor 통합
+    lm_band = tb.get("low_mid_250_500") or {}
+    lm_high_delta = float(lm_band["delta_db"]) if lm_band.get("status") == "HIGH" else 0.0
     sev_mud_band = (low_sum - 42.5) * 2.2 + (8.0 if top_defect == "mud_low" else 0.0) if low_sum > 42.0 else -10.0
     sev_mud_dsp = (-2.2 - v_mud_db) * 2.4 + (3.0 if top_defect == "mud_low" else 0.0) if v_mud_db < -2.2 else -10.0
-    sev_mud = max(sev_mud_band, sev_mud_dsp)
+    sev_mud_48k = (float(mud_vs_body_db) - 2.6) * 3.6 + (4.0 if top_defect == "mud_low" else 0.0) if (mud_vs_body_db is not None and float(mud_vs_body_db) > 3.2) else -10.0
+    sev_mud_corr = (lm_high_delta * 3.5) + (3.0 if top_defect == "mud_low" else 0.0) if lm_high_delta > 0.5 else -10.0
+    sev_mud = max(sev_mud_band, sev_mud_dsp, sev_mud_48k, sev_mud_corr)
     modules.append((sev_mud, {
         "module_id": "M01_MUD_LOW",
         "category": f"🎛️ 중저역 부밍 해소 & 멜로디 각인력 강화 ({mud_hz}Hz · 저역 {low_sum}%)",
@@ -130,20 +156,28 @@ def generate_sound_doctor(
             else f"중저역({mud_hz}Hz) 에너지가 과밀집(전체 {low_sum}%)되어 보컬 전달력과 스네어 어택을 마스킹하고 있습니다."
         ),
         "pro_prescription": {
-            "step1": f"다이나믹 EQ 컷: 베이스·신스 버스 {mud_hz}Hz(Q=2.8) 대역을 -2.8dB ~ -3.5dB 다이나믹 감쇄",
+            "step1": f"다이나믹 EQ 컷: 베이스·신스 버스 {mud_hz}Hz(Q=2.6) 대역을 -2.0dB ~ -3.0dB 다이나믹 감쇄",
             "step2": f"킥·베이스 분리: 킥 기본주파수({kick_hz}Hz) 기준 사이드체인 릴리즈를 {sc_release_ms}ms({int(tempo)}BPM 1/16음표)로 설정",
             "step3": "초저역 위상 정리: 마스터 Mid 30Hz, Side 110Hz 이하 24dB/oct 하이패스 필터 적용"
         }
     }))
 
-    # [M02] 보컬/리드 매몰 / 존재감 부족 (vocal_buried) - 인스트루멘탈은 16% 미만일 때만 리드 멜로디 부족으로 발동
+    # [M02] 보컬/리드 매몰 / 존재감 부족 (vocal_buried) - Presence% 또는 Pink-Noise 2-6kHz Hi-Mid 이탈 기준
     m02_thresh = 16.0 if is_instrumental else 18.0
-    sev_voc = (
+    hm_band = tb.get("hi_mid_2000_6000") or {}
+    hm_low_dev = abs(float(hm_band["delta_db"])) if hm_band.get("status") == "LOW" else 0.0
+    sev_voc_pct = (
         (m02_thresh + 0.5 - presence_pct) * (1.8 if is_instrumental else 2.5)
         + (4.0 if (is_instrumental and top_defect == "vocal_buried") else (8.0 if top_defect == "vocal_buried" else 0.0))
         if presence_pct < m02_thresh
         else -10.0
     )
+    sev_voc_corr = (
+        (hm_low_dev * 3.0) + (3.0 if top_defect == "vocal_buried" else 0.0)
+        if hm_low_dev > 0.5
+        else -10.0
+    )
+    sev_voc = max(sev_voc_pct, sev_voc_corr)
     modules.append((sev_voc, {
         "module_id": "M02_VOCAL_BURIED",
         "category": (
@@ -204,8 +238,13 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M04] 치찰음/고역 피크 과다 (sibilance_peak) - Air 대역이 23%를 초과할 때만 발동
-    sev_sib = (air_pct - 22.5) * 2.0 + (5.0 if sib_hz >= 6500 else 0.0) if air_pct > 23.0 else -10.0
+    # [M04] 치찰음/고역 피크 과다 (sibilance_peak) - 48kHz 4.5-8kHz 대역 밀도비 기준 (10kHz+ 에어감과 분리)
+    if sib_vs_vocal_db is not None:
+        sev_sib = (float(sib_vs_vocal_db) - 2.2) * 3.8 if float(sib_vs_vocal_db) > 2.2 else -10.0
+        if sev_sib > 0.0 and sib_hz >= 5500:
+            sev_sib += 2.5
+    else:
+        sev_sib = (air_pct - 22.5) * 2.0 + (5.0 if sib_hz >= 6500 else 0.0) if air_pct > 23.0 else -10.0
     modules.append((sev_sib, {
         "module_id": "M04_SIBILANCE",
         "category": (
@@ -233,8 +272,15 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M05] 스테레오 공간감 협소 (narrow_stereo)
-    sev_narrow = (22.0 - stereo_w) * 1.9 + (11.0 if top_defect == "narrow_dry" else 0.0)
+    # [M05] 스테레오 공간감 협소 (narrow_stereo) - 장르별 센터 밀도 감안 후 실제 좁을 때만 발동
+    narrow_hard_thresh = 16 if genre_lower == "hip-hop" else 19
+    narrow_soft_thresh = 19 if genre_lower == "hip-hop" else 22
+    if stereo_w < narrow_hard_thresh:
+        sev_narrow = (narrow_hard_thresh + 2.0 - stereo_w) * 1.9 + (8.0 if top_defect == "narrow_dry" else 0.0)
+    elif stereo_w < narrow_soft_thresh and top_defect == "narrow_dry":
+        sev_narrow = (narrow_soft_thresh + 2.0 - stereo_w) * 1.5 + 2.5
+    else:
+        sev_narrow = -10.0
     modules.append((sev_narrow, {
         "module_id": "M05_NARROW_STEREO",
         "category": f"🌌 와이드 스테레오 스케일 확장 (현재 폭 {stereo_w}%)",
@@ -254,9 +300,9 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M06] 드럼 트랜지언트/어택 약화 (weak_transient) - danceability 또는 pro_dsp transient_punch_db < 9.5dB 연동
-    sev_trans_dance = (0.62 - dance) * 42.0 + (11.0 if top_defect == "weak_transient" else 0.0)
-    sev_trans_punch = (9.5 - punch_db) * 2.6 if punch_db < 9.5 else -10.0
+    # [M06] 드럼 트랜지언트/어택 약화 (weak_transient) - 실제 그루브/펀치가 낮을 때만 CLAP 연동
+    sev_trans_dance = (0.58 - dance) * 42.0 + (8.0 if top_defect == "weak_transient" else 0.0) if dance < 0.58 else -10.0
+    sev_trans_punch = (9.5 - punch_db) * 2.6 + (5.0 if top_defect == "weak_transient" else 0.0) if punch_db < 9.5 else -10.0
     sev_trans = max(sev_trans_dance, sev_trans_punch)
     modules.append((sev_trans, {
         "module_id": "M06_WEAK_TRANSIENT",
@@ -273,8 +319,11 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M07] 리미터 과압축 (over_compressed)
-    sev_overcomp = (7.2 - crest_db) * 5.5 + (11.0 if top_defect == "over_compressed" else 0.0)
+    # [M07] 리미터 과압축 (over_compressed) - 실제 Crest < 7.2dB 또는 LRA < 2.4 LU일 때만 발동
+    if crest_db < 7.2 or lra_lu < 2.4:
+        sev_overcomp = max((7.2 - crest_db) * 5.5, (2.4 - lra_lu) * 5.0) + (8.0 if top_defect == "over_compressed" else 0.0)
+    else:
+        sev_overcomp = -10.0
     modules.append((sev_overcomp, {
         "module_id": "M07_OVER_COMPRESSED",
         "category": f"⚠️ 리미터 과압축(Crest {crest_db}dB) 완화 & 다이내믹 복원",
@@ -290,37 +339,45 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M08] 마스터링 음압 미달 & 가믹스 헤드룸 (Crest >= 11.2dB로 압축이 덜 된 가믹스일 때만 발동하여 M09와 중복 방지)
-    sev_underloud = (-2.0 - loud_vs_ref) * 4.5 + (crest_db - 11.2) * 2.5 if (loud_vs_ref < -2.0 and crest_db >= 11.2) else -10.0
+    # [M08] 마스터링 음압 미달 & 가믹스 헤드룸 (통합 LUFS 및 장르 표준 기준 사용)
+    sev_underloud = (
+        (-2.0 - loud_vs_target) * 4.5 + (crest_db - 11.2) * 2.5
+        if (loud_vs_target < -2.0 and crest_db >= 11.2)
+        else -10.0
+    )
     modules.append((sev_underloud, {
         "module_id": "M08_UNDER_LOUDNESS",
-        "category": f"🎚️ 상업 차트 표준 음압 확보 (내 곡 {loudness}dB vs 기준 {ref_loud}dB)",
+        "category": f"🎚️ 상업 차트 표준 음압 확보 (내 곡 {lufs_val} LUFS vs 기준 {genre_target_lufs} LUFS)",
         "status": "warning",
-        "delta_badge": f"내 음압 {loudness}dB (레퍼런스 대비 {loud_vs_ref:+.1f}dB) · Crest {crest_db}dB",
+        "delta_badge": f"내 음압 {lufs_val} LUFS ({genre_lower.upper()} 기준 대비 {loud_vs_target:+.1f} LU) · Crest {crest_db}dB",
         "expected_gain": "+5.3%p",
-        "ar_summary": f"상업 히트곡({ref_loud}dB) 다음에 내 곡({loudness}dB)이 재생되면 볼륨과 체급이 줄어들어 데모곡처럼 느껴집니다. 상업 마스터링 음압 기준까지 밀도를 끌어올려야 차트 경쟁력이 생깁니다.",
-        "text": f"레퍼런스 대비 음압이 {abs(loud_vs_ref):.1f}dB 낮고 Crest Factor({crest_db}dB)가 커서 가믹스(Rough Mix) 단계의 헤드룸이 남아 있습니다.",
+        "ar_summary": f"{genre_lower.upper()} 상업 표준({genre_target_lufs} LUFS) 대비 내 곡({lufs_val} LUFS)의 볼륨·체급이 낮아 플레이리스트 연속 재생 시 데모곡처럼 들릴 수 있습니다. 마스터링 밀도를 끌어올려야 차트 경쟁력이 생깁니다.",
+        "text": f"장르 표준({genre_target_lufs} LUFS) 대비 통합 음압이 {abs(loud_vs_target):.1f} LU 낮고 Crest Factor({crest_db}dB)가 커서 가믹스(Rough Mix) 단계의 헤드룸이 남아 있습니다.",
         "pro_prescription": {
-            "step1": f"클리퍼+리미터 2단 체인: 소프트 클리퍼로 튀는 피크 2.0dB 정리 후 리미터에서 +{round(min(5.5, abs(loud_vs_ref)*0.8), 1)}dB 게인 확보",
+            "step1": f"클리퍼+리미터 2단 체인: 소프트 클리퍼로 튀는 피크 2.0dB 정리 후 리미터에서 +{round(min(5.5, abs(loud_vs_target)*0.8), 1)}dB 게인 확보",
             "step2": f"버스 글루 컴프레션: 마스터 버스에 Ratio 2:1, Attack 30ms, Release {sc_release_ms}ms로 2.0dB 글루 압축",
-            "step3": f"타겟 정렬: True Peak -1.0dBTP 실링 유지하며 {ref_loud}dB 부근까지 음압 확보"
+            "step3": f"타겟 정렬: True Peak -1.0dBTP 실링 유지하며 {genre_target_lufs} LUFS 부근까지 음압 확보"
         }
     }))
 
     # [M09] 출력 Ceiling 게인 저하 (Crest < 11.2dB로 압축은 되었으나 볼륨만 낮을 때 발동, 유튜브 노멀라이제이션된 76점+ 마스터는 제외)
-    sev_normdrop = (-2.0 - loud_vs_ref) * 4.2 if (loud_vs_ref < -2.0 and crest_db < 11.2 and final_score < 76.0) else -12.0
+    sev_normdrop = (
+        (-2.0 - loud_vs_target) * 4.2
+        if (loud_vs_target < -2.0 and crest_db < 11.2 and final_score < 76.0)
+        else -12.0
+    )
     modules.append((sev_normdrop, {
         "module_id": "M09_GAIN_CEILING",
-        "category": f"🔊 마스터 출력 Ceiling 복원 ({loudness}dB · 압축밀도 양호)",
+        "category": f"🔊 마스터 출력 Ceiling 복원 ({lufs_val} LUFS · 압축밀도 양호)",
         "status": "warning",
-        "delta_badge": f"음압 {loud_vs_ref:+.1f}dB · 파형 밀도 Crest {crest_db}dB (상업 기준 부합)",
+        "delta_badge": f"음압 {loud_vs_target:+.1f} LU · 파형 밀도 Crest {crest_db}dB (상업 기준 부합)",
         "expected_gain": "+3.6%p",
         "ar_summary": "믹스 밸런스와 압축 밀도는 이미 상업 수준에 근접했으나 최종 추출 볼륨(Ceiling)만 낮게 뽑혔습니다. 리미터 게인만 복원하면 음질 손상 없이 즉시 차트 표준 음압에 도달합니다.",
-        "text": f"파형 압축률(Crest {crest_db}dB)은 상업 마스터 수준이나 전체 파일 출력 게인이 레퍼런스 대비 {loud_vs_ref:+.1f}dB 낮습니다.",
+        "text": f"파형 압축률(Crest {crest_db}dB)은 상업 마스터 수준이나 통합 음압({lufs_val} LUFS)이 장르 표준 대비 {loud_vs_target:+.1f} LU 낮습니다.",
         "pro_prescription": {
-            "step1": f"출력 게인 복원: 추가 압축 없이 마스터 리미터 Output/Gain을 +{round(min(4.5, abs(loud_vs_ref)*0.85), 1)}dB 부스트",
+            "step1": f"출력 게인 복원: 추가 압축 없이 마스터 리미터 Output/Gain을 +{round(min(4.5, abs(loud_vs_target)*0.85), 1)}dB 부스트",
             "step2": f"저역 헤드룸 확보: {mud_hz}Hz(-1.5dB)만 미세 정리해 게인 상승 시 왜곡 방지",
-            "step3": f"최종 레벨링: {ref_loud}dB 타겟과 A/B 청취하며 True Peak -1.0dBTP 정렬"
+            "step3": f"최종 레벨링: {genre_target_lufs} LUFS 타겟과 A/B 청취하며 True Peak -1.0dBTP 정렬"
         }
     }))
 
@@ -366,8 +423,8 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M12] 초저역(Sub-bass) 과다 점유 (sub_bass_excess)
-    sev_sub = (sub_pct - 26.5) * 2.2
+    # [M12] 초저역(Sub-bass) 과다 점유 (sub_bass_excess) - 장르별 허용치 적용
+    sev_sub = (sub_pct - genre_sub_max) * 2.2 if sub_pct > genre_sub_max else -10.0
     modules.append((sev_sub, {
         "module_id": "M12_SUB_EXCESS",
         "category": f"🔊 808/서브베이스 초저역({kick_hz}Hz 이하 {sub_pct}%) 헤드룸 제어",
@@ -387,8 +444,23 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M13] 고역 공기감(Air) 부족 및 고음역 답답함 (air_deficiency)
-    sev_air = (5.5 - air_pct) * 3.0 if acoust < 0.65 else -8.0
+    # [M13] 고역 공기감(Air) 부족 및 고음역 답답함 (air_deficiency) - 핑크노이즈 6-14kHz Corridor 우선(MP3 16kHz 컷오프 방어)
+    air_band = tb.get("air_6000_14000")
+    if air_band is not None:
+        if air_band.get("status") == "LOW" and float(air_band.get("delta_db", 0.0)) < -0.5:
+            sev_air = abs(float(air_band["delta_db"])) * 2.8
+        else:
+            sev_air = -8.0
+    elif true_air_pct is not None:
+        true_air_min = max(1.2, genre_air_min * 0.45)
+        if (float(true_air_pct) < 0.8) or (float(true_air_pct) < true_air_min and air_pct < genre_air_min + 2.5):
+            sev_air = max((true_air_min - float(true_air_pct)) * 4.8, (genre_air_min + 1.5 - air_pct) * 2.5)
+        elif air_pct < genre_air_min:
+            sev_air = (genre_air_min - air_pct) * 3.0
+        else:
+            sev_air = -8.0
+    else:
+        sev_air = (genre_air_min - air_pct) * 3.0 if (air_pct < genre_air_min and acoust < 0.72) else -8.0
     modules.append((sev_air, {
         "module_id": "M13_AIR_DEFICIENCY",
         "category": f"✨ 초고역 공기감(10kHz+ Air {air_pct}%) & 윤기 보강",
@@ -441,16 +513,36 @@ def generate_sound_doctor(
         }
     }))
 
-    # [M16] True Peak 인터샘플 클리핑 위험 (pro_dsp 연동)
-    sev_tp = (3.0 + tp_db * 6.5) if tp_db > 0.1 else -10.0
+    # [M16] True Peak 인터샘플 클리핑 위험 (포맷 인식: WAV는 엄격, MP3/AAC는 코덱 오버슈트 감안)
+    if eff_lossy:
+        if tp_db > 2.6:
+            sev_tp = 3.0 + (tp_db - 2.6) * 4.5
+        elif lufs_val < -10.0 and tp_db > 0.8:
+            sev_tp = 3.0 + (tp_db - 0.8) * 4.0
+        else:
+            sev_tp = -10.0
+    else:
+        sev_tp = (4.0 + tp_db * 6.5) if tp_db > -0.1 else -10.0
     modules.append((sev_tp, {
         "module_id": "M16_TRUE_PEAK_CLIP",
-        "category": f"⚡ True Peak({tp_db:+.1f}dBTP) 인터샘플 클리핑 방지 & 스트리밍 헤드룸 확보",
+        "category": (
+            f"⚡ 출력 피크({tp_db:+.1f}dBTP) · 최종 WAV 마스터 -1.0dBTP 정렬 권장"
+            if eff_lossy
+            else f"⚡ True Peak({tp_db:+.1f}dBTP) 인터샘플 클리핑 방지 & 스트리밍 헤드룸 확보"
+        ),
         "status": "warning",
         "delta_badge": f"True Peak {tp_db:+.2f}dBTP (권장 -1.0dBTP 이하) · 통합 {lufs_val} LUFS",
         "expected_gain": "+3.7%p",
-        "ar_summary": f"현재 최대 피크가 {tp_db:+.2f}dBTP로 0dBTP를 초과해 스포티파이·유튜브 AAC/Opus 인코딩 변환 시 고역이 찢어지거나 거친 디지털 왜곡(AI/리미터 클리핑)이 발생할 수 있습니다.",
-        "text": f"4x 오버샘플링 계측 결과 True Peak가 {tp_db:+.2f}dBTP로 스트리밍 안전 실링(-1.0dBTP)을 초과했습니다.",
+        "ar_summary": (
+            f"MP3 변환 오버슈트를 포함해 최대 피크가 {tp_db:+.2f}dBTP로 높게 잡혔습니다. 유통 납품용 24-bit WAV 마스터는 리미터 실링을 -1.0dBTP로 맞춰야 스트리밍 코덱 왜곡이 없습니다."
+            if eff_lossy
+            else f"현재 최대 피크가 {tp_db:+.2f}dBTP로 0dBTP를 초과해 스포티파이·유튜브 AAC/Opus 인코딩 변환 시 고역이 찢어지거나 거친 디지털 왜곡(AI/리미터 클리핑)이 발생할 수 있습니다."
+        ),
+        "text": (
+            f"4x 오버샘플링 계측 결과 True Peak가 {tp_db:+.2f}dBTP로 측정되었습니다. (MP3 변환 오버슈트 포함 · 최종 WAV 기준 -1.0dBTP 권장)"
+            if eff_lossy
+            else f"4x 오버샘플링 계측 결과 True Peak가 {tp_db:+.2f}dBTP로 스트리밍 안전 실링(-1.0dBTP)을 초과했습니다."
+        ),
         "pro_prescription": {
             "step1": "리미터 실링(Ceiling) 재설정: 마스터 리미터 Out Ceiling을 -1.0dBTP로 고정하고 Oversampling(4x) 활성화",
             "step2": f"순간 피크 정리: 스네어·하이햇 버스 피크만 소프트 클리퍼로 1.2dB 눌러 통합 음압({lufs_val} LUFS) 손실 없이 피크 제어",
@@ -619,8 +711,10 @@ def build_doctor_qa_context(
     spec = audio_feats.get("spectral_profile", {})
 
     tempo = max(60.0, float(audio_feats.get("tempo", 120.0)))
-    loudness = float(audio_feats.get("loudness", -8.5))
-    target_lufs = float(bench.get("target_lufs", chart_target.get("loudness", -7.5)))
+    sm_ctx = audio_feats.get("studio_metering") or {}
+    ls_ctx = sm_ctx.get("loudness_standard") or {}
+    loudness = float(ls_ctx.get("integrated_lufs", audio_feats.get("loudness", -8.5)))
+    target_lufs = float(GENRE_LUFS_TARGETS.get(genre_key, bench.get("target_lufs", chart_target.get("loudness", -8.5))))
     lufs_delta = round(loudness - target_lufs, 1)
     gain_needed = round(max(0.5, target_lufs - loudness), 1)
 

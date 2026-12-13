@@ -30,6 +30,8 @@ import numpy as np
 from fastapi import HTTPException
 from scipy.io import wavfile
 
+from scoring_engine import evaluate_tonal_corridor, is_lossy_filename
+
 _HERE_DIR = Path(__file__).resolve().parent
 _ROOT_DIR = _HERE_DIR.parent
 
@@ -377,9 +379,22 @@ def _build_coaching_prompt(
 ) -> str:
     daw_desc = _DAW_LABELS.get(daw_id, _DAW_LABELS["universal"])
     is_instrumental = bool(context_info.get("is_instrumental", False))
+    file_name_hint = str(context_info.get("file_name", "Untitled Track"))
+    source_is_lossy = bool(
+        context_info.get("source_is_lossy")
+        or metering.get("source_is_lossy")
+        or is_lossy_filename(file_name_hint)
+    )
+    detected_genre = str(context_info.get("detected_genre", "unknown"))
+    tonal_pink = metering.get("tonal_balance_pink")
+    tonal_corridor = metering.get("tonal_corridor")
+    if not isinstance(tonal_corridor, dict) and isinstance(tonal_pink, dict):
+        tonal_corridor = evaluate_tonal_corridor(tonal_pink, detected_genre.lower(), is_lossy=source_is_lossy)
+
     facts_payload = {
-        "track_title_hint": context_info.get("file_name", "Untitled Track"),
-        "detected_genre": context_info.get("detected_genre", "unknown"),
+        "track_title_hint": file_name_hint,
+        "detected_genre": detected_genre,
+        "source_is_lossy": source_is_lossy,
         "is_instrumental": is_instrumental,
         "bpm": context_info.get("bpm"),
         "key_name": context_info.get("key_name"),
@@ -390,6 +405,9 @@ def _build_coaching_prompt(
             "true_peak": metering.get("true_peak"),
             "stereo_phase": metering.get("stereo_phase"),
             "mix_separation_proxy": metering.get("mix_separation_proxy"),
+            "spectral_bands_ms": metering.get("spectral_bands_ms"),
+            "tonal_balance_pink": tonal_pink,
+            "tonal_corridor": tonal_corridor,
             "structure_analysis": {
                 k: v
                 for k, v in (metering.get("structure_analysis") or {}).items()
@@ -474,14 +492,17 @@ def _build_coaching_prompt(
         "STRICT ACCURACY & CLARITY RULES:\n"
         "1. NEVER invent or guess LUFS, dBTP, Phase Correlation, BPM, or Hz measurements that contradict the JSON facts below. "
         "Quote accurate numbers from `studio_metering` or `spectral_profile`, but ALWAYS write them in human-friendly words (NEVER copy raw JSON snake_case field names).\n"
-        "2. Use your ears on the attached audio for what numbers cannot hear: vocal tone/emotion, "
+        "2. Ground `daw_prescriptions` in real measured deviations: prioritize bands marked `\"HIGH\"` or `\"LOW\"` in `tonal_corridor` (and `recommended_dsp_hints`), `sibilance_vs_vocal_db > 2.2`, `low_120hz_side_pct > 15`, `vocal_to_mud_db < -2.2`, or clearly audible balance issues in the audio. NEVER invent EQ problems for frequency bands marked `\"OK\"`.\n"
+        "3. SAFE DAW KNOB GUARDRAILS (so the user's mix genuinely improves when they apply your steps): keep Master / Stereo Bus EQ adjustments within safe surgical bounds (`±1.0 to ±3.0 dB` max; never suggest destructive ±5–6dB master EQ cuts/boosts), and explicitly specify whether each edit targets an individual Track/Bus (Vocal / Bass / Synth Bus) or Master Bus Mid/Side channel.\n"
+        "4. FORMAT-AWARE TRUE PEAK RULE: if `source_is_lossy` is `true` and `integrated_lufs >= -9.5` and `true_peak_dbtp <= 2.4`, do NOT waste Priority 1 of `daw_prescriptions` on MP3 codec inter-sample overshoot; mention `-1.0 dBTP` WAV export safety inside `release_action.mastering_target` instead.\n"
+        "5. Use your ears on the attached audio for what numbers cannot hear: vocal tone/emotion, "
         "melodic hook catchiness, drum pocket/groove, arrangement excitement vs monotony, and whether vocals sit cleanly or clash. "
         "Pair every observation with one practical, easy-to-try fix.\n"
-        f"3. For `timecode_notes`, provide 2 to 3 concrete moments INSIDE this attached clip, using `clip_sec` as an integer from 0 to {int(clip_dur)}. "
+        f"6. For `timecode_notes`, provide 2 to 3 concrete moments INSIDE this attached clip, using `clip_sec` as an integer from 0 to {int(clip_dur)}. "
         "Every note MUST include `action_fix` with a clear, practical edit for that second. "
         "Do NOT add the song offset yourself; Python will convert clip_sec to the full-song timestamp.\n"
         f"{rx_rule}"
-        f"5. {lang_rule}\n\n"
+        f"7. {lang_rule}\n\n"
         f"{json_contract}"
         "MEASURED STUDIO FACTS JSON:\n"
         f"{json.dumps(facts_payload, ensure_ascii=False)}"
@@ -528,6 +549,18 @@ _SNAKE_KEY_LABELS_KO = {
     "vocal_to_mud_db": "보컬·저음 균형",
     "crest_factor_db": "펀치감 여유",
     "stereo_width_pct": "스테레오 넓이",
+    "plr_db": "음압 대비 피크 여유(PLR)",
+    "psr_db": "단기 피크 여유(PSR)",
+    "sibilance_vs_vocal_db": "치찰음 대비 보컬 밀도",
+    "mud_vs_body_db": "중저역 뭉침 밀도",
+    "air_10000_16000_pct": "초고역 공기감 비중",
+    "low_mid_250_500_db": "250~500Hz 중저역 밸런스",
+    "hi_mid_2000_6000_db": "2~6kHz 보컬·선명도 밸런스",
+    "air_6000_14000_db": "6~14kHz 고역 공기감",
+    "air_6000_16000_db": "6~16kHz 초고역 공기감",
+    "source_is_lossy": "손실 압축 포맷 여부",
+    "tonal_balance_pink": "대역별 토널 밸런스",
+    "tonal_corridor": "장르 표준 밸런스 범위",
 }
 
 _SNAKE_KEY_LABELS_EN = {
@@ -547,6 +580,18 @@ _SNAKE_KEY_LABELS_EN = {
     "vocal_to_mud_db": "vocal-to-mud balance",
     "crest_factor_db": "dynamic punch",
     "stereo_width_pct": "stereo width",
+    "plr_db": "PLR dynamic headroom",
+    "psr_db": "PSR short-term dynamics",
+    "sibilance_vs_vocal_db": "sibilance-to-vocal density",
+    "mud_vs_body_db": "low-mid mud density",
+    "air_10000_16000_pct": "top-end air ratio",
+    "low_mid_250_500_db": "250–500Hz low-mid balance",
+    "hi_mid_2000_6000_db": "2–6kHz presence balance",
+    "air_6000_14000_db": "6–14kHz air balance",
+    "air_6000_16000_db": "6–16kHz top-end air",
+    "source_is_lossy": "lossy format source",
+    "tonal_balance_pink": "tonal balance curve",
+    "tonal_corridor": "genre tonal target range",
 }
 
 
