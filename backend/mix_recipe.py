@@ -93,6 +93,10 @@ def _build_summary_actions(recipe: dict[str, Any]) -> list[str]:
         actions.append(
             f"11.5kHz 에어 쉘프 {recipe['air_gain_db']:+.1f}dB (무손실 고역 광채 조율)"
         )
+    if recipe.get("narrow_width_db", 0.0) >= 0.30:
+        actions.append(
+            f"좁은 스테레오 보완: 950Hz+ 고역 Side 공간감 +{recipe['narrow_width_db']:.1f}dB 확장"
+        )
     if recipe["tr_attack_db"] >= 0.25 or recipe["tr_sustain_db"] <= -0.20:
         actions.append(
             f"트랜지언트 셰이퍼: 어택 {recipe['tr_attack_db']:+.1f}dB · 서스테인 {recipe['tr_sustain_db']:+.1f}dB 펀치 복원"
@@ -185,6 +189,7 @@ def build_mix_recipe(
     low_mud_pct = _f(spec.get("low_mud_pct"), 28.0)
     crest_factor_db = _f(spec.get("crest_factor_db"), 10.2)
     stereo_width_pct = _f(spec.get("stereo_width_pct"), 32.0)
+    harsh_prominence_db = _f(spec.get("harsh_prominence_db"), 0.0)
     kick_fund_hz = int(np.clip(_i(spec.get("kick_fund_hz"), 62), 45, 96))
     mud_peak_hz = int(np.clip(_i(bms.get("mud_peak_hz") or spec.get("mud_peak_hz"), 245), 180, 360))
     boxy_peak_hz = int(np.clip(_i(spec.get("boxy_peak_hz"), 450), 370, 580))
@@ -206,6 +211,19 @@ def build_mix_recipe(
     delta_air = _band_delta("air_6000_14000") if "air_6000_14000" in tc_bands else _band_delta("air")
     eff_delta_mud = max(delta_mud, delta_low_mid * 0.85)
 
+    # Sparse / acoustic / lo-fi arrangement guard (avoids thinning warm sparse mixes)
+    _cap_scale_map = {"gentle": 0.78, "standard": 1.00, "strong": 1.18}
+    cap_scale = _cap_scale_map[inten_k]
+    _warm_genres = ("acoustic", "ballad", "indie", "jazz", "folk", "rnb", "r-n-b", "lofi")
+    genre_warm = 0.55 if any(g in detected_genre for g in _warm_genres) else 0.0
+    phys_warm = (
+        0.45 * float(np.clip((crest_factor_db - 11.2) / 2.5, 0.0, 1.0))
+        + 0.35 * float(np.clip((phase_corr - 0.86) / 0.10, 0.0, 1.0))
+        + 0.25 * float(np.clip((center_vocal_focus_db - 12.0) / 5.0, 0.0, 1.0))
+    )
+    severe_bury_override = float(np.clip(1.0 - max(0.0, (-delta_pres - 4.5)) / 3.0, 0.20, 1.0))
+    sparse_warm_factor = float(np.clip((genre_warm + phys_warm) * severe_bury_override, 0.0, 1.0))
+
     # 1. M/S Bass HPF
     mid_hpf_hz = float(np.clip(0.48 * kick_fund_hz, 26.0, 35.0))
     if low_120_side_pct > 8.0 or low_120_phase_corr < 0.75:
@@ -219,15 +237,18 @@ def build_mix_recipe(
     else:
         side_hpf_hz = 0.0
 
-    # 2. Mid Dynamic Mud & Boxy Cut
+    # 2. Mid Dynamic Mud & Boxy Cut (calibrated to pro mix baselines + acoustic warmth guard)
+    mud_body_base = 2.2 + 1.4 * sparse_warm_factor
+    voc_mud_base = -5.5 - 1.3 * sparse_warm_factor
     e_mud = (
-        0.45 * max(0.0, eff_delta_mud - 0.5)
-        + 0.35 * max(0.0, mud_vs_body_db - 0.8)
-        + 0.20 * max(0.0, 0.5 - vocal_to_mud_db)
-        + 0.80 * prob_map.get("mud_low", 0.0)
+        0.55 * max(0.0, eff_delta_mud - 0.4)
+        + 0.38 * max(0.0, mud_vs_body_db - mud_body_base)
+        + 0.22 * max(0.0, voc_mud_base - vocal_to_mud_db)
+        + 0.90 * prob_map.get("mud_low", 0.0)
     )
-    mud_q = float(np.clip(1.3 + 0.15 * e_mud, 1.3, 2.2))
-    mud_max_cut_db = -float(np.clip(kappa * gamma_clean * 0.85 * e_mud, 0.0, 3.0))
+    mud_q = float(np.clip(1.35 + 0.15 * e_mud + 0.45 * sparse_warm_factor, 1.35, 2.4))
+    mud_cap = min(3.5, (3.0 - 1.25 * sparse_warm_factor) * cap_scale)
+    mud_max_cut_db = -float(np.clip(kappa * gamma_clean * 0.88 * e_mud, 0.0, mud_cap))
     if clean_master_pct >= 70.0 and mud_max_cut_db > -0.40:
         mud_max_cut_db = 0.0
     mud_thresh_db = float(
@@ -235,14 +256,20 @@ def build_mix_recipe(
     )
     mud_rel_ms = float(np.clip(6000.0 / tempo, 45.0, 110.0))
 
-    if e_mud > 0.8 and abs(boxy_peak_hz - mud_peak_hz) >= 95:
-        boxy_max_cut_db = -float(np.clip(kappa * gamma_clean * 0.45 * (e_mud - 0.5), 0.0, 1.8))
+    if e_mud > 0.95 and abs(boxy_peak_hz - mud_peak_hz) >= 95:
+        boxy_cap = min(2.0, (1.8 - 0.90 * sparse_warm_factor) * cap_scale)
+        boxy_max_cut_db = -float(np.clip(kappa * gamma_clean * 0.45 * (e_mud - 0.65), 0.0, boxy_cap))
     else:
         boxy_max_cut_db = 0.0
 
     # 3. Dynamic Harshness Guard
-    e_harsh = 0.5 * max(0.0, delta_pres - 0.8) + 2.2 * prob_map.get("harsh_high", 0.0)
-    harsh_max_cut_db = -float(np.clip(kappa * (0.5 + 0.5 * gamma_clean) * 0.9 * e_harsh, 0.0, 2.5))
+    e_harsh = (
+        0.55 * max(0.0, delta_pres - 0.4)
+        + 0.45 * max(0.0, harsh_prominence_db - 2.2)
+        + 2.20 * prob_map.get("harsh_high", 0.0)
+    )
+    harsh_cap = min(2.8, 2.5 * cap_scale)
+    harsh_max_cut_db = -float(np.clip(kappa * (0.5 + 0.5 * gamma_clean) * 0.90 * e_harsh, 0.0, harsh_cap))
     harsh_thresh_db = float(np.clip(in_lufs - 11.5, -38.0, -10.0))
 
     # 4. M/S Vocal Pocket vs Instrumental Branch
@@ -252,6 +279,8 @@ def build_mix_recipe(
         vp_hz = max(3300, harsh_peak_hz + 650)
     else:
         vp_hz = 2750
+    if sparse_warm_factor > 0.35:
+        vp_hz = min(vp_hz, 2600)
 
     vp_mid_boost_db = 0.0
     vp_side_duck_max_db = 0.0
@@ -261,15 +290,18 @@ def build_mix_recipe(
 
     if not is_instrumental:
         e_voc = (
-            0.40 * max(0.0, -delta_pres - 0.3)
-            + 0.35 * max(0.0, 2.2 - center_vocal_focus_db)
-            + 0.25 * max(0.0, 1.0 - vocal_to_mud_db)
-            + 0.90 * prob_map.get("vocal_buried", 0.0)
+            0.48 * max(0.0, -delta_pres - 0.4)
+            + 0.38 * max(0.0, 4.0 - center_vocal_focus_db)
+            + 0.25 * max(0.0, voc_mud_base - vocal_to_mud_db)
+            + 0.95 * prob_map.get("vocal_buried", 0.0)
         )
-        mid_cap = 1.2 if top_defect == "harsh_high" else 2.2
-        vp_mid_boost_db = float(np.clip(kappa * gamma_clean * 0.85 * e_voc, 0.0, mid_cap))
+        harsh_suppress = max(0.20, 1.0 - 0.50 * e_harsh)
+        mid_base_cap = (1.2 if top_defect == "harsh_high" else 2.2) * (1.0 - 0.45 * sparse_warm_factor)
+        mid_cap = min(2.5, mid_base_cap * cap_scale)
+        vp_mid_boost_db = float(np.clip(kappa * gamma_clean * harsh_suppress * 0.85 * e_voc, 0.0, mid_cap))
         width_scale = 0.35 if stereo_width_pct < 15.0 else (0.70 if stereo_width_pct < 22.0 else 1.0)
-        vp_side_duck_max_db = -float(np.clip(kappa * gamma_clean * width_scale * 0.95 * e_voc, 0.0, 2.2))
+        side_cap = min(2.5, (2.2 - 0.55 * sparse_warm_factor) * cap_scale)
+        vp_side_duck_max_db = -float(np.clip(kappa * gamma_clean * harsh_suppress * width_scale * 0.95 * e_voc, 0.0, side_cap))
         if clean_master_pct >= 70.0 and vp_mid_boost_db < 0.45:
             vp_mid_boost_db = 0.0
             vp_side_duck_max_db = 0.0
@@ -281,39 +313,46 @@ def build_mix_recipe(
 
     # 5. Feedforward Mid High-Speed Bell De-Esser
     e_sib = (
-        0.50 * max(0.0, sib_vs_vocal_db + 3.0)
-        + 0.25 * max(0.0, sib_pct - 9.0)
+        0.55 * max(0.0, sib_vs_vocal_db + 2.5)
+        + 0.25 * max(0.0, sib_pct - 12.5)
         + 1.20 * prob_map.get("harsh_high", 0.0)
-        + 0.35 * vp_mid_boost_db
+        + 0.28 * vp_mid_boost_db
     )
-    lossy_sib_extra = 0.5 if (source_is_lossy and e_sib > 0.4) else 0.0
+    lossy_sib_extra = 0.45 if (source_is_lossy and e_sib > 0.45) else 0.0
+    deess_cap = min(3.8, 3.5 * cap_scale)
     deess_max_cut_db = -float(
-        np.clip(kappa * (0.4 + 0.6 * gamma_clean) * 1.15 * e_sib + lossy_sib_extra, 0.0, 3.5)
+        np.clip(kappa * (0.4 + 0.6 * gamma_clean) * 1.15 * e_sib + lossy_sib_extra, 0.0, deess_cap)
     )
     if clean_master_pct >= 75.0:
         deess_max_cut_db = max(deess_max_cut_db, -0.5)
     deess_thresh_db = float(np.clip(in_lufs - 14.5, -42.0, -12.0))
 
-    # 6. Lossless Air Shelf vs Lossy Silk Bell
+    # 6. Lossless Air Shelf vs Lossy Silk Bell + Phase-Guarded Narrow Stereo Polish
     air_gain_db = 0.0
     air_side_ratio = 0.0
     silk_gain_db = 0.0
     lossy_lpf_hz = 0.0
+    narrow_width_db = 0.0
 
     if source_is_lossy:
         lossy_lpf_hz = 18000.0
-        silk_need = max(0.0, -delta_air - 0.5) * 0.45
+        silk_need = max(0.0, -delta_air - 0.8) * 0.42
         if delta_air > 0.5:
             silk_need = 0.0
-        silk_gain_db = float(np.clip(kappa * gamma_clean * silk_need, 0.0, 1.0))
+        silk_warm_scale = 1.0 - 0.65 * sparse_warm_factor
+        silk_gain_db = float(np.clip(kappa * gamma_clean * silk_warm_scale * silk_need, 0.0, 1.0))
         if clean_master_pct >= 70.0:
             silk_gain_db = 0.0
     else:
-        air_raw = (-delta_air - 0.4) * 0.42 if delta_air < -0.4 else (-delta_air * 0.35 if delta_air > 1.0 else 0.0)
+        air_raw = (-delta_air - 0.5) * 0.42 if delta_air < -0.5 else (-delta_air * 0.35 if delta_air > 1.0 else 0.0)
         air_gain_db = float(np.clip(kappa * gamma_clean * air_raw, -1.5, 1.8))
         if clean_master_pct >= 70.0:
             air_gain_db = float(np.clip(air_gain_db, -0.2, 0.2))
         air_side_ratio = 0.7 if (phase_corr >= 0.55 and abs(air_gain_db) > 0.15) else 0.0
+
+    if (not is_instrumental) and phase_corr >= 0.86 and stereo_width_pct < 26.0:
+        width_need = (26.0 - stereo_width_pct) / 14.0
+        narrow_width_db = float(np.clip(kappa * gamma_clean * min(1.0, width_need) * 1.15, 0.0, 1.45))
 
     # 7. Differential Envelope Transient Shaper & Symmetric LUFS Target
     tr_sens = 1.20 if is_instrumental else 1.00
@@ -344,6 +383,7 @@ def build_mix_recipe(
         "intensity": inten_k,
         "kappa": kappa,
         "gamma_clean": round(gamma_clean, 3),
+        "sparse_warm_factor": round(sparse_warm_factor, 3),
         "clean_master_pct": round(clean_master_pct, 1),
         "detected_genre": detected_genre,
         "is_instrumental": is_instrumental,
@@ -374,6 +414,7 @@ def build_mix_recipe(
         "air_gain_db": round(air_gain_db, 2),
         "air_side_ratio": round(air_side_ratio, 2),
         "silk_gain_db": round(silk_gain_db, 2),
+        "narrow_width_db": round(narrow_width_db, 2),
         "lossy_lpf_hz": lossy_lpf_hz,
         "tr_attack_db": round(tr_attack_db, 2),
         "tr_sustain_db": round(tr_sustain_db, 2),
@@ -433,6 +474,24 @@ def quick_analyze_for_mixing(
     else:
         width_pct = 28
 
+    # Real low_mud_pct + local harshness prominence from 48kHz PSD
+    m_full = (f >= 20.0) & (f <= 16000.0)
+    m_mud = (f >= 180.0) & (f <= 400.0)
+    tot_p = float(np.sum(psd[m_full])) + 1e-18
+    mud_pct_real = float(np.clip((float(np.sum(psd[m_mud])) / tot_p) * 100.0, 8.0, 55.0))
+
+    p_pink = psd * np.maximum(f, 20.0)
+    sm_pink = np.convolve(p_pink, np.ones(5) / 5.0, mode="same")
+    hi_band = sm_pink[(f >= 2100.0) & (f <= 4400.0)]
+    ref_lo = sm_pink[(f >= 700.0) & (f <= 1800.0)]
+    ref_hi = sm_pink[(f >= 4600.0) & (f <= 6200.0)]
+    if len(hi_band) and len(ref_lo) and len(ref_hi):
+        pk_db = 10.0 * np.log10(float(np.percentile(hi_band, 90)) + 1e-18)
+        ref_db = 10.0 * np.log10(0.65 * float(np.median(ref_lo)) + 0.35 * float(np.median(ref_hi)) + 1e-18)
+        harsh_prom_db = round(float(np.clip(pk_db - ref_db, -6.0, 12.0)), 2)
+    else:
+        harsh_prom_db = 0.0
+
     bms = sm.get("spectral_bands_ms") or {}
     from scoring_engine import evaluate_tonal_corridor
 
@@ -441,10 +500,28 @@ def quick_analyze_for_mixing(
         g_clean = "pop"
     sm["tonal_corridor"] = evaluate_tonal_corridor(sm.get("tonal_balance_pink"), g_clean, is_lossy=lossy)
 
-    # Heuristic lightweight defect tags when CLAP was not run
+    # Heuristic lightweight defect tags + clean_master balance check when CLAP was not run
     voc_mud = _f((sm.get("mix_separation_proxy") or {}).get("vocal_to_mud_db"), 0.0)
     mud_body = _f(bms.get("mud_vs_body_db"), 0.0)
-    top_defect = "mud_low" if (mud_body > 1.2 or voc_mud < -2.0) else "vocal_buried"
+    sib_pct_q = _f(bms.get("sibilance_4500_8000_pct"), 8.5)
+    tc_b = (sm["tonal_corridor"] or {}).get("bands") or {}
+    tc_abs_sum = sum(abs(_f((v or {}).get("delta_db"), 0.0)) for v in tc_b.values())
+
+    if harsh_prom_db > 2.6:
+        top_defect = "harsh_high"
+        clean_est = 15.0
+    elif mud_body > 3.6 or voc_mud < -7.0:
+        top_defect = "mud_low"
+        clean_est = 15.0
+    elif tc_abs_sum <= 1.2 and mud_body < 3.4 and voc_mud > -6.5 and sib_pct_q < 16.0:
+        top_defect = "clean_master"
+        clean_est = 56.0
+    elif tc_abs_sum <= 2.4 and mud_body < 4.0 and harsh_prom_db <= 1.5:
+        top_defect = "vocal_buried" if voc_mud < -5.5 else "clean_master"
+        clean_est = 38.0
+    else:
+        top_defect = "mud_low" if mud_body > 2.8 else "vocal_buried"
+        clean_est = 15.0
 
     return {
         "detected_genre": g_clean,
@@ -453,7 +530,8 @@ def quick_analyze_for_mixing(
         "extracted_features": {
             "tempo": 118.0,
             "spectral_profile": {
-                "low_mud_pct": 28.0,
+                "low_mud_pct": round(mud_pct_real, 1),
+                "harsh_prominence_db": harsh_prom_db,
                 "kick_fund_hz": _peak_hz(48.0, 96.0, 62),
                 "mud_peak_hz": int(bms.get("mud_peak_hz") or _peak_hz(180.0, 360.0, 245)),
                 "boxy_peak_hz": _peak_hz(370.0, 580.0, 450),
@@ -466,11 +544,12 @@ def quick_analyze_for_mixing(
         "clap_diag": {
             "top_defect": top_defect,
             "top_defect_pct": 18.0,
-            "clean_master_pct": 15.0,
+            "clean_master_pct": clean_est,
             "all_probs": {
-                "mud_low": 22.0 if top_defect == "mud_low" else 12.0,
-                "vocal_buried": 20.0 if top_defect == "vocal_buried" else 12.0,
-                "clean_master": 15.0,
+                "mud_low": 22.0 if top_defect == "mud_low" else 10.0,
+                "harsh_high": 22.0 if top_defect == "harsh_high" else 8.0,
+                "vocal_buried": 20.0 if top_defect == "vocal_buried" else 10.0,
+                "clean_master": clean_est,
             },
         },
     }

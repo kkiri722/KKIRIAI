@@ -401,6 +401,11 @@ def process_mix_48k(
     zi_air_m = np.zeros((1, 2), dtype=np.float64) if use_air else None
     zi_air_s = np.zeros((1, 2), dtype=np.float64) if use_air_s else None
 
+    narrow_w_db = float(recipe.get("narrow_width_db", 0.0))
+    use_narrow_w = narrow_w_db >= 0.10
+    sos_narrow_w = _sos_highshelf(950.0, narrow_w_db, slope=0.65) if use_narrow_w else None
+    zi_narrow_w = np.zeros((1, 2), dtype=np.float64) if use_narrow_w else None
+
     # Stage 7: Differential-Envelope Transient Shaper Detector on Mid (200Hz-4.5kHz wideband BPF)
     tr_att = float(recipe["tr_attack_db"])
     tr_sus = float(recipe["tr_sustain_db"])
@@ -514,6 +519,8 @@ def process_mix_48k(
             mid, zi_air_m = signal.sosfilt(sos_air_m, mid, zi=zi_air_m)
         if sos_air_s is not None and zi_air_s is not None:
             side, zi_air_s = signal.sosfilt(sos_air_s, side, zi=zi_air_s)
+        if sos_narrow_w is not None and zi_narrow_w is not None:
+            side, zi_narrow_w = signal.sosfilt(sos_narrow_w, side, zi=zi_narrow_w)
 
         # 7. Differential-Envelope Transient Shaper (M/S linked gain)
         if sos_tr_bpf is not None and zi_tr_bpf is not None:
@@ -558,16 +565,21 @@ def process_mix_48k(
     max_lim_gr = 0.0
     if not bypass_output_limiter:
         y_f64 = y_out.astype(np.float64)
-        y_lim, max_lim_gr = _sparse_4x_true_peak_limit(y_f64, ceiling_dbtp=-1.02, lookahead_ms=1.5, rel_ms=30.0)
+        y_lim, max_lim_gr = _sparse_4x_true_peak_limit(y_f64, ceiling_dbtp=-1.14, lookahead_ms=2.0, rel_ms=40.0)
         if max_lim_gr <= -0.15:
             # Fine re-trim convergence after peak suppression
             lufs_after_lim = _compute_lufs_streaming(y_lim)
             err_lu = target_lufs - lufs_after_lim
             if abs(err_lu) > 0.12:
                 y_lim = y_lim * (10.0 ** (float(np.clip(err_lu * 0.9, -2.0, 2.0)) / 20.0))
-                y_lim, lim2 = _sparse_4x_true_peak_limit(y_lim, ceiling_dbtp=-1.02, lookahead_ms=1.5, rel_ms=30.0)
+                y_lim, lim2 = _sparse_4x_true_peak_limit(y_lim, ceiling_dbtp=-1.14, lookahead_ms=2.0, rel_ms=40.0)
                 max_lim_gr = round(min(max_lim_gr, lim2), 2)
         y_out = np.clip(y_lim, -1.0, 1.0).astype(np.float32)
+        # Strict post-check with pro_dsp 4x true-peak so every exported track guarantees <= -1.01 dBTP
+        tp_chk = float(pro_dsp._compute_true_peak(y_out)["true_peak_dbtp"])
+        if tp_chk > -1.01:
+            trim_tp = (-1.03 - tp_chk)
+            y_out = np.clip(y_out * np.float32(10.0 ** (trim_tp / 20.0)), -1.0, 1.0).astype(np.float32)
     else:
         # Just ensure finite float32 headroom for direct mastering handoff
         peak_val = float(np.max(np.abs(y_out))) if n_total > 0 else 0.0
@@ -610,10 +622,14 @@ def process_mix_48k(
             "deess_cut_mean_db": deess_mean,
             "deess_cut_p10_db": deess_p10,
             "air_mid_db": recipe["silk_gain_db"] if is_lossy else recipe["air_gain_db"],
-            "air_side_db": (
-                round(recipe["silk_gain_db"] * 0.65, 2)
-                if is_lossy
-                else round(recipe["air_gain_db"] * recipe["air_side_ratio"], 2)
+            "air_side_db": round(
+                (
+                    recipe["silk_gain_db"] * 0.65
+                    if is_lossy
+                    else recipe["air_gain_db"] * recipe["air_side_ratio"]
+                )
+                + float(recipe.get("narrow_width_db", 0.0)),
+                2,
             ),
         },
         "realized_dynamics": {
@@ -705,7 +721,9 @@ def _trim_clip_to_target_lufs(y_clip: np.ndarray, trim_db: float) -> np.ndarray:
         return y_clip
     y_t, _ = _sparse_4x_true_peak_limit(
         y_clip.astype(np.float64) * (10.0 ** (trim_db / 20.0)),
-        ceiling_dbtp=-1.02,
+        ceiling_dbtp=-1.14,
+        lookahead_ms=2.0,
+        rel_ms=40.0,
     )
     return np.clip(y_t, -1.0, 1.0).astype(np.float32)
 

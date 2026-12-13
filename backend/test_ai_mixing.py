@@ -126,6 +126,44 @@ def test_five_archetype_recipes_respect_guardrails():
     assert c5["side_hpf_hz"] == 0.0
     assert abs(c5["mud_max_cut_db"]) <= 0.4
 
+    # Case 6: Sparse warm acoustic / lo-fi narrow track -> restrained mud/silk + narrow_width_db + intensity scaling
+    c6_narrow = build_mix_recipe(
+        {
+            "detected_genre": "acoustic",
+            "studio_metering": {
+                "source_is_lossy": True,
+                "stereo_phase": {"phase_correlation": 0.96, "low_120hz_side_pct": 1.0, "low_120hz_phase_corr": 0.96},
+                "mix_separation_proxy": {"vocal_to_mud_db": -6.2, "center_vocal_focus_db": 16.5},
+                "spectral_bands_ms": {"mud_vs_body_db": 4.9},
+                "tonal_corridor": {"bands": {"hi_mid_2000_6000": {"delta_db": -3.0}, "air_6000_14000": {"delta_db": -2.2}}},
+            },
+            "extracted_features": {"spectral_profile": {"crest_factor_db": 13.0, "stereo_width_pct": 14}},
+        },
+        intensity="standard",
+        file_name="lofi_acoustic.mp3",
+    )
+    assert c6_narrow["sparse_warm_factor"] >= 0.7
+    assert c6_narrow["vp_hz"] <= 2600
+    assert abs(c6_narrow["mud_max_cut_db"]) <= 1.85
+    assert c6_narrow["silk_gain_db"] <= 0.45
+    assert c6_narrow["narrow_width_db"] > 0.3
+
+    # Heavy mud track intensity separation (gentle < standard < strong)
+    heavy_mud_payload = {
+        "detected_genre": "pop",
+        "studio_metering": {
+            "mix_separation_proxy": {"vocal_to_mud_db": -14.0, "center_vocal_focus_db": 14.0},
+            "spectral_bands_ms": {"mud_vs_body_db": 5.5},
+            "tonal_corridor": {"bands": {"hi_mid_2000_6000": {"delta_db": -7.0}, "low_mid_250_500": {"delta_db": 1.8}}},
+        },
+        "extracted_features": {"spectral_profile": {"crest_factor_db": 10.5, "stereo_width_pct": 34}},
+    }
+    rg = build_mix_recipe(heavy_mud_payload, intensity="gentle", file_name="heavy.wav")
+    rs = build_mix_recipe(heavy_mud_payload, intensity="standard", file_name="heavy.wav")
+    rx = build_mix_recipe(heavy_mud_payload, intensity="strong", file_name="heavy.wav")
+    assert abs(rg["mud_max_cut_db"]) < abs(rs["mud_max_cut_db"]) < abs(rx["mud_max_cut_db"])
+    assert rg["vp_mid_boost_db"] < rs["vp_mid_boost_db"] < rx["vp_mid_boost_db"]
+
 
 def test_closed_loop_dsp_gates_and_mastering_handoff():
     y = _make_synthetic_muddy_vocal_track(sec=10.0)
