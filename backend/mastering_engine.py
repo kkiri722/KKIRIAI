@@ -490,6 +490,7 @@ def process_master_dsp(
     intensity: str = "standard",
     sr: int = 48000,
     genre: str = "auto",
+    mix_handoff: dict[str, Any] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     t0 = time.perf_counter()
     style_k = style if style in VALID_STYLES else "balanced"
@@ -498,6 +499,7 @@ def process_master_dsp(
     st_cfg = _STYLE_CONFIG[style_k]
     in_cfg = _INTENSITY_CONFIG[inten_k]
     gn_cfg = _GENRE_CONFIG[genre_k]
+    handoff = mix_handoff if isinstance(mix_handoff, dict) and mix_handoff.get("already_mixed") else None
 
     y = pro_dsp._normalize_channels_48k(y_in_48k, sr).astype(np.float64)
     if y.shape[0] == 1:
@@ -524,10 +526,28 @@ def process_master_dsp(
     # --- STAGE 1: Subsonic Cleanup (28Hz Mid) + M/S Sub-115Hz Mono Tightening ---
     mid = 0.5 * (y[0] + y[1])
     side = 0.5 * (y[0] - y[1])
-    sos_hpf_mid = signal.butter(2, 28.0, btype="high", fs=48000, output="sos")
-    sos_hpf_side = signal.butter(2, 115.0, btype="high", fs=48000, output="sos")
-    mid = signal.sosfilt(sos_hpf_mid, mid)
-    side = signal.sosfilt(sos_hpf_side, side)
+    if handoff is not None:
+        h_filters = handoff.get("applied_filters") or {}
+        h_deltas = handoff.get("realized_spectral_deltas_db") or {}
+        h_dyn = handoff.get("realized_dynamics") or {}
+        h_mid_hpf = float(h_filters.get("mid_hpf_hz") or 0.0)
+        h_side_hpf = float(h_filters.get("side_hpf_hz") or 0.0)
+        h_lossy = bool(handoff.get("source_is_lossy", False))
+        if h_mid_hpf < 26.0:
+            mid = signal.sosfilt(signal.butter(2, 28.0, btype="high", fs=48000, output="sos"), mid)
+        if h_side_hpf <= 0.0:
+            side = signal.sosfilt(signal.butter(2, 115.0, btype="high", fs=48000, output="sos"), side)
+        elif h_side_hpf < 105.0:
+            # Gentle 1st-order 6 dB/oct trim instead of cascading 2nd-order LP/HP phase smear
+            side = signal.sosfilt(signal.butter(1, 115.0, btype="high", fs=48000, output="sos"), side)
+    else:
+        h_deltas = {}
+        h_dyn = {}
+        h_lossy = False
+        sos_hpf_mid = signal.butter(2, 28.0, btype="high", fs=48000, output="sos")
+        sos_hpf_side = signal.butter(2, 115.0, btype="high", fs=48000, output="sos")
+        mid = signal.sosfilt(sos_hpf_mid, mid)
+        side = signal.sosfilt(sos_hpf_side, side)
 
     # --- STAGE 2: Adaptive Studio Parametric Mastering EQ (Safety-Clamped) ---
     bass_err = (-5.0) - bands["bass"]
@@ -547,6 +567,23 @@ def process_master_dsp(
     air_err = (-22.5) - bands["air"]
     air_gain = float(np.clip(air_err * 0.32 + 0.55 + st_cfg["air_bias_db"] + gn_cfg["air_bias_db"], 0.0, 3.2))
 
+    if handoff is not None:
+        def _attenuate_against_mix(raw_g: float, realized_g: float, style_bias: float, cap_abs: float = 0.8) -> float:
+            rem = max(0.0, abs(raw_g) - abs(realized_g)) * 0.35
+            base = math.copysign(rem, raw_g) if rem > 0.0 else 0.0
+            explicit_style = float(np.clip(style_bias * 0.55, -cap_abs, cap_abs)) if style_k != "balanced" else 0.0
+            return base + explicit_style
+
+        mud_realized = max(abs(float(h_deltas.get("mud_200_360_mean_db") or 0.0)), abs(float(h_deltas.get("mud_200_360_p10_db") or 0.0)) * 0.65)
+        mud_cut = float(np.clip(_attenuate_against_mix(mud_cut, mud_realized, st_cfg["mud_bias_db"]), -1.5, 0.0))
+        voc_lift = float(np.clip(_attenuate_against_mix(voc_lift, float(h_deltas.get("presence_mid_static_db") or 0.0), st_cfg["vocal_bias_db"]), 0.0, 1.2))
+        harsh_realized = max(abs(float(h_deltas.get("harsh_cut_p10_db") or 0.0)), abs(float(h_deltas.get("deess_cut_p10_db") or 0.0)) * 0.4)
+        harsh_cut = -float(np.clip(abs(_attenuate_against_mix(harsh_cut, harsh_realized, 0.0)), 0.0, 1.0))
+        if h_lossy:
+            air_gain = 0.0
+        else:
+            air_gain = float(np.clip(_attenuate_against_mix(air_gain, float(h_deltas.get("air_mid_db") or 0.0), st_cfg["air_bias_db"]), 0.0, 1.4))
+
     # Mid-channel vocal pocket lift
     mid = signal.sosfilt(_rbj_peaking_sos(48000, 2900.0, voc_lift, q=0.95), mid)
 
@@ -554,7 +591,11 @@ def process_master_dsp(
     side_width_db = 0.0
     if before_phase > 0.65:
         side_width_db = float(np.clip((before_phase - 0.63) * 5.8 + st_cfg["width_bias_db"] + gn_cfg["width_bias_db"], 0.4, 2.4))
-        side = signal.sosfilt(_rbj_highshelf_sos(48000, 420.0, side_width_db, slope=0.65), side)
+        if handoff is not None:
+            air_side_done = abs(float(h_deltas.get("air_side_db") or 0.0))
+            side_width_db = float(np.clip(max(0.0, side_width_db - air_side_done), 0.0, 0.8))
+        if side_width_db >= 0.05:
+            side = signal.sosfilt(_rbj_highshelf_sos(48000, 420.0, side_width_db, slope=0.65), side)
 
     y = np.vstack([mid + side, mid - side])
 
@@ -583,27 +624,57 @@ def process_master_dsp(
         return float(20.0 * math.log10(rms_b) + offset_db)
 
     r_sc = float(in_cfg["mb_ratio_scale"])
+    if handoff is not None:
+        thresh_bump = 1.2
+        slope_relax = 0.60
+        tr_att_done = max(0.0, float(h_dyn.get("transient_attack_boost_db") or 0.0))
+        att_extra_ms = 10.0 + 2.0 * tr_att_done
+    else:
+        thresh_bump = 0.0
+        slope_relax = 1.00
+        att_extra_ms = 0.0
+
+    def _eff_ratio(raw_r: float) -> float:
+        base_r = max(1.15, raw_r)
+        if slope_relax >= 0.99:
+            return base_r
+        slope = (1.0 - 1.0 / base_r) * slope_relax
+        return 1.0 / max(0.15, 1.0 - slope)
+
     b_low_c, gr_low = _compress_stereo_band(
         b_low,
         48000,
-        _band_thresh(b_low, 1.4),
-        ratio=max(1.2, (2.1 + st_cfg["low_ratio_add"] + gn_cfg["low_ratio_add"]) * r_sc),
-        att_ms=26.0,
+        _band_thresh(b_low, 1.4 + thresh_bump),
+        ratio=_eff_ratio((2.1 + st_cfg["low_ratio_add"] + gn_cfg["low_ratio_add"]) * r_sc),
+        att_ms=26.0 + att_extra_ms,
         rel_ms=145.0,
         makeup_ratio=0.55,
     )
     b_mid_c, gr_mid = _compress_stereo_band(
-        b_mid, 48000, _band_thresh(b_mid, 2.0), ratio=max(1.2, 1.8 * r_sc), att_ms=18.0, rel_ms=115.0, makeup_ratio=0.55
+        b_mid,
+        48000,
+        _band_thresh(b_mid, 2.0 + thresh_bump),
+        ratio=_eff_ratio(1.8 * r_sc),
+        att_ms=18.0 + att_extra_ms,
+        rel_ms=115.0,
+        makeup_ratio=0.55,
     )
     b_high_c, gr_high = _compress_stereo_band(
-        b_high, 48000, _band_thresh(b_high, 1.0), ratio=max(1.2, 1.7 * r_sc), att_ms=10.0, rel_ms=80.0, makeup_ratio=0.45
+        b_high,
+        48000,
+        _band_thresh(b_high, 1.0 + thresh_bump),
+        ratio=_eff_ratio(1.7 * r_sc),
+        att_ms=10.0 + att_extra_ms * 0.5,
+        rel_ms=80.0,
+        makeup_ratio=0.45,
     )
     y = b_low_c + b_mid_c + b_high_c
 
     # --- STAGE 5 & 6: Iterative Gain Staging -> 4x Soft-Clipper -> 4x True-Peak Limiter ---
     cur_lufs = float(pro_dsp._compute_loudness_standard(y.astype(np.float32))["integrated_lufs"])
     drive_db = eff_target_lufs - cur_lufs + float(in_cfg["max_drive_bump"])
-    clip_th = float(np.clip(in_cfg["soft_clip_thresh"] + st_cfg["clip_thresh_add"], 0.64, 0.88))
+    clip_bump = 0.04 if handoff is not None else 0.0
+    clip_th = float(np.clip(in_cfg["soft_clip_thresh"] + st_cfg["clip_thresh_add"] + clip_bump, 0.64, 0.90))
 
     y_master = y
     lim_max_gr = 0.0
@@ -628,6 +699,7 @@ def process_master_dsp(
         "style": style_k,
         "intensity": inten_k,
         "genre": genre_k,
+        "handoff_protected": handoff is not None,
         "elapsed_sec": elapsed_sec,
         "target_lufs": round(eff_target_lufs, 2),
         "limiter_max_gr_db": lim_max_gr,
@@ -913,8 +985,16 @@ def _render_preview_payload_from_clip(
     preview_id: str = "",
     skip_before: bool = False,
     genre: str = "auto",
+    mix_handoff: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    y_master, metrics = process_master_dsp(y_clip, style=style, intensity=intensity, sr=48000, genre=genre)
+    y_master, metrics = process_master_dsp(
+        y_clip,
+        style=style,
+        intensity=intensity,
+        sr=48000,
+        genre=genre,
+        mix_handoff=mix_handoff,
+    )
     y_after_f = _apply_edge_fades(y_master, sr=48000, fade_ms=25.0)
 
     if skip_before:
@@ -982,6 +1062,7 @@ def render_master_preview(
     highlight_offset: float | None = None,
     clip_seconds: float = 30.0,
     genre: str = "auto",
+    mix_handoff: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Free 30-second A/B preview mastering (~1.5-2.5s CPU, ~11MB RAM).
@@ -1000,6 +1081,7 @@ def render_master_preview(
         preview_id=preview_id,
         skip_before=False,
         genre=genre,
+        mix_handoff=mix_handoff,
     )
 
 
@@ -1009,6 +1091,7 @@ def render_master_preview_from_cache(
     intensity: str = "standard",
     skip_before: bool = False,
     genre: str = "auto",
+    mix_handoff: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Fast-path 30s preview re-master using cached 48kHz clip (0 upload / 0 decode)."""
     entry = _get_cached_preview_clip(preview_id)
@@ -1023,6 +1106,7 @@ def render_master_preview_from_cache(
         preview_id=preview_id,
         skip_before=skip_before,
         genre=genre,
+        mix_handoff=mix_handoff,
     )
 
 
@@ -1032,6 +1116,7 @@ def render_master_full(
     intensity: str = "standard",
     output_format: str = "mp3",
     genre: str = "auto",
+    mix_handoff: dict[str, Any] | None = None,
 ) -> tuple[bytes, str, str, dict[str, Any]]:
     """
     Paid full-track mastering render (WAV 24-bit/48kHz or MP3 320kbps).
@@ -1042,7 +1127,14 @@ def render_master_full(
     if y_full.shape[0] == 1:
         y_full = np.vstack([y_full, y_full])
 
-    y_master, metrics = process_master_dsp(y_full, style=style, intensity=intensity, sr=48000, genre=genre)
+    y_master, metrics = process_master_dsp(
+        y_full,
+        style=style,
+        intensity=intensity,
+        sr=48000,
+        genre=genre,
+        mix_handoff=mix_handoff,
+    )
     fmt = "wav" if str(output_format).lower() == "wav" else "mp3"
     audio_bytes, media_type = _encode_audio_bytes(y_master, fmt=fmt, bitrate="320k")
     ext = "wav" if media_type == "audio/wav" else "mp3"

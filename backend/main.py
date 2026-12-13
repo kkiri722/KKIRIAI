@@ -83,6 +83,8 @@ app.add_middleware(
     expose_headers=[
         "Content-Disposition",
         "X-KKIRI-Master-Metrics",
+        "X-KKIRI-Mix-Metrics",
+        "X-KKIRI-Mix-Handoff",
         "X-KKIRI-Shells-Spent",
         "X-KKIRI-Used-Source",
         "X-KKIRI-Tokens-Remaining",

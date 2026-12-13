@@ -24,6 +24,15 @@ from mastering_engine import (
     render_master_preview,
     render_master_preview_from_cache,
 )
+from mix_dsp_engine import (
+    render_mix_full,
+    render_mix_preview,
+    render_mix_preview_from_cache,
+)
+from mix_recipe import (
+    build_mix_recipe,
+    normalize_mix_intensity as _normalize_mix_intensity,
+)
 from hub_economy import (
     EconomyError,
     HUB_ECONOMY,
@@ -69,6 +78,22 @@ class RhymeAnalyzeRequest(BaseModel):
     bpm: float | None = None
     genre: str | None = None
     lang: str = "ko"
+
+
+class MixRecipeRequest(BaseModel):
+    analysis_payload: dict[str, Any] = {}
+    intensity: str = "standard"
+    file_name: str | None = None
+
+
+def _parse_optional_json_dict(raw: str | None) -> dict[str, Any] | None:
+    if not raw or not str(raw).strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
 
 
 def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
@@ -225,6 +250,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         highlight_offset: str = Form(""),
         preview_id: str = Form(""),
         skip_before: str = Form("0"),
+        mix_handoff_json: str = Form(""),
     ):
         _check_master_preview_quota(get_client_ip(request))
         style_norm = style.strip().lower() if style.strip().lower() in _MASTER_STYLES else "balanced"
@@ -232,6 +258,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         genre_norm = _normalize_master_genre(genre)
         pid_clean = preview_id.strip()
         skip_b = skip_before.strip() == "1"
+        mix_handoff = _parse_optional_json_dict(mix_handoff_json)
 
         if pid_clean and file is None:
             try:
@@ -243,6 +270,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                         inten_norm,
                         skip_b,
                         genre_norm,
+                        mix_handoff,
                     )
                 if cached_preview is None:
                     raise HTTPException(status_code=404, detail="PREVIEW_CACHE_EXPIRED")
@@ -288,6 +316,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                     parsed_hl,
                     30.0,
                     genre_norm,
+                    mix_handoff,
                 )
 
             return {
@@ -315,9 +344,11 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         intensity: str = Form("standard"),
         genre: str = Form("auto"),
         output_format: str = Form("mp3"),
+        mix_handoff_json: str = Form(""),
         authorization: str | None = Header(default=None),
     ):
         fmt_norm = "wav" if str(output_format).strip().lower() == "wav" else "mp3"
+        mix_handoff = _parse_optional_json_dict(mix_handoff_json)
 
         bearer = extract_bearer_token(authorization)
         user_info = verify_supabase_user_token(bearer)
@@ -362,6 +393,7 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
                     inten_norm,
                     fmt_norm,
                     genre_norm,
+                    mix_handoff,
                 )
 
             if delegated_hub:
@@ -396,6 +428,168 @@ def build_studio_router(extract_features_fn: Callable[[str], Any]) -> APIRouter:
         except Exception as e:
             print(f"[master_full] 전곡 마스터링 오류: {e}")
             raise HTTPException(status_code=500, detail="전곡 마스터링 처리 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.")
+        finally:
+            DEEP_COACH_GUARD.release_user_inflight(user_id)
+            if temp_path and os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    @router.post("/api/mix/recipe")
+    def mix_recipe_endpoint(payload: MixRecipeRequest, request: Request = None):
+        check_predict_quota(get_client_ip(request))
+        recipe = build_mix_recipe(
+            payload.analysis_payload,
+            intensity=payload.intensity,
+            file_name=payload.file_name,
+        )
+        return {"status": "success", "recipe": recipe}
+
+    @router.post("/api/mix/preview")
+    async def mix_preview_endpoint(
+        request: Request,
+        file: UploadFile | None = File(default=None),
+        intensity: str = Form("standard"),
+        highlight_offset: str = Form(""),
+        preview_id: str = Form(""),
+        skip_before: str = Form("0"),
+        analysis_json: str = Form(""),
+        file_name: str = Form(""),
+    ):
+        _check_master_preview_quota(get_client_ip(request))
+        inten_norm = _normalize_mix_intensity(intensity)
+        pid_clean = preview_id.strip()
+        skip_b = skip_before.strip() == "1"
+        parsed_analysis = _parse_optional_json_dict(analysis_json)
+        eff_name = (file.filename if file is not None else "") or file_name.strip() or None
+
+        if pid_clean and file is None:
+            try:
+                async with audio_concurrency_slot("fast"):
+                    cached_mix = await asyncio.to_thread(
+                        render_mix_preview_from_cache,
+                        pid_clean,
+                        parsed_analysis,
+                        inten_norm,
+                        eff_name,
+                        skip_b,
+                    )
+                if cached_mix is None:
+                    raise HTTPException(status_code=404, detail="PREVIEW_CACHE_EXPIRED")
+                return {
+                    "status": "success",
+                    "intensity": inten_norm,
+                    **cached_mix,
+                }
+            except HTTPException:
+                raise
+            except Exception as e:
+                print(f"[mix_preview] 캐시 프리뷰 오류: {e}")
+                raise HTTPException(status_code=500, detail="AI 믹싱 미리듣기 처리 중 오류가 발생했습니다.")
+
+        if file is None:
+            raise HTTPException(status_code=400, detail="AI 믹싱할 음원 파일을 업로드해 주세요.")
+
+        parsed_hl = None
+        if highlight_offset != "":
+            try:
+                hl_val = float(highlight_offset)
+                if hl_val >= 0.0:
+                    parsed_hl = hl_val
+            except Exception:
+                parsed_hl = None
+
+        temp_path = None
+        try:
+            temp_path = await save_checked_audio_upload(
+                file,
+                empty_detail="빈 파일은 믹싱할 수 없습니다.",
+                unsupported_detail="지원하지 않는 오디오 파일 형식입니다.",
+            )
+            async with audio_concurrency_slot("fast"):
+                preview = await asyncio.to_thread(
+                    render_mix_preview,
+                    temp_path,
+                    parsed_analysis,
+                    inten_norm,
+                    parsed_hl,
+                    30.0,
+                    eff_name,
+                    skip_b,
+                )
+            return {
+                "status": "success",
+                "file_name": file.filename or eff_name or "track.mp3",
+                "intensity": inten_norm,
+                **preview,
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            print(f"[mix_preview] 믹싱 미리듣기 오류: {e}")
+            raise HTTPException(status_code=500, detail="AI 믹싱 미리듣기 처리 중 오류가 발생했습니다.")
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.remove(temp_path)
+
+    @router.post("/api/mix/render")
+    async def mix_render_endpoint(
+        request: Request,
+        file: UploadFile = File(...),
+        intensity: str = Form("standard"),
+        output_format: str = Form("wav"),
+        for_mastering: str = Form("0"),
+        analysis_json: str = Form(""),
+        authorization: str | None = Header(default=None),
+    ):
+        bearer = extract_bearer_token(authorization)
+        user_info = verify_supabase_user_token(bearer)
+        user_id = user_info["user_id"]
+
+        DEEP_COACH_GUARD.check_quota(get_client_ip(request))
+        if not DEEP_COACH_GUARD.acquire_user_inflight(user_id):
+            raise HTTPException(status_code=429, detail="이전 오디오 렌더링 작업을 처리 중입니다. 잠시 후 다시 시도해 주세요.")
+
+        inten_norm = _normalize_mix_intensity(intensity)
+        fmt_norm = "wav" if str(output_format).strip().lower() == "wav" else "mp3"
+        to_master = str(for_mastering or "0").strip() in {"1", "true", "yes"}
+        parsed_analysis = _parse_optional_json_dict(analysis_json)
+
+        temp_path = None
+        try:
+            temp_path = await save_checked_audio_upload(
+                file,
+                empty_detail="빈 파일은 믹싱할 수 없습니다.",
+                unsupported_detail="지원하지 않는 오디오 파일 형식입니다.",
+            )
+            async with audio_concurrency_slot("heavy"):
+                audio_bytes, media_type, ext, metrics, mix_handoff = await asyncio.to_thread(
+                    render_mix_full,
+                    temp_path,
+                    parsed_analysis,
+                    inten_norm,
+                    fmt_norm,
+                    to_master,
+                    file.filename,
+                )
+
+            raw_stem = os.path.splitext(os.path.basename(file.filename or "track"))[0]
+            safe_ascii = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_stem).strip("_") or "kkiri_track"
+            dl_name_ascii = f"{safe_ascii}_KKIRI_MIX_{inten_norm}.{ext}"
+            dl_name_utf8 = urllib.parse.quote(f"{raw_stem}_KKIRI_MIX_{inten_norm}.{ext}")
+            metrics_b64 = base64.b64encode(json.dumps(metrics, ensure_ascii=False).encode("utf-8")).decode("ascii")
+            handoff_b64 = base64.b64encode(json.dumps(mix_handoff, ensure_ascii=False).encode("utf-8")).decode("ascii")
+
+            headers = {
+                "Content-Disposition": f'attachment; filename="{dl_name_ascii}"; filename*=UTF-8\'\'{dl_name_utf8}',
+                "X-KKIRI-Mix-Metrics": metrics_b64,
+                "X-KKIRI-Mix-Handoff": handoff_b64,
+                "Cache-Control": "no-store",
+            }
+            return Response(content=audio_bytes, media_type=media_type, headers=headers)
+        except HTTPException:
+            raise
+        except Exception as e:
+            print(f"[mix_render] 풀트랙 AI 믹싱 오류: {e}")
+            raise HTTPException(status_code=500, detail="AI 믹싱 풀트랙 렌더링 중 오류가 발생했습니다.")
         finally:
             DEEP_COACH_GUARD.release_user_inflight(user_id)
             if temp_path and os.path.exists(temp_path):
